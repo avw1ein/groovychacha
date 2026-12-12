@@ -554,7 +554,7 @@ One HMAC-SHA-256 call for every 32-byte block, two SHA-256 compressions, sets th
 
 ## 13. References
 
-The works that this document cites, with the sections that cite them. How far a statement taken from a work is checked against it is said in the section that cites it. The entries for the works on ChaCha20 are those of bibliographic records (Crossref), of the IACR ePrint archive, of the RFC Editor and of the author's page for Bernstein, looked up for this document. The entries for the other works are those of the analysis of HappyAES 1.1.0, of which this program is a copy ([STRUCTURE.md](STRUCTURE.md), section 10); that analysis gives bibliographic records (Crossref, the publisher's page for Li, Liu, Wang, Dong and Sun), the IACR ePrint archive and the RFC Editor as their sources.
+The works that this document cites, with the sections that cite them. How far a statement taken from a work is checked against it is said in the section that cites it. The entries for the works on ChaCha20 are those of bibliographic records (Crossref), of the IACR ePrint archive, of the RFC Editor and of the author's page for Bernstein, looked up for this document. The entries for the other works are those of bibliographic records (Crossref, the publisher's page for Li, Liu, Wang, Dong and Sun), of the IACR ePrint archive and of the RFC Editor.
 
 ### 13.1 Papers and books
 
