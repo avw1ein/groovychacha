@@ -1,0 +1,7 @@
+# Text is stored and checked out with LF line endings; the fixtures and e-mail texts are kept byte
+# for byte. Without this, a checkout with core.autocrlf changes them.
+* text=auto eol=lf
+*.key text eol=lf
+*.gcha -text
+*.bin binary
+test/format-*/** -text

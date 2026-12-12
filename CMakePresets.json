@@ -1,0 +1,133 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "Release",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "ci",
+      "displayName": "Release, warnings are errors (the local check before a commit)",
+      "inherits": "default",
+      "cacheVariables": {
+        "GROOVYCHACHA_WERROR": "ON"
+      }
+    },
+    {
+      "name": "debug",
+      "displayName": "Debug",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "GROOVYCHACHA_WERROR": "ON"
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "arm64",
+      "displayName": "Linux arm64, cross build on x86-64; the tests run under QEMU user mode",
+      "inherits": "ci",
+      "toolchainFile": "${sourceDir}/cmake/aarch64-linux-gnu.cmake"
+    },
+    {
+      "name": "s390x",
+      "displayName": "Linux s390x (big endian), cross build on x86-64 for a test only: unit tests and interop with build/ci, under QEMU user mode",
+      "inherits": "ci",
+      "toolchainFile": "${sourceDir}/cmake/s390x-linux-gnu.cmake",
+      "cacheVariables": {
+        "GROOVYCHACHA_BIG_ENDIAN_TEST": "ON",
+        "GROOVYCHACHA_INTEROP_PEER": "${sourceDir}/build/ci"
+      }
+    },
+    {
+      "name": "mingw-x86_64",
+      "displayName": "Windows x86-64 with MinGW-w64, cross build on Linux: compiles and links the Windows code; nothing runs",
+      "inherits": "ci",
+      "toolchainFile": "${sourceDir}/cmake/x86_64-w64-mingw32.cmake"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default",
+      "configurePreset": "default"
+    },
+    {
+      "name": "ci",
+      "configurePreset": "ci"
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug"
+    },
+    {
+      "name": "arm64",
+      "configurePreset": "arm64"
+    },
+    {
+      "name": "s390x",
+      "configurePreset": "s390x"
+    },
+    {
+      "name": "mingw-x86_64",
+      "configurePreset": "mingw-x86_64"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "default",
+      "configurePreset": "default",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      }
+    },
+    {
+      "name": "ci",
+      "configurePreset": "ci",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      }
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      }
+    },
+    {
+      "name": "arm64",
+      "configurePreset": "arm64",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "environment": {
+        "QEMU_LD_PREFIX": "/usr/aarch64-linux-gnu"
+      }
+    },
+    {
+      "name": "s390x",
+      "configurePreset": "s390x",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "environment": {
+        "QEMU_LD_PREFIX": "/usr/s390x-linux-gnu"
+      }
+    }
+  ]
+}

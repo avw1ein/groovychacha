@@ -1,0 +1,6 @@
+build/
+*.key
+!sample.key
+hello.txt
+*.out
+.groovychacha.tmp.*

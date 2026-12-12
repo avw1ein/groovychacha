@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andy van Wezel
+#
+# Constant-time verification (TESTING.md section 5), when the code involved changes, and by hand:
+#   valgrind: secrets marked as uninitialised for Memcheck; any branch or address that depends on
+#             them fails (x86-64 and arm64, gcc and clang, -O0, -O2 and -O3), and a control that
+#             leaks on purpose must be caught. The disassembly gate (ct_branches) runs with it.
+#   timing:   a statistical test (Welch's t) on Linux and Windows, x86-64 and arm64.
+# What this proves and what not is in ANALYSIS.md. The same checks run locally first
+# (tools/check_local.sh, TESTING.md section 1).
+
+name: constant-time
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/chacha20*'
+      - 'src/sha256.*'
+      - 'src/blake2b.*'
+      - 'src/kdf.*'
+      - 'src/common.*'
+      - 'src/keys.*'
+      - 'src/container.*'
+      - 'src/groovychacha_cipher.*'
+      - 'src/text.*'
+      - 'src/unicode_tables.h'
+      - 'test/ct_*'
+      - 'tools/ct_branches.sh'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - '.github/workflows/constant-time.yml'
+  pull_request:
+    paths:
+      - 'src/chacha20*'
+      - 'src/sha256.*'
+      - 'src/blake2b.*'
+      - 'src/kdf.*'
+      - 'src/common.*'
+      - 'src/keys.*'
+      - 'src/container.*'
+      - 'src/groovychacha_cipher.*'
+      - 'src/text.*'
+      - 'src/unicode_tables.h'
+      - 'test/ct_*'
+      - 'tools/ct_branches.sh'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - '.github/workflows/constant-time.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  valgrind:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cxx: [g++, clang++]
+        opt: ['0', '2', '3']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The package lists of a runner image are as old as the image: without the update the archive
+      # answers 404 for a package that it has replaced since.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind ninja-build
+      - run: cmake --preset ci -B build/ct -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DGROOVYCHACHA_OPT_LEVEL=${{ matrix.opt }}
+      - run: cmake --build build/ct
+      - run: ctest --test-dir build/ct -L constant-time --output-on-failure -V --parallel 4
+
+  # One job per runner, and nothing else in it: the test measures time.
+  timing:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025-vs2026, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_TIMING_TESTS=ON -DGROOVYCHACHA_TIMING_SCALE=10
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release -R ct_timing --output-on-failure -V

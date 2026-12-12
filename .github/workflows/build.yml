@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andy van Wezel
+#
+# Builds and tests on every push and pull request, and by hand, on Linux and Windows runners of both
+# architectures, and checks that the files made by each build open with every other build. Nothing is
+# installed beyond Ninja on Linux (when the image lacks it) and MSYS2 for the MinGW job: the program
+# needs a C++ compiler, CMake and the system headers. The runner labels are pinned (TESTING.md
+# section 7); the local checks come first (TESTING.md section 1).
+
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Linux x86-64, gcc and clang (the preset ci).
+  cmake:
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++]
+    runs-on: ubuntu-24.04
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - run: cmake --preset ci
+      - run: cmake --build --preset ci
+      - run: ctest --preset ci --parallel 4
+      # The SBOM describes the binary built above, so it is generated here and kept as an artifact.
+      - run: cmake --build --preset ci --target sbom
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.cxx == 'g++'
+        with:
+          name: groovychacha-sbom
+          path: build/ci/groovychacha.cdx.json
+      - name: Files for the other systems (interop)
+        if: matrix.cxx == 'g++'
+        run: build/ci/test_e2e build/ci/groovychacha . --interop-make interop linux-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.cxx == 'g++'
+        with:
+          name: interop-linux-x64
+          path: interop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.cxx == 'g++'
+        with:
+          name: bin-linux-x64
+          path: |
+            build/ci/groovychacha
+            build/ci/test_e2e
+
+  # The native arm64 runner: the whole suite, with PAC and BTI landing pads in the code and DIT switched
+  # on where the CPU has it (STRUCTURE.md section 12).
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - run: cmake --preset ci
+      - run: cmake --build --preset ci
+      - run: ctest --preset ci --parallel 4
+      - name: Files for the other systems (interop)
+        run: build/ci/test_e2e build/ci/groovychacha . --interop-make interop linux-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-linux-arm64
+          path: interop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-linux-arm64
+          path: |
+            build/ci/groovychacha
+            build/ci/test_e2e
+
+  # The Linux program as it is released: a static PIE that needs no library of the system. The whole
+  # suite runs on that binary (the preloaded residue scan is left out: it needs the dynamic loader;
+  # the scan binary does the same search).
+  linux-static:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - run: cmake --preset ci -DGROOVYCHACHA_STATIC=ON
+      - run: cmake --build --preset ci
+      - run: ctest --preset ci --parallel 4
+      - run: |
+          file build/ci/groovychacha
+          ldd build/ci/groovychacha || true
+          file build/ci/groovychacha | grep -q static
+
+  # Without the vector code of ChaCha20 (GROOVYCHACHA_SIMD=OFF): every runner can run it (AVX2 on x86-64,
+  # NEON on arm64), so this build is where the portable ChaCha20 runs the whole suite.
+  portable:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - run: cmake --preset ci -DGROOVYCHACHA_SIMD=OFF
+      - run: cmake --build --preset ci
+      - run: ctest --preset ci --parallel 4
+
+  # AddressSanitizer and UndefinedBehaviorSanitizer. The end-to-end test runs without its residue scan
+  # (a preloaded scanner does not go with the sanitizer's allocator) and without the memory limit.
+  sanitize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - run: cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON
+      - run: cmake --build build/sanitize
+      - run: ctest --test-dir build/sanitize --output-on-failure -V --parallel 4
+
+  # Windows with the Microsoft compiler, x86-64 and arm64: the build of the release.
+  windows-msvc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: windows-msvc, os: windows-2025-vs2026, dit: '' }
+          - { label: windows-arm64, os: windows-11-arm, dit: '1' }  # the Cobalt 100 of this runner has DIT; the hardening test then insists that it is set
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure -V --parallel 4
+        env:
+          GROOVYCHACHA_EXPECT_DIT: ${{ matrix.dit }}
+      - name: Files for the other systems (interop)
+        run: build/Release/test_e2e.exe build/Release/groovychacha.exe . --interop-make interop ${{ matrix.label }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-${{ matrix.label }}
+          path: interop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.label }}
+          path: |
+            build/Release/groovychacha.exe
+            build/Release/test_e2e.exe
+
+  # Windows with MinGW-w64 GCC (MSYS2 UCRT64): another compiler with other warnings, which users have too.
+  windows-mingw:
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - run: cmake -S . -B build -G Ninja -DGROOVYCHACHA_WERROR=ON
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure -V --parallel 4
+      # Outside the MSYS2 shell, whose search path has no PowerShell 7; the program is linked statically.
+      - name: Files for the other systems (interop)
+        shell: pwsh
+        run: build/test_e2e.exe build/groovychacha.exe . --interop-make interop windows-mingw
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-windows-mingw
+          path: interop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-windows-mingw
+          path: |
+            build/groovychacha.exe
+            build/test_e2e.exe
+
+  # Files made by every build are opened by every build: binary and armored, with a key file, an ASCII
+  # phrase and a non-ASCII phrase (also typed another way), and on Windows also made through
+  # PowerShell and cmd.exe (TESTING.md section 6).
+  interop:
+    needs: [cmake, linux-arm64, windows-msvc, windows-mingw]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: linux-x64, os: ubuntu-24.04 }
+          - { label: linux-arm64, os: ubuntu-24.04-arm }
+          - { label: windows-msvc, os: windows-2025-vs2026 }
+          - { label: windows-mingw, os: windows-2025-vs2026 }
+          - { label: windows-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: interop-*
+          merge-multiple: true
+          path: interop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bin-${{ matrix.label }}
+          path: bin
+      - run: |
+          exe=bin/groovychacha
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          chmod +x bin/* 2>/dev/null || true
+          ls interop
+          bin/test_e2e* "$exe" . --interop-check interop linux-x64,linux-arm64,windows-msvc,windows-mingw,windows-arm64
