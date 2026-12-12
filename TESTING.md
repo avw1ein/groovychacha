@@ -438,7 +438,7 @@ binaries it publishes. Windows code has runner results only. What to look at:
   takes 0.38 s and 0.37 s, about 45 MB/s: one HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets
   the speed, so the vector code does not make the program faster. The ChaCha20 keystream alone (the `info:`
   line of `primitives`) runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about
-  7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.9 s with Argon2id (2 GiB, 1 pass, 4 lanes); the
+  7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s with Argon2id (2 GiB, 1 pass, 4 lanes); the
   peak memory with a phrase is 2.0 GiB. The interop step logs the time of every file.
 
 ## 8. What the tests cannot show

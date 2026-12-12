@@ -49,7 +49,7 @@ Features:
 - Linux and Windows on x86-64 and arm64, one file format: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
-- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.9 seconds for a file made with Argon2id. Encryption runs at about 41 MB/s (section 2.5).
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 41 MB/s (section 2.5).
 
 ---
 
@@ -192,9 +192,9 @@ The rules that turn a typed phrase into a key (section 7) are part of the format
 
 What you get, with a key file of random keys:
 
-- **A 256-bit key.** Every guess at the key is checked on the authentication tag of a file. <!-- OPEN (analysis): the cost of a key search, on a classical and on a quantum computer, with the data and the memory it needs -->
+- **A 256-bit key.** Every guess at the key is checked on the authentication tag of a file. The best approach known is to try every key: about 2^256 guesses, or about 2^128 steps on a quantum computer (Grover's algorithm), each checked on one file, with negligible memory. These are the figures of a 256-bit key, which is also the key length of ChaCha20.
 - **Authentication.** A file that is changed, damaged or opened with the wrong key is refused before anything is decrypted.
-- **Expensive guessing of a phrase.** One guess at a phrase takes 2 GiB of memory and about 7.7 seconds, or about 1.9 seconds when the file is made with Argon2id (section 2.5).
+- **Expensive guessing of a phrase.** One guess at a phrase takes 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds when the file is made with Argon2id (section 2.5).
 
 What you pay:
 
@@ -208,38 +208,43 @@ If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-
 
 Two things carry it:
 
-- **HMAC-SHA-256 under all 256 key bits.** From the 32 key bytes and the random salt of a file, HMAC-SHA-256 makes the key of the tweaks, the key of the authentication tag and the mask of the length byte. Each of them depends on every key bit, and a guess at the key is checked on the tag. <!-- OPEN (analysis): what this gives against a search of the key and of parts of it, and where the figure for a key search comes from -->
-- **One cipher instance per block.** The secret tweak of a block is the ChaCha20 key of that block, and with the random salt and the random nonce every block of every file is encrypted by its own instance of ChaCha20. The program draws the salt and the nonce for every encryption, and no option switches that randomness off (section 4). <!-- OPEN (analysis): what one instance per block gives an attacker to work with, and how the strength depends on it -->
+- **HMAC-SHA-256 under all 256 key bits.** From the 32 key bytes and the random salt of a file, HMAC-SHA-256 makes the key of the tweaks, the key of the authentication tag and the mask of the length byte. Each of them depends on every key bit, and a guess at the key is checked on the tag. So no part of the key can be tested on its own: a guess needs all 256 bits. The figure 2^256 is the key length of HMAC-SHA-256.
+- **One cipher instance per block.** The secret tweak of a block is the ChaCha20 key of that block, and with the random salt and the random nonce every block of every file is encrypted by its own instance of ChaCha20. The program draws the salt and the nonce for every encryption, and no option switches that randomness off (section 4). An attacker therefore never gets two blocks of one instance to compare: of each ChaCha20 key he sees at most 32 bytes of keystream, half of one keystream block at one nonce and counter, and only where he knows the plaintext. This is a limit on data, not on computing, and it is the one that no budget moves. An attacker can add machines to try more keys. Keystream of an instance is made by your machine only, and it makes those 32 bytes. The stated strength depends on this rule.
 
 ### 2.3 Why ChaCha20
 
 Format 1.0.0 uses ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. GroovyChaCha uses the first 32 bytes of each, with the tweak of a block as the 256-bit key. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
 
-<!-- OPEN (analysis): why ChaCha20; what is known about its strength; the key length against that of K; why HMAC-SHA-256 is the hash function that fits a 256-bit key -->
+ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of this format makes half a keystream block, at one input. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
 
-ChaCha20 is a published standard (RFC 8439); the construction around it has had no outside review.
+The ChaCha20 key has the length of K: the tweak of a block is the full 32 bytes that HMAC-SHA-256 gives, so the one layer stands at the level of K. A search for the key of one block takes about 2^256 work, about 2^128 on a quantum computer; it needs the plaintext of that block and opens no other block. A shorter K would cap every ChaCha20 key at the length of K; 256 bits is the smallest K that does not fall below the key of ChaCha20, also against a quantum computer, where Grover's search over 256 bits takes about 2^128 evaluations. HMAC-SHA-256 is the hash function that fits a 256-bit key: RFC 2104 asks for an HMAC key at least as long as the output of the hash, one output of 32 bytes is exactly one tweak, which is one ChaCha20 key for one block of 32 bytes, and the tag is 256 bits. [ANALYSIS.md](ANALYSIS.md) gives the reasoning in full.
+
+ChaCha20 is specified in RFC 8439, an informational RFC of the IRTF; the construction around it has had no outside review.
 
 ### 2.4 What one layer gives and what it does not
 
 A guess at the key is checked on the tag; the cipher is not run for it. The ChaCha20 layer is the only step between a plaintext block and its ciphertext block: the block is XORed with keystream made under the tweak of the block. The tweaks are never written to a file; each one is used only as the ChaCha20 key of its block. The one HMAC value that a file holds is the tag at its end, and every file has its own MAC key.
 
-<!-- OPEN (analysis): what the ChaCha20 layer gives for the HMAC values behind it; the chance of guessing or forging a tag -->
+The 2^256 of a key search comes from HMAC-SHA-256. The ChaCha20 layer does two things:
+
+- **It is necessary.** A tweak XORed onto the data before and after a keystream would cancel, and a tweak XORed onto the data alone would be HMAC output laid onto the plaintext. The tweak has to go through the cipher, and it does so as the key.
+- **It keeps the HMAC values out of sight.** Someone who knows the plaintext sees keystream and never a tweak, so an attack on HMAC-SHA-256 that needs its outputs has nothing to start from. Guessing a tag succeeds with a chance of 2^-256 per try; the generic forgery by an internal collision needs about 2^128 tagged messages under one MAC key, and a MAC key makes one tag. The tag carries all of the integrity: the cipher does not mix the bits of a block, so someone who knows a plaintext block and could make a changed file pass the tag could put a text of his choice in its place.
 
 What one layer does not give is a second line of defence: nothing stands behind ChaCha20 if the rule of one instance per block is ever broken. That needs a tweak used twice with the same nonce: two files of one key file with the same random salt and the same random nonce.
 
-<!-- OPEN (analysis): the chance of a salt used twice, with and without the same nonce, and what protects the blocks concerned then -->
+Two files of one key file have the same 128-bit salt with a chance of about 2^-65 for 2^32 files. Their nonces then still differ, and the blocks concerned are protected by ChaCha20 under one key with two nonces, which is the standard use of ChaCha20: about 2^256 work for a key search, about 2^128 on a quantum computer, the same figures as the search for K, with a known block of one of the two files and negligible memory. The same 96-bit nonce as well has a chance of 2^-224 for a pair of files, about 2^-161 for 2^32 files. The two files would then be XORed with the same keystream, and the XOR of their plaintexts could be read without any work: that is the case that nothing protects.
 
 The counter of ChaCha20 is the number of the block, and it wraps after 2^32 blocks (128 GiB); every block has its own key. Files are made by the owner's machine only.
 
-<!-- OPEN (analysis): equal inputs within one file, and attacks that need the encryption to be run on chosen or superposed inputs -->
+Two blocks of one file get the same tweak with an even chance only after about 2^128 blocks (2^133 bytes), and even then their counters differ. After the wrap of the counter two blocks run ChaCha20 at the same nonce and counter under different keys, so no keystream repeats there either. The quantum attacks on tweaked constructions that find a hidden period (Simon's algorithm) need a secret value XORed onto an input that the attacker chooses, and the encryption to be run on a superposition of inputs. This format has no such value, because the tweak is the key and the message never enters the cipher, and there is no such access.
 
 ### 2.5 What "slow" means
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 41 MB/s with a key file | you <!-- OPEN (analysis): whether an attacker ever runs the cipher --> |
-| One guess at a key file | the tag check of the smallest file <!-- OPEN (analysis): its cost in SHA-256 compressions --> | the attacker |
-| One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.9 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
+| Encrypting and decrypting | about 41 MB/s with a key file | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| One guess at a key file | the tag check of the smallest file: 9 SHA-256 compressions (4 for the MAC key, 5 for the tag) | the attacker |
+| One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
 
 Measured on an Intel Core Ultra 7 265 under Linux, on one core, with program 1.0.0 as the `ci` preset builds it (vector code: AVX2), best of three:
 
@@ -249,7 +254,7 @@ Measured on an Intel Core Ultra 7 265 under Linux, on one core, with program 1.0
 | 16 MiB with a key file | 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s (0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code only, `-DGROOVYCHACHA_SIMD=OFF`) |
 | ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) |
 | A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s |
-| A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.9 s |
+| A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.8 s |
 | Peak memory with a phrase | 2.0 GiB |
 | File for a message of 1 byte | 100 bytes = 36 header + 32 block + 32 tag |
 
@@ -259,7 +264,7 @@ One HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets the speed of 
 
 The construction has not been reviewed by others.
 
-<!-- OPEN (analysis): what the figures of this section are and are not, for a key file of random keys and for a phrase -->
+The figures in this section are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
 
 ---
 
@@ -277,7 +282,7 @@ Encryption works on blocks of 256 bits, 32 bytes. Every block is XORed with 32 b
 
 The key K is 256 bits: the four lines of a key file, or 32 bytes that Argon2 makes from the phrase. HMAC-SHA-256 makes the key of the tweaks, the key of the authentication tag and the mask of the length byte from all 256 bits and the random salt of the file, so every bit of the key influences every step, and two files encrypted with the same key file share no key.
 
-Every block gets its own tweak, an HMAC-SHA-256 under the key of the tweaks of the block number, and that tweak is the ChaCha20 key of the block. So every block, within one file or across files, is encrypted by its own instance of ChaCha20. <!-- OPEN (analysis): which attacks on a large file this rules out, and how the strength of the cipher depends on it (section 2) --> The whole output is protected by an HMAC-SHA-256 tag, which is checked before anything is decrypted, so a changed file is rejected rather than decrypted to garbage.
+Every block gets its own tweak, an HMAC-SHA-256 under the key of the tweaks of the block number, and that tweak is the ChaCha20 key of the block. So every block, within one file or across files, is encrypted by its own instance of ChaCha20. No two blocks share a keystream, so equal plaintext blocks give unrelated ciphertext blocks and a large file shows no pattern; and an attacker never has more than half a keystream block of one ChaCha20 key, which is what the strength of the cipher depends on (section 2). The whole output is protected by an HMAC-SHA-256 tag, which is checked before anything is decrypted, so a changed file is rejected rather than decrypted to garbage.
 
 On completion of encryption, the result can be translated into Low-ASCII (e-mail style) using the following characters:
 
@@ -406,7 +411,7 @@ Put `phrase` on the command line instead of `key=` (and, if you want the program
 
 A word goes before a variable, and when both variables are set and no word is given, Argon2i is used. `argon2i` together with `argon2id` is error 9.
 
-Deriving the key takes about 7.7 seconds with Argon2i and about 1.9 seconds with Argon2id on Linux x86-64 (section 2.5).
+Deriving the key takes about 7.7 seconds with Argon2i and about 1.8 seconds with Argon2id on Linux x86-64 (section 2.5).
 
 Argon2id reads memory at places that depend on the phrase during most of its run, and on a machine where other, untrusted code runs at the same time on the same processor (a shared server, a virtual machine on shared hardware, a workstation with other users) such a program can watch the processor cache and use what it sees to test guesses of the phrase. Argon2i addresses memory independently of the phrase from beginning to end, so there is nothing to watch; the price is the longer run, and less resistance to attacks that trade time for memory, which the extra passes make up for (RFC 9106 section 7). Argon2id is what RFC 9106 recommends, and on a machine that only you use, where no such program runs, `argon2id` saves the time. Argon2i does not help against whoever controls the machine itself (the administrator, the hypervisor), who can read the phrase and the table from memory. Before Argon2 the phrase is brought into its canonical form (below), and that is done in the same steps and with the same memory accesses for every phrase of one length, whatever its characters: such a program can learn how long the phrase is and nothing else about it ([ANALYSIS.md](ANALYSIS.md)).
 
@@ -432,13 +437,18 @@ What stays different: upper and lower case, and characters that only look alike,
 
 Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for the whole of format 1.0.0.
 
-**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. <!-- OPEN (analysis): how many bits ordinary text and a remembered sentence carry, against the strength of the cipher --> Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
+**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. The cipher cannot be stronger than the phrase: ordinary text carries only 1 to 1.5 bits per character, so a 20-character sentence is worth 20 to 30 bits and even a long one stays far below the 256 bits of the cipher. Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
 
 **So: let a password manager generate a random string, store it there, and use that as the phrase.** How long the string must be depends on the characters it draws from:
 
-<!-- OPEN (analysis): the table of the length of a random phrase for each target strength (printable ASCII, letters and digits, hexadecimal, Diceware words), what the 20-character minimum is sized for, and whether the 1000 characters cover every row -->
+| Target | Printable ASCII (95 characters) | Letters and digits (62) | Hexadecimal (16) | Diceware words (7776) |
+|---|---|---|---|---|
+| 128 bits | 20 | 22 | 32 | 10 |
+| 256 bits (the cipher's ceiling) | 39 | 43 | 64 | 20 |
 
-<!-- OPEN (analysis): the strength of a phrase against a quantum computer, and which row of the table to take for it -->
+The 20-character minimum is sized for such random input: 20 random printable ASCII characters carry about 131 bits. The 1000 characters that a phrase may hold are many times what any row of this table asks for.
+
+Against a quantum computer the effective strength of a phrase halves (Grover's algorithm): for 128 bits of post-quantum security, the level of a 256-bit key, take the 256-bit row.
 
 Details are in [ANALYSIS.md](ANALYSIS.md). If you must rely on memory alone, use a long sentence that exists nowhere else, and treat it as the lesser option it is.
 

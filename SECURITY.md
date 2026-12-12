@@ -30,12 +30,24 @@ HMAC-SHA-256 with a 256-bit key makes the tweaks and the authentication key of e
 256 key bits and a random salt; with the random nonce, every block has its own instance of the
 cipher.
 
-<!-- OPEN (analysis): what the strength rests on; the cost of a key search with a key file of random keys, on a classical and on a quantum computer, with the data and memory it needs; what an attacker can see of ChaCha20 and of the tweaks -->
+The strength rests on two things: HMAC-SHA-256 with a 256-bit key as a pseudorandom function, and
+ChaCha20 turning the key of a block into 32 bytes of keystream that cannot be told from random,
+with every ChaCha20 key used for one block only. With a key file of random keys a key search takes
+about 2^256 guesses, about 2^128 on a quantum computer, with one file and negligible memory.
+Someone who knows the plaintext of a block sees 32 bytes of ChaCha20 keystream, half of one
+keystream block, under a key that is used for that block alone; he never sees a tweak. The
+published attacks on ChaCha reach 7.5 of its 20 rounds and need many keystream blocks of one key.
+**The strength figures are estimates.**
 
 There is one layer and no second line of defence. A tweak used twice with the same nonce needs two
 files of one key file with the same random salt and the same random nonce.
 
-<!-- OPEN (analysis): the chance of that, and what protects the blocks concerned then -->
+The chance of that is 2^-224 for a pair of files, about 2^-161 for 2^32 files; the two files would
+be XORed with the same keystream, and nothing would protect the XOR of their plaintexts. The same
+salt alone has a chance of about 2^-65 for 2^32 files. The nonces then differ, and the blocks
+concerned are protected by ChaCha20 under one key with two nonces: about 2^256 work, about 2^128
+on a quantum computer, the figures of the key search, with a known block of one of the two files
+and negligible memory.
 
 A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag check
 before decryption is what refuses a changed file. The program draws the salt and the nonce itself
@@ -50,7 +62,8 @@ ChaCha20 is GroovyChaCha's own.
 
 - **A guessable phrase.** The phrase is chosen by a person: every guess costs the attacker one
   Argon2 run with 2 GiB of memory, on one file, and no more.
-  <!-- OPEN (analysis): the strength of a phrase against that of the cipher -->
+  The cipher cannot be stronger than the phrase, and a sentence that a person can remember carries
+  1 to 1.5 bits per character, far below the 256 bits of a key file.
   Use a random string from a password manager, or a key file with four random keys (README,
   section 7).
 - **Someone who can run code as you, or as root or an administrator.** That person can read the process's memory, the
@@ -101,7 +114,13 @@ against the vectors of their standards, the two ChaCha20 implementations against
 the keys, the tweaks, the cipher and the files of the format against known answers computed by an
 independent implementation; they do not show that the construction is sound.
 
-<!-- OPEN (analysis): what is not verified about the strength of the construction and of ChaCha20 as it is used here -->
+The strength figures are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs. What the argument
+assumes is not proved: that HMAC-SHA-256 gives keys and tweaks that are independent, and that one
+ChaCha20 block function under a key used once gives 32 bytes that cannot be told from random (the
+published analysis of ChaCha20 is of one key that makes many keystream blocks, and it reaches 7.5
+of the 20 rounds). Nobody else has checked the argument that joins the two. The figures for
+ChaCha20 are those of the papers that ANALYSIS.md names, some of them known from their abstracts
+only, and this project has made no cryptanalysis of ChaCha20 of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):
 

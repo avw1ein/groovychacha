@@ -358,7 +358,7 @@ decryption    m_i  =  c_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]
 
 A block's own $T_i$ is used for that block alone; the salt in the tweak key makes the tweaks of a file depend on the salt of that file.
 
-<!-- OPEN (analysis): what the per-block key (the tweak as ChaCha20 key) gives an attacker or denies him, with the reference to ANALYSIS.md -->
+Because the tweak is the key, someone who knows the plaintext sees the first 32 bytes of one keystream block of each $T_i$, at one counter and nonce, and never a $T_i$ itself; no two blocks give him keystream of the same key. A search for one $T_i$ takes about $2^{256}$ block functions and opens no other block. What this buys is in [ANALYSIS.md](ANALYSIS.md), sections 3 and 7.1.
 
 ### 3.3 What is fixed per file and what changes per block
 
@@ -486,7 +486,7 @@ plaintext          .         one bit   .         .         .      the same bit o
 
 A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag over the header and every block, checked before anything is decrypted, is what refuses a changed file. `test_primitives` checks that one changed key bit changes between 192 and 320 of the 512 bits of a keystream block.
 
-<!-- OPEN (analysis): what these facts mean for an attacker (no diffusion inside a block, malleability before the tag, the role of the tag), with the reference to ANALYSIS.md -->
+For an attacker these facts mean that a change of the ciphertext is a change of the plaintext that he can aim: he flips the bits that he chooses, and where he knows a plaintext block he can put any block in its place, $c_i' = c_i \oplus m_i \oplus m_i'$. The tag is the only guard against that, and making a changed file pass it is one success in $2^{256}$ tries ([ANALYSIS.md](ANALYSIS.md), sections 7.3 and 8).
 
 ## 6. Inside the ChaCha20 box
 
@@ -541,7 +541,7 @@ QR( x3, x7, x11, x15 )     column 3             QR( x3, x4, x9,  x14 )
 
 Ten double rounds are 20 rounds, 80 quarter rounds. Then the input state $s$ is added to the result word by word, and the 16 words are written out least significant byte first: word 0 is bytes 0 to 3 of the keystream block, word 15 bytes 60 to 63. A block of data uses bytes 0 to 31, words 0 to 7. The code is `block` and `chacha20_quarter_round` in [src/chacha20.cpp](src/chacha20.cpp) and [src/chacha20.h](src/chacha20.h); `test_primitives` checks it against the quarter round, block function and encryption vectors of RFC 8439, on both implementations.
 
-<!-- OPEN (analysis): how the rounds spread a change of one state bit, and what is known about ChaCha20, with the reference to ANALYSIS.md -->
+A quarter round changes each of its four words twice and lets every one of them affect all four. A column round mixes the words of each column, and the diagonal round after it brings one word of every column together, so after two rounds every word of the state depends on all sixteen. After 20 rounds every keystream bit depends on every bit of $T_i$, of the counter and of the nonce; the test of section 5 measures it for the key bits. The published attacks on ChaCha reach 7.5 of the 20 rounds, and they need many keystream blocks of one key; what is known about ChaCha20 is in [ANALYSIS.md](ANALYSIS.md), section 7.2.
 
 ## 7. Work per block and per file
 
@@ -579,9 +579,9 @@ compressions of SHA-256:
 
 The compressions per block tend to 2.5: SHA-256 does more of the work than ChaCha20 does.
 
-<!-- OPEN (analysis): what a guess of K against a file costs an attacker in SHA-256 compressions and ChaCha20 block functions, with the reference to ANALYSIS.md -->
+A guess of $K$ against the smallest file takes 9 of the 17 compressions (the MAC key and the tag) and no ChaCha20 block function at all ([ANALYSIS.md](ANALYSIS.md), section 5.6).
 
-Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux, program 1.0.0, the build of the `ci` preset, best of three: 16 MiB take 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s, and 0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`); 1 MiB takes 0.036 s to encrypt and 0.038 s to decrypt. The HMAC-SHA-256 of every block, two compressions, sets the speed, so the vector code does not make the program faster. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.9 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
+Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux, program 1.0.0, the build of the `ci` preset, best of three: 16 MiB take 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s, and 0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`); 1 MiB takes 0.036 s to encrypt and 0.038 s to decrypt. The HMAC-SHA-256 of every block, two compressions, sets the speed, so the vector code does not make the program faster. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.8 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
 
 ---
 
