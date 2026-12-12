@@ -1,0 +1,746 @@
+# GroovyChaCha 1.0.0: software structure and flow
+
+This document describes how the program is built and how data moves through it. For the cryptographic reasoning see [ANALYSIS.md](ANALYSIS.md); for usage see [README.md](README.md); for diagrams of one block passing through the cipher see [VISUALIZATION.md](VISUALIZATION.md); for the tests, the local check list and what the tests cannot show see [TESTING.md](TESTING.md); for the threat model and how to report a problem see [SECURITY.md](SECURITY.md); for what each release contains see [CHANGELOG.md](CHANGELOG.md).
+
+## 1. Overview
+
+GroovyChaCha is a single-process command line tool written in C++11 for Linux and Windows on x86-64 and on arm64, with no third-party dependencies. Everything that needs the operating system is in one platform layer (sections 2 and 11). It reads one input file completely into memory, transforms it, and writes one output file. There is no daemon, network access, or persistent state.
+
+The program reads and writes one file format, GroovyChaCha 1.0.0, named after the release that introduced it: one layer of ChaCha20 on a block of 256 bits, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, a random salt and nonce, HMAC-SHA-256 for the key derivation, the tweaks and the tag, and Argon2 for a phrase. The key K of a file is 256 bits: four lines of a key file, or 32 bytes of Argon2 output.
+
+```
+groovychacha act=e|d|em|dm in=FILE out=FILE key=KEYFILE | phrase [argon2i|argon2id] [requirelock]
+```
+
+| `act=` | Meaning | Steps |
+|---|---|---|
+| `e` | Encrypt, binary output | read, `seal`, write |
+| `d` | Decrypt, binary input | read, `unseal`, write |
+| `em` | Encrypt, e-mail text output | read, `seal`, `high2low`, write |
+| `dm` | Decrypt, e-mail text input | read, `low2high`, `unseal`, write |
+
+The code is split into small units, each with one job. Source files are in [src/](src/); the build is described in [CMakeLists.txt](CMakeLists.txt) and [CMakePresets.json](CMakePresets.json).
+
+| Unit | Files | Responsibility |
+|---|---|---|
+| Entry point | [main.cpp](src/main.cpp) | Argument parsing, the choice of the phrase KDF, orchestration, `bad_alloc` handling |
+| Platform | [platform.h](src/platform.h), [platform_posix.cpp](src/platform_posix.cpp) (Linux), [platform_win32.cpp](src/platform_win32.cpp) (Windows) | Everything that needs the operating system and nothing else does: file calls, the system random generator, the same-file test, available memory, whether an x86-64 CPU has AVX2 (`cpu_has_avx2`), the environment variables (`argon2i_requested`, `argon2id_requested`, `lock_required`), process hardening, memory and stack locking, the back end of the wiping allocators, the secret mapping of the Argon2 table, messages, the phrase prompt without echo. No other file of the program includes an OS header |
+| Common | [common.h](src/common.h), [common.cpp](src/common.cpp) | `Buf` and `SecretBuf` with their wiping allocators, the lengths of the container, the KDF parameter sets (`ARGON2I_KDF`, `ARGON2ID_KDF`, `DEFAULT_KDF`, `KEYFILE_KDF`), error messages and `ExitError`, `readfile`, `readsecretfile` and `writefile`, `randbytes`, `wipe`, `ct_equal`, `value_barrier`, size arithmetic that cannot wrap around |
+| Versions | [version.h](src/version.h) | Program version (`PACKAGE_VERSION`); name and magic of the file format (`FORMAT_NAME`, `MAGIC`) |
+| Keys | [keys.h](src/keys.h), [keys.cpp](src/keys.cpp) | Key file parser, phrase prompt, KDF parameter checks (`kdf_ok`, `kdf_written`), key derivation (`derive_keys`), the branch-free hexadecimal digit (`hex_digit`) |
+| Container | [container.h](src/container.h), [container.cpp](src/container.cpp) | `seal` and `unseal`: the container, the tag, the order of operations |
+| Cipher | [groovychacha_cipher.h](src/groovychacha_cipher.h), [groovychacha_cipher.cpp](src/groovychacha_cipher.cpp) | `GroovyChaChaCipher`: the tweak of every block and the encryption of the blocks with ChaCha20; the padding (`pad32`, `unpad32`) |
+| ChaCha20 | [chacha20.h](src/chacha20.h), [chacha20.cpp](src/chacha20.cpp); [chacha20_simd.h](src/chacha20_simd.h), [chacha20_x86.cpp](src/chacha20_x86.cpp), [chacha20_arm.cpp](src/chacha20_arm.cpp) | The ChaCha20 block function (RFC 8439) on many blocks at once, each with a key and a counter of its own (`chacha20_blocks`). Two implementations that give the same bytes: portable code, one block at a time; and vector code, AVX2 on x86-64 (8 blocks at once) and NEON on arm64 (4 blocks at once), used where the build has it and the CPU can run it (`chacha20_vector_available`) |
+| Hashes | [sha256.h](src/sha256.h), [blake2b.h](src/blake2b.h) (+ `.cpp`) | SHA-256 with HMAC-SHA-256; BLAKE2b (RFC 7693) with Argon2's variable-length hash $H'$ |
+| KDF | [kdf.h](src/kdf.h), [kdf.cpp](src/kdf.cpp) | Argon2i and Argon2id (RFC 9106) and the memory check that precedes them |
+| Armor | [armor.h](src/armor.h), [armor.cpp](src/armor.cpp), [crc32.h](src/crc32.h), [crc32.cpp](src/crc32.cpp) | Binary to text conversion for e-mail, with CRC-32 |
+| Text | [text.h](src/text.h), [text.cpp](src/text.cpp), [unicode_tables.h](src/unicode_tables.h) | The canonical form of a phrase (UTF-8 check, Unicode normalisation, removal of invisible characters, at most 1000 characters), computed in constant time; decoding of a key file or e-mail text that comes from another system. The tables are generated by [tools/gen_unicode.cpp](tools/gen_unicode.cpp) |
+| Tests | [test_primitives.cpp](test/test_primitives.cpp), [test_e2e.cpp](test/test_e2e.cpp), [unicode_conformance.cpp](test/unicode_conformance.cpp), [text_reference.cpp](test/text_reference.cpp), [residue_core.cpp](test/residue_core.cpp), [ct_valgrind.cpp](test/ct_valgrind.cpp), [ct_timing.cpp](test/ct_timing.cpp), [ct_branches.sh](tools/ct_branches.sh) | Unit tests of the primitives and of the format, end-to-end tests of the binary, the Unicode conformance check, the plain normaliser that the one of the program is compared with, the memory residue scan, and the constant-time checks (Valgrind with secrets marked uninitialised, a statistical timing test, a branch report of the disassembly) |
+
+Every cryptographic algorithm is implemented here from its standard; no cryptographic library is linked. The same holds for the Unicode normalisation of a phrase. The normative document for each one, and what it is checked against (by `test_primitives` unless stated otherwise):
+
+| Algorithm | Standard | Implementation | Tested against |
+|---|---|---|---|
+| ChaCha20 | RFC 8439 | [chacha20.cpp](src/chacha20.cpp) (portable); [chacha20_x86.cpp](src/chacha20_x86.cpp) (AVX2) and [chacha20_arm.cpp](src/chacha20_arm.cpp) (NEON) | RFC 8439: the quarter round of section 2.1.1, the block function of section 2.3.2 and the five vectors of appendix A.1, the encryption of section 2.4.2 and the three vectors of appendix A.2, on the portable code and on the vector code; the portable code against the vector code on random keys, nonces and counters |
+| SHA-256 | FIPS 180-4 | [sha256.cpp](src/sha256.cpp) | The FIPS 180-4 examples (empty message, `"abc"`, the two-block message, one million `a`) |
+| HMAC-SHA-256 | RFC 2104 (FIPS 198-1) | [sha256.cpp](src/sha256.cpp) | RFC 4231 test cases 2 and 6 |
+| BLAKE2b | RFC 7693 | [blake2b.cpp](src/blake2b.cpp) | RFC 7693 vectors |
+| Argon2i, Argon2id, $H'$ | RFC 9106 (version 0x13) | [kdf.cpp](src/kdf.cpp), [blake2b.cpp](src/blake2b.cpp) | RFC 9106 vectors and the reference implementation's vectors |
+| CRC-32 | IEEE 802.3, as in zlib | [crc32.cpp](src/crc32.cpp) | Standard check value of `"123456789"` |
+| Normalisation (NFKC) | Unicode Standard Annex #15, Unicode 18.0.0 | [text.cpp](src/text.cpp); tables generated from the Unicode Character Database into [unicode_tables.h](src/unicode_tables.h) | The complete `NormalizationTest.txt` of that version (target `check_unicode`); a fixed subset in `test_primitives`; in both, the plain normaliser of the tests ([text_reference.cpp](test/text_reference.cpp)) |
+| The format itself | this document, sections 5 and 6 | [keys.cpp](src/keys.cpp), [groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), [container.cpp](src/container.cpp) | Known answers of the keys, the tweaks of blocks 0 and 259, ten blocks, and six blocks across the wrap of the counter, computed by an independent implementation (Python's `hmac` and `hashlib` with the ChaCha20 of its `cryptography` library) |
+
+## 2. Layers and module dependencies
+
+The program is layered. Higher layers call lower ones; nothing calls upward. `common` is used by almost everything and is omitted from some arrows below for readability.
+
+In words: `main` drives everything. It asks `keys` for key input, `container` for sealing or unsealing, `armor` for text conversion, `common` for file I/O and the platform layer for the environment variables. `container` combines `keys` (key derivation) with `groovychacha_cipher` and `sha256` (the tag). `groovychacha_cipher` uses `sha256` (HMAC) for the tweaks and `chacha20` for the keystream. `chacha20` calls the vector code (`chacha20_x86.cpp` with AVX2 or `chacha20_arm.cpp` with NEON, declared in `chacha20_simd.h`) where the build has it, and asks the platform layer (`cpu_has_avx2`) whether an x86-64 CPU has AVX2. `keys` uses `sha256` (HMAC) to derive the keys and `kdf` (Argon2i and Argon2id) for phrases, and `kdf` uses `blake2b`. `keys` and `armor` use `text` for what comes from outside as text: the phrase, the key file and the e-mail message. The platform layer is below everything else: `common`, `keys`, `kdf`, `chacha20` and `main` call it, and it calls nothing of the program but `wipe`.
+
+```mermaid
+flowchart TD
+    main["main.cpp<br/>CLI and orchestration"]
+    armor["armor<br/>high2low / low2high"]
+    crc["crc32<br/>Crc32"]
+    container["container<br/>seal / unseal"]
+    keys["keys<br/>readkeyfile, getphrase,<br/>derive_keys, kdf_ok, kdf_written"]
+    cipher["groovychacha_cipher<br/>GroovyChaChaCipher, pad32, unpad32"]
+    chacha20["chacha20<br/>chacha20_blocks"]
+    chacha20simd["chacha20_x86, chacha20_arm<br/>AVX2 and NEON"]
+    kdf["kdf<br/>argon2 (i, id)"]
+    blake2b["blake2b<br/>Blake2b, blake2b_long"]
+    sha256["sha256<br/>Sha256, Hmac256"]
+    text["text<br/>canonical_phrase, decode_text"]
+    common["common<br/>Buf, SecretBuf, file I/O,<br/>randbytes, errorexit, ct_equal"]
+    platform["platform<br/>files, random numbers, memory, hardening,<br/>cpu_has_avx2, environment variables"]
+
+    main --> armor
+    main --> container
+    main --> keys
+    main --> common
+    main --> platform
+    armor --> crc
+    armor --> text
+    keys --> text
+    container --> keys
+    container --> cipher
+    container --> sha256
+    keys --> kdf
+    keys --> sha256
+    cipher --> chacha20
+    cipher --> sha256
+    chacha20 --> chacha20simd
+    chacha20 --> platform
+    kdf --> blake2b
+    kdf --> platform
+    container --> common
+    cipher --> common
+    keys --> common
+    keys --> platform
+    text --> common
+    common --> platform
+```
+
+## 3. Class and data model
+
+Most units are free functions; the stateful parts are small classes and structs.
+
+In words: `GroovyChaChaCipher` is the cipher of the format. At construction it keys an `Hmac256` object with the tweak key and keeps the nonce of the file. The HMAC object is keyed once, and its pad states are reused for the tweak of every block (`tweak`), one HMAC output for one tweak. `crypt` computes the tweaks eight at a time and hands them to `chacha20_blocks`, so the vector code gets full batches. ChaCha20 keeps nothing between calls: `chacha20_blocks` is a free function, and every block brings its own key. `KeyInput` carries what the user supplied (a phrase, or the four keys of a key file, 32 bytes); `KeyMaterial` is what is left after derivation: the tweak key, the MAC key and the mask of the length byte. `KdfParams` are the Argon2 parameters and the variant (Argon2id or Argon2i), stored in the file header. `PhraseScan` is what the constant-time pass over a phrase found (section 7.1).
+
+```mermaid
+classDiagram
+    class GroovyChaChaCipher {
+        -Hmac256 tweakmac_
+        -uint8 nonce_[12]
+        +GroovyChaChaCipher(tweakkey, nonce)
+        +tweak(i, out) void
+        +crypt(p, n, first) void
+    }
+    class Sha256 {
+        +uint32 h[8]
+        +uint8 buf[64]
+        +uint64 total
+        +update(p, n) void
+        +final(out) void
+    }
+    class Hmac256 {
+        +Sha256 inner
+        +Sha256 outer
+        +Hmac256(key, klen)
+        +mac(msg, n, out) void
+    }
+    class Blake2b {
+        +uint64 h[8]
+        +uint8 buf[128]
+        +size_t outlen
+        +update(p, n) void
+        +final(out) void
+    }
+    class Crc32 {
+        -uint32 reg_
+        +update(b) void
+        +value() uint32
+    }
+    class KeyInput {
+        +bool usephrase
+        +bool require_lock
+        +bool any_kdf
+        +SecretBuf phrase
+        +uint8 key[4][8]
+    }
+    class KeyMaterial {
+        +uint8 tweakkey[32]
+        +uint8 mackey[32]
+        +uint8 lenmask
+    }
+    class KdfParams {
+        +uint32 logm
+        +uint32 t
+        +uint32 p
+        +uint32 variant
+    }
+
+    GroovyChaChaCipher *-- Hmac256
+    Hmac256 *-- "2" Sha256
+    KeyInput ..> KeyMaterial : derive_keys
+    KdfParams ..> KeyMaterial : derive_keys
+    KeyMaterial ..> GroovyChaChaCipher : tweakkey
+```
+
+The constants of the format are in [common.h](src/common.h) and [version.h](src/version.h):
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `FORMAT_NAME` | `"GroovyChaCha 1.0.0"` | hashed into every key through the labels, written in the e-mail tag lines, named in the message of error 13 |
+| `MAGIC` | `G C 01 00` | the first four bytes of a container |
+| `KEY_LEN` (`NL` = 4 keys of 8 bytes) | 32 | the key K |
+| `SALT_LEN`, `BLOCK_LEN`, `NONCE_LEN` | 16, 32, 12 | salt, block, nonce |
+| `HDR_LEN` | 36 | magic, the four KDF bytes, salt, nonce |
+| `TAG_LEN` | 32 | HMAC-SHA-256 tag |
+| `PHRASE_MIN`, `PHRASE_MAX`, `PHRASE_LINE_MAX` | 20, 1000, 16000 | code points of a phrase, bytes of the line it comes from |
+| `ARGON2I_KDF` = `DEFAULT_KDF` | `logm` 21, `t` 6, `p` 4, variant 1 | what a phrase goes through when nothing asks |
+| `ARGON2ID_KDF` = `KEYFILE_KDF` | `logm` 21, `t` 1, `p` 4, variant 0 | the word `argon2id`; and the four KDF bytes of a container made with a key file |
+| `MAX_KDF_BYTES` | 2^31 | the largest Argon2 table, 2 GiB |
+
+Free functions by unit:
+
+| Unit | Functions |
+|---|---|
+| common | `Buf` and `SecretBuf` with `SecureAllocator` and `LockedAllocator`, `readfile`, `readsecretfile`, `writefile`, `randbytes`, `wipe`, `ct_equal`, `value_barrier`, `checked_add`, `checked_mul`, `report_error`, `errorexit` and `ExitError`; global `errarg` names the file or argument the next error message refers to |
+| platform (`platform_posix.cpp`, `platform_win32.cpp`) | `secure_zero`, `os_random`, `open_input`, `read_input`, `open_output`, `commit_output`, `remove_output`, `write_output`, `close_file`, `same_file`, `available_memory`, `cpu_has_avx2`, `harden_process`, `exit_process`, `lock_memory`, `secret_map`, `lock_stack`, `scrub_stack`, `secure_alloc`, `locked_alloc` (and their `free`), `write_message`, `utf8_args` (Windows), `stdin_is_terminal`, `read_secret_line`, and one function for each environment variable: `lock_required`, `argon2i_requested`, `argon2id_requested`. The scan build adds the hook `residue_scan_at_exit` (section 9) |
+| keys | `readkeyfile`, `getphrase(confirm)`, `kdf_ok`, `kdf_written`, `derive_keys`, `hex_digit` |
+| container | `seal`, `unseal` |
+| groovychacha_cipher | `pad32`, `unpad32` |
+| chacha20 | `chacha20_blocks`, `chacha20_vector_available`, `chacha20_quarter_round` (`chacha20.h`); `chacha20_avx2` and `chacha20_neon` (`chacha20_simd.h`, in `chacha20_x86.cpp` and `chacha20_arm.cpp`) |
+| kdf | `argon2` (`argon2id` is the same with the variant fixed) |
+| blake2b | `blake2b_long` |
+| armor | `high2low`, `low2high` |
+| text | `decode_text`, `canonical_phrase`; for the tests `phrase_scan`, `normalize`, `ct_sort` |
+
+## 4. Program flow
+
+### 4.1 Top level
+
+`main` (`wmain` on Windows, which first turns the UTF-16 arguments into UTF-8 with `utf8_args`) first calls `harden_process`, which switches on the data-independent timing mode of the CPU on arm64 where it has one, sets the core-file limit to zero and clears the dumpable flag (on Windows: an access list on the process, mitigation policies and no crash dialog; section 12), so a crash leaves no core file and other processes of the same user cannot attach a debugger or read the process memory, and then `lock_stack`, which locks a window of stack in RAM. When everything has returned it calls `scrub_stack`, which wipes the same window, so that temporaries and spilled registers the compiler left behind are gone too, and then `exit_process`, which ends the process with `_exit` (`TerminateProcess` on Windows): the vector registers can still hold plaintext (glibc copies through them), and exit-time code, such as the dynamic linker resolving a lazily bound symbol, would save them on the stack after the wipe. In between, `run` does everything else inside one `try` block (section 8); it is `noinline`, so that its frame lies below the frame of `main` and inside the window that `scrub_stack` wipes.
+
+`run` prints the usage text and returns 3 when there are no arguments. Otherwise `parse_args` takes the four arguments that every run needs (`act=`, `in=`, `out=`, and `key=` or `phrase`) and at most one word of each of the two optional kinds (the phrase KDF, `argon2i` or `argon2id`; `requirelock`), in any order, so four to six in all. Fewer than four or more than six is error 3, an unknown option or an invalid value of `act=` error 4, a duplicate error 9 and a missing argument error 10. `argon2i` together with `argon2id` is error 9, and so is `phrase` together with `key=`, where the key file would not be used; `argon2i` or `argon2id` when encrypting with a key file is error 10. All of this is decided before a phrase is asked. `run` then decides which KDF an encryption writes (below), asks for the phrase, rejects an output that is the same file as the input or as the key file (`same_file`: by name, and by device and inode, so links and other spellings count too), reads the key file and the input and runs the selected pipeline. Output is written last and only if everything before it succeeded.
+
+```mermaid
+flowchart TD
+    start(["start"]) --> noargs{"no arguments?"}
+    noargs -- yes --> usage["print usage, exit 3"]
+    noargs -- no --> parse["parse_args<br/>exit 3, 4, 9 or 10 on error"]
+    parse --> choose["KDF to write"]
+    choose --> usephrase{"phrase option?"}
+    usephrase -- yes --> getphrase["getphrase(confirm = encrypting)<br/>exit 10 if refused on a pipe"]
+    usephrase -- no --> same
+    getphrase --> same{"out is the same file<br/>as in or as the key file?"}
+    same -- yes --> e6["exit 6"]
+    same -- no --> haskey{"key= given?"}
+    haskey -- yes --> readkey["readkeyfile, exit 1 or 5"]
+    haskey -- no --> read
+    readkey --> read["readfile(in), exit 1 on error"]
+    read --> enc{"encrypting?"}
+    enc -- yes --> seal["seal<br/>exit 7, 14 or 15"]
+    seal --> emE{"e-mail style?"}
+    emE -- yes --> h2l["high2low"]
+    emE -- no --> write
+    h2l --> write
+    enc -- no --> emD{"e-mail style?"}
+    emD -- yes --> l2h["low2high<br/>exit 8, 11 or 12 on error"]
+    emD -- no --> unseal
+    l2h --> unseal["unseal<br/>exit 13 on any failure"]
+    unseal --> write["writefile(out), exit 2 on error"]
+    write --> done(["exit 0"])
+```
+
+What an encryption with a phrase writes is decided in `run` before anything is asked or read. The first line that applies counts: a word goes before a variable, and a variable counts only when its value is exactly `1`.
+
+| | In this order |
+|---|---|
+| Phrase KDF | the word `argon2i`: `ARGON2I_KDF`; the word `argon2id`: `ARGON2ID_KDF`; `GROOVYCHACHA_ARGON2I=1` (`argon2i_requested` of the platform layer): `ARGON2I_KDF`; `GROOVYCHACHA_ARGON2ID=1` (`argon2id_requested`): `ARGON2ID_KDF`; otherwise `DEFAULT_KDF`, which is Argon2i |
+| Key file | no KDF runs: the variables are ignored, a word is error 10, and the four KDF bytes of the container are `KEYFILE_KDF` |
+| Locking | `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` (`lock_required`) sets `KeyInput::require_lock`, for encryption and decryption alike |
+
+Decryption follows the file and needs no KDF word; one that is given is checked for duplicates and contradictions like any other and then ignored, and so are the variables. The KDF variant and its parameters come from header bytes 4 to 7, which must be one of the two sets that encryption writes (section 6.1).
+
+Out-of-memory (`std::bad_alloc`) anywhere between reading and writing is caught in `main` and reported as error 7. In phrase mode `argon2` checks beforehand, with `available_memory()` of the platform layer, that the machine has the memory that the KDF parameters ask for (2 GiB, and 64 MiB for the rest of the process) and exits with error 7 itself, because Linux would otherwise grant the allocation and kill the process later (on Windows the commit of the table fails instead, which is error 7 as well).
+
+### 4.2 Encryption sequence
+
+In words: `seal` is given the KDF parameters. It draws a random 16-byte salt and a random 12-byte nonce, derives the key material (for a phrase through Argon2, for a key file directly from its 32 bytes; then HMAC-SHA-256, section 5.1), builds the cipher, pads the plaintext to a multiple of 32 bytes, encrypts every block with ChaCha20 under its own tweak, puts the header in front and appends an HMAC-SHA-256 tag over everything before it (encrypt-then-MAC). The buffer is reserved once for the whole container, so the plaintext is never copied.
+
+The salt and the nonce are drawn inside `seal` and nowhere else; no interface lets a caller supply them, and `seal` exits with error 14 if the random source fails or returns an all-zero salt or nonce. This is an invariant of the design, not a convenience: every block is encrypted with a ChaCha20 key of its own, its tweak, and the fresh salt is what separates the keys of one file from those of every other file (see [ANALYSIS.md](ANALYSIS.md), the section on the salt and the keys of a file).
+
+```mermaid
+sequenceDiagram
+    participant M as main
+    participant C as container (seal)
+    participant R as common (randbytes)
+    participant K as keys (derive_keys)
+    participant O as GroovyChaChaCipher
+    participant H as Hmac256
+
+    M->>C: seal(data, keys, kdf)
+    C->>R: randbytes(salt, 16)
+    C->>R: randbytes(nonce, 12)
+    Note over C: exit 14 if salt or nonce is all zero
+    C->>K: derive_keys(keys, salt, kdf)
+    K-->>C: KeyMaterial (tweakkey, mackey, lenmask)
+    C->>C: reserve room for header, padding and tag
+    C->>O: construct(tweakkey, nonce)
+    Note over O: one keyed HMAC state
+    C->>O: pad32(data, lenmask) then crypt(data), both in place
+    loop each batch of up to eight blocks
+        O->>O: tweak(i) for each block i: its ChaCha20 key
+        O->>O: chacha20_blocks: one keystream block per block, counter i mod 2^32
+        O->>O: XOR the first 32 bytes of each keystream block into its block
+    end
+    C->>C: insert header (magic, kdf params, salt, nonce) in front
+    C->>H: mac(header and ciphertext) with mackey
+    H-->>C: 32-byte tag
+    C->>C: append tag
+    C-->>M: data holds the container
+```
+
+### 4.3 Decryption sequence
+
+In words: `unseal` first checks the magic, then the size against the header, one block and the tag, and the KDF parameters against the two sets that encryption writes, because those bytes are not yet authenticated. It derives the keys, recomputes the HMAC over the whole file except the tag and compares it in constant time. Only if the tag matches does it decrypt. Every failure gives the same error 13, so the program says nothing about which check failed.
+
+```mermaid
+sequenceDiagram
+    participant M as main
+    participant U as container (unseal)
+    participant K as keys (derive_keys)
+    participant H as Hmac256
+    participant O as GroovyChaChaCipher
+
+    M->>U: unseal(data, keys)
+    U->>U: magic must be G C 01 00
+    U->>U: check size (header, at least one block, a multiple of 32, tag)
+    U->>U: kdf_written(params from header)
+    alt any check fails
+        U-->>M: exit 13
+    end
+    U->>K: derive_keys(keys, salt, kdf)
+    K-->>U: KeyMaterial
+    U->>H: mac(data without tag) with mackey
+    H-->>U: expected tag
+    U->>U: ct_equal with the stored tag
+    alt tag differs
+        U-->>M: exit 13
+    end
+    U->>O: construct(tweakkey, nonce)
+    U->>O: crypt(ciphertext part of data), in place
+    U->>U: slide plaintext over the header, wipe stale tail and tag
+    U->>U: unpad32(data, lenmask), wiping the padding
+    U-->>M: data holds the plaintext
+```
+
+## 5. The cipher in detail
+
+The format has four parts: the keys of one container, one block through ChaCha20, the blocks of a file with their tweaks and counters, and the padding.
+
+### 5.1 Key derivation
+
+`derive_keys` in [keys.cpp](src/keys.cpp). K is the 32 bytes of the key file, or 32 bytes of Argon2 output for a phrase; from K on the two cases are the same. Every key is HMAC-SHA-256 under K of a label of its own and the salt, so the keys are outputs of one PRF at different inputs, and every key depends on every bit of K and on the salt:
+
+```mermaid
+flowchart TD
+    in{"KeyInput"} -- phrase --> sc["argon2(variant, phrase, salt, 2^logm KiB, t, p)<br/>output 32 bytes"]
+    in -- key file --> kf["4 keys, 32 bytes, from the file"]
+    sc --> K["K, 32 bytes"]
+    kf --> K
+    K --> tk["tweakkey = HMAC(K, 'GroovyChaCha 1.0.0 tweak' + salt), 32 bytes"]
+    K --> ck["mackey = HMAC(K, 'GroovyChaCha 1.0.0 mac' + salt), 32 bytes"]
+    K --> lm["lenmask = first byte of HMAC(K, 'GroovyChaCha 1.0.0 pad' + salt)"]
+```
+
+The label is the format name, a space and a word, without a terminating zero, followed by the 16 bytes of the salt. One `Hmac256` keyed with K computes the three outputs. There is no cipher key and no label for one: the tweak of a block is its ChaCha20 key (section 5.3). The phrase arrives here in its canonical form (section 7.1), with 20 to 1000 characters; its bytes are the Argon2 password (section 7.2). Two files never share a key, because each has a salt of its own. K, the HMAC output that is not kept and the Argon2 output are wiped before `derive_keys` returns.
+
+### 5.2 One block
+
+The block is 32 bytes. Block *i* of a file is XORed with the first 32 bytes of the ChaCha20 keystream block (RFC 8439, section 2.3) with the key `T_i`, the tweak of the block (section 5.3), the 12-byte nonce of the header and the block counter *i* mod 2^32:
+
+`c_i = m_i XOR (the first 32 bytes of ChaCha20(T_i, nonce, i mod 2^32))`
+
+Encryption and decryption are the same operation. The last 32 bytes of each 64-byte keystream block are not used.
+
+```mermaid
+flowchart TD
+    st["state of 16 words: 4 constants, the key T_i (8 words),<br/>the counter i mod 2^32, the nonce (3 words)"] --> loop
+    subgraph loop ["10 double rounds"]
+        col["column round: 4 quarter rounds"] --> diag["diagonal round: 4 quarter rounds"]
+    end
+    loop --> add["the state added word by word"]
+    add --> ks["64-byte keystream block"]
+    ks --> first["its first 32 bytes"]
+    m["m_i, 32 bytes"] --> x(("XOR"))
+    first --> x
+    x --> c["c_i, 32 bytes"]
+```
+
+A quarter round (`chacha20_quarter_round`) is additions of 32-bit words, XORs and rotations by 16, 12, 8 and 7 bits. The words of the state are read and written little-endian, whatever the byte order of the machine.
+
+`chacha20_blocks(keys, counter, nonce, out, n)` in [chacha20.cpp](src/chacha20.cpp) runs *n* blocks: block *k* has the key at `keys + 32k` and the counter (`counter` + *k*) mod 2^32, and its 64 bytes of keystream go to `out + 64k`. It has two implementations that give the same bytes:
+
+- The portable code runs one block at a time.
+- The vector code runs many blocks at once, one in each 32-bit lane of the vector registers, each lane with its own key and counter: [chacha20_x86.cpp](src/chacha20_x86.cpp) with AVX2, 8 blocks at once (`chacha20_avx2`), and [chacha20_arm.cpp](src/chacha20_arm.cpp) with NEON, 4 blocks at once (`chacha20_neon`), behind [chacha20_simd.h](src/chacha20_simd.h). `chacha20_blocks` gives the vector code as many full groups as there are and runs the rest in the portable code.
+
+`chacha20_blocks` uses the vector code where `chacha20_vector_available()` says that the build has it (the CMake option `GROOVYCHACHA_SIMD`, section 9) and the CPU can run it: on x86-64 when `cpu_has_avx2` of the platform layer says so (section 11.2), on arm64 always, because NEON is in every arm64 CPU. The choice is made when the program runs, at every call. The overload with a sixth argument, `vector`, lets a test make the choice.
+
+### 5.3 The blocks of a file
+
+The tweak `T_i` of block *i* is 32 bytes: HMAC-SHA-256 under the tweak key of the label `GroovyChaCha 1.0.0 block` and *i* as 8 bytes, most significant first (`tweak(i, out)`). The whole output is the tweak; one HMAC output is one tweak. The first block of a file is number 0. The counter of block *i* is *i* mod 2^32, so it wraps after 2^32 blocks (128 GiB); every block has its own key.
+
+`crypt(p, n, first)` works in place on *n* bytes, a multiple of 32, whose first block is block number `first` of the file. It computes the tweaks of eight blocks, hands them to `chacha20_blocks` with the counter of the first of them, so that the vector code gets full batches, XORs the first 32 bytes of each keystream block into its block, and goes on with the next eight. The tweaks and the keystream are wiped when the last block is done. A run that starts at a later block gives the same bytes as that part of a run from block 0.
+
+There is no chaining between the blocks and no file-wide cipher key. A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag, checked before anything is decrypted (section 4.3), is what refuses a changed file. The tweak key depends on every bit of K and on the salt, so every block of every file is encrypted with its own ChaCha20 key.
+
+```mermaid
+flowchart LR
+    I["i, 8 bytes"] --> H["HMAC-SHA-256 with tweakkey<br/>of 'GroovyChaCha 1.0.0 block' + i"]
+    H --> T["T_i, 32 bytes"]
+    T --> CC["ChaCha20 block<br/>key T_i, counter i mod 2^32"]
+    N["nonce of the header"] --> CC
+    CC --> F["first 32 bytes"]
+    P["m_i"] --> X(("XOR"))
+    F --> X
+    X --> C["c_i"]
+```
+
+### 5.4 Padding
+
+`pad32` appends random bytes so the length becomes a multiple of 32, with at least one byte of padding (1 to 32 bytes). The last byte holds the number of data bytes in the last block (0 to 31) in its low five bits and three random bits above them, XORed with `lenmask`.
+
+`unpad32` is only called after authentication has succeeded; it takes the low five bits of the last byte XOR `lenmask` as the length of the last block and wipes the bytes it removes. Both work in place on the caller's buffer.
+
+## 6. File formats
+
+### 6.1 Binary container
+
+```mermaid
+flowchart LR
+    A["magic<br/>4 bytes<br/>G C 01 00"] --> B["KDF params<br/>4 bytes<br/>logm t p variant"] --> C["salt<br/>16 bytes"] --> D["nonce<br/>12 bytes"] --> E["ciphertext<br/>n x 32 bytes, n at least 1"] --> F["HMAC tag<br/>32 bytes"]
+```
+
+| Part | Size | Notes |
+|---|---|---|
+| Magic | 4 bytes | `G`, `C`, the major version of the format (1), minor*16+patch (0x00) |
+| KDF parameters | 4 bytes | `logm`, `t`, `p`, variant |
+| Salt | 16 bytes | random, drawn in `seal` |
+| Nonce | 12 bytes | random, drawn in `seal`; the nonce of ChaCha20 for every block |
+| Header in all | 36 bytes | `HDR_LEN` |
+| Ciphertext | a multiple of 32, at least 32 | every block XORed with the first 32 bytes of its ChaCha20 keystream block; the padding is 1 to 32 bytes |
+| Tag | 32 bytes | HMAC-SHA-256 under the MAC key over header and ciphertext |
+| Smallest container | 100 bytes | header, one block, tag |
+
+A message of *b* bytes gives a container of 36 + 32 (floor(*b* / 32) + 1) + 32 bytes. `unseal` refuses with error 13 another magic and a size that does not fit (no room for header, one block and tag, or a body that is no multiple of 32).
+
+The KDF parameters of a container are checked before use, also in a container made with a key file: `unseal` takes the four bytes only when they are one of the two sets that encryption writes (`kdf_written`: `ARGON2I_KDF` or `ARGON2ID_KDF`), and anything else is error 13, before Argon2 runs. The header is read before the tag can be checked, so this is what keeps a file from choosing a small table or a single pass for the phrase of whoever opens it. `kdf_ok` is the bound of the derivation code itself: `logm` (log2 of the Argon2 memory in KiB) 10 to 21, lanes `p` 1 to 8, so at most 2 GiB of memory, and the variant byte (header byte 7): 0 is Argon2id with passes `t` 1 to 4, 1 is Argon2i with `t` 3 to 8, anything else is rejected. Only a test reaches that range, with `KeyInput::any_kdf`, to seal and open containers with a table of 1 MiB. `seal` writes the parameters that `main` passes to it. With a phrase that is `DEFAULT_KDF`, which is `ARGON2I_KDF` (`logm=21, t=6, p=4, variant=1`: 2 GiB, six passes, four lanes), unless the word `argon2id` or `GROOVYCHACHA_ARGON2ID=1` asks for `ARGON2ID_KDF` (`logm=21, t=1, p=4, variant=0`: 2 GiB, one pass, four lanes; RFC 9106's first recommendation); section 4.1 has the order of the words and the variables. With a key file it is `KEYFILE_KDF`, the bytes of `ARGON2ID_KDF` (21, 1, 4, 0): no KDF runs for a key file and nothing reads them, but the tag covers them and `kdf_written` must accept them. Decryption reads the variant from the header and needs no word. `argon2` in `kdf.cpp` is one implementation for both variants: Argon2i is the data-independent addressing of the first half pass applied to every pass, with the type 1 in the address blocks and in the initial hash.
+
+### 6.2 E-mail (armored) format
+
+`high2low` appends a `0xFF` end marker, encodes the bytes with a 64-character alphabet (`0-9 : ;`, `A-Z`, `a-z`; three bytes become four characters), starts a new line after every 60 encoded characters, and wraps the result in a BEGIN line (N is the count of encoded characters) and an END line, each with an empty line before and after it:
+
+```
+*BEGIN GroovyChaCha 1.0.0 message, valid char: N
+...
+*END GroovyChaCha 1.0.0 message, CRC: C
+```
+
+C is the register of a CRC-32 over the bytes including the end marker (IEEE 802.3, reflected polynomial 0xEDB88320, initial value all ones, without the final inversion), written as a signed 32-bit number. The newline is LF, so equal containers give equal text. `low2high` first undoes the encoding another system may have given the text (`decode_text`: a UTF-8 byte order mark is removed, UTF-16 with a byte order mark becomes bytes), finds the BEGIN line, decodes exactly N valid characters while ignoring everything else (whitespace, line breaks, quoting damage, the surrounding mail text), finds the END line, checks the CRC-32 and removes the end marker. A line may end in LF, CR LF or CR. Both tag lines must start at the beginning of a line, so a message whose tag lines are quoted or indented is not found. No BEGIN line of this format (the BEGIN line of another format included) is error 8; no END line of this format after the body, or a body shorter than N, is error 11; a CRC that differs is error 12. The CRC only catches transmission damage; authenticity comes from the HMAC checked afterwards in `unseal`.
+
+### 6.3 Key file
+
+Four keys of 16 hexadecimal digits, one per line, the first word of the line; the rest of the line is a comment. Empty lines and lines that start with `;` are skipped, spaces and tabs before a key are allowed, and what follows the fourth key is not read. `readkeyfile` passes the file through `decode_text` first and takes LF, CR LF and CR as line endings, so a key file saved by an editor on another system, with a UTF-8 byte order mark or as UTF-16 with a byte order mark, gives the same keys. The text is read by `readsecretfile` into a `SecretBuf`, the locked and wiped buffer that also holds the phrase, and the digits are decoded by `hex_digit` without a branch or a table index on them. A file that cannot be read is error 1; anything else that is not four such keys is error 5, which names the file and never its contents.
+
+The four keys are the 32 bytes of K, the key of the HMAC-SHA-256 that derives every key of a container (section 5.1), so all 256 bits count.
+
+## 7. Phrase input
+
+```mermaid
+stateDiagram-v2
+    [*] --> Prompt
+    Prompt --> Eof : end of input
+    Eof --> [*] : exit 10
+    Prompt --> Refused : no canonical form
+    Refused --> Prompt : terminal
+    Refused --> [*] : piped input, exit 10
+    Prompt --> Confirm : valid, encrypting on a terminal
+    Prompt --> Accepted : valid, otherwise
+    Confirm --> Prompt : phrases differ
+    Confirm --> Accepted : phrases equal
+    Accepted --> [*] : canonical form returned
+```
+
+`getphrase` asks with `Enter key phrase (20 to 1000 characters): ` and, when encrypting on a terminal, a second time with `Repeat key phrase: `. Echo is switched off on a terminal, and switched back on by a destructor however the prompt is left; a handler for SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGTSTP restores it too and flushes the typed input, and after SIGCONT the echo goes off again. If the echo cannot be switched off, `read_secret_line` reads nothing and the program stops with error 10. (On Windows the console mode switches the echo off; a Windows console delivers the line as UTF-16, which `utf16_to_utf8` turns into UTF-8 in constant time, and a line that starts with Ctrl+Z is the end of the input; section 11.2.) The phrase is read by `read_secret_line` of the platform layer with `read(2)`, one byte at a time (on Windows with `ReadFile`, or with `ReadConsoleW` from a console), into a `SecretBuf` that is reserved once for all that is kept of a line, 16002 bytes, so no stdio buffer holds a copy and the buffer never grows: what a line has beyond that is read and not kept, and `canonical_phrase` refuses the line as too long (section 7.1). Piped input is read once and never confirmed. The confirmation compares canonical forms: their lengths, and then their bytes with `ct_equal`.
+
+### 7.1 The canonical form of a phrase
+
+What a terminal or a pipe delivers for one typed phrase differs between systems, keyboards and shells. `canonical_phrase` in [text.cpp](src/text.cpp) turns the line it is given into the bytes that are hashed, in these steps, the same ones for encryption and decryption:
+
+| Step | What | If it fails |
+|---|---|---|
+| 1 | Remove one trailing CR | |
+| 2 | The bytes must be well-formed UTF-8: shortest form, no surrogates, at most U+10FFFF | refused |
+| 3 | No control character (U+0000-001F, U+007F-009F), so no tab and no escape sequence of an arrow key | refused |
+| 4 | Normalise: compatibility decomposition, removal of the code points with the property Default_Ignorable_Code_Point, canonical ordering, canonical composition. This is NFKC of the text without its invisible characters | |
+| 5 | Remove trailing spaces | |
+| 6 | At least 20 and at most 1000 code points must be left | refused |
+
+Step 4 makes one phrase of an accent typed as a separate character, of full-width and half-width forms, of no-break and other spaces and of ligatures, and removes zero width characters, soft hyphens, direction marks, variation selectors and a byte order mark. Leading spaces, case and look-alike characters are left as they are. A line of more than 16000 bytes, a CR at its end not counted, is refused as too long before step 1 and without being looked at: that is 16 bytes for each of the 1000 code points, and `test_primitives` computes from the tables that a code point of the canonical form needs no more than that when it is typed in its parts. A refused phrase is asked again on a terminal and is error 10 otherwise; that happens before the key derivation, so an unusable phrase never costs the 2 GiB of Argon2 and never ends in error 13.
+
+**These rules are part of the file format**: they decide which keys a phrase gives. So are the tables in [unicode_tables.h](src/unicode_tables.h), which [tools/gen_unicode.cpp](tools/gen_unicode.cpp) makes from the Unicode Character Database, version 18.0.0: 5982 decompositions, 422 ranges of combining classes, 961 composition pairs and 17 ranges of ignorable code points; Hangul syllables are computed. Characters that a later Unicode version adds pass through unchanged. `test_primitives` compares a SHA-256 of the tables with a stored value, so that tables of another version cannot slip in under the same format name.
+
+**The canonical form is computed in constant time.** No branch, no memory address and no division depends on the characters of the phrase, and every loop runs to a bound that follows from the number of bytes of the line. `phrase_scan` in [text.cpp](src/text.cpp) does steps 1 to 6 in this way:
+
+- The UTF-8 check and the decoding are one pass with its state in masks. A code point is put in the slot of its first byte; the slots of its other bytes hold nothing.
+- Decomposition: every slot is compared with all 5982 entries of the table, and a Hangul syllable is taken apart with multiplications where the definition divides. What slot $i$ becomes goes to the cells from $6i$ on. Six cells for every byte are enough: the longest decomposition has 18 code points and replaces the three bytes of U+FDFA, and a code point of two or of four bytes becomes at most three.
+- Every cell is compared with all 17 ranges of ignorable code points and all 422 ranges of combining classes.
+- Canonical ordering is one sort of all cells, by the number of the starter before them, their class and their place. The sort is the merge exchange of Knuth (*The Art of Computer Programming*, volume 3, algorithm 5.2.2M): which cells are compared depends on their number alone, and two cells change places through a mask.
+- Composition is one pass. The starter is kept in a variable while marks may still join it and is written when the next starter comes, with the place where it stood; every pair is compared with all 961 pairs of the table and with the arithmetic of Hangul.
+- Every code point becomes four cells of one byte of UTF-8, and a second sort brings the bytes into their order and next to each other. One pass from the end drops the trailing spaces and counts the bytes and the code points.
+
+A choice between two values is made with a mask (`sel`, and `sel64` for 64-bit values), never with a branch, and `value_barrier` stands where a mask is made, so that the compiler cannot turn it back into one. `canonical_phrase` is `phrase_scan` and the branches on what it found: whether the phrase can be used, and how long its canonical form is. So what an observer of the time or of the cache can learn of a phrase is the number of bytes of the line, the number of bytes of its canonical form, which is the length of what Argon2 is given, and the refusal. `normalize`, by which the tests reach step 4, is the same code with 18 cells for a code point.
+
+A cell is a 64-bit word (the code point in 21 bits, its place in 17, its class in 8, the number of its starter in 17) and a byte cell a 32-bit word. They are in vectors with `LockedAllocator` like the phrase itself, so they are locked, wiped and unmapped when released, and the arrays on the stack that hold a decomposition are wiped before they are left. When the canonical form is made, the phrase is given a buffer of its own size, and the larger ones of the reader and of the normalisation are wiped and released before the keys are derived.
+
+### 7.2 From the phrase to the keys
+
+The bytes of the canonical phrase are the password of Argon2 (RFC 9106, version 0x13; `argon2` in [kdf.cpp](src/kdf.cpp)), and the salt is the 16-byte salt of the container. The output is 32 bytes: K, from which every key follows as it does with a key file (section 5.1).
+
+| Parameters | Variant byte | Memory | Passes | Lanes | Written when |
+|---|---|---|---|---|---|
+| `ARGON2I_KDF`, which is `DEFAULT_KDF` | 1, Argon2i | 2 GiB (`logm` 21) | 6 | 4 | nothing asks; the word `argon2i`; `GROOVYCHACHA_ARGON2I=1` |
+| `ARGON2ID_KDF` | 0, Argon2id | 2 GiB (`logm` 21) | 1 | 4 | the word `argon2id`; `GROOVYCHACHA_ARGON2ID=1` |
+
+Argon2i addresses its memory independently of the phrase in every pass, which is what a machine shared with untrusted code needs, and runs more passes (RFC 9106, section 7.2). Argon2id does so only in the first half of the first pass, and is about four times faster. On the machine of the measurements a phrase adds about 7.7 s to a run with Argon2i and about 1.9 s with Argon2id ([TESTING.md](TESTING.md), section 7).
+
+<!-- OPEN (analysis): what the passes and the memory of each variant give against a guess of the phrase -->
+
+The choice is made when encrypting (section 4.1) and written in header bytes 4 to 7, which the tag covers. Decryption runs what the header says, which must be one of the two sets that encryption writes (`kdf_written`, section 6.1). Before the table is allocated `argon2` checks that the machine has the memory (error 7). The table is a `memfd_secret` mapping where the kernel (5.14 and later) and the lock limit allow it, and otherwise an ordinary private mapping that is locked in RAM when `RLIMIT_MEMLOCK` allows it; with `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` a table that cannot be locked is error 15 (section 12).
+
+## 8. Error handling
+
+All failures end in `errorexit(code)`, which prints a message to stderr and throws `ExitError{code}`; `main` catches it, and `bad_alloc` (reported as error 7), and passes the code to `exit_process`. There is no `exit` call on an error path, because `exit` would skip the destructors that wipe the keys, the cipher state and the data buffer. Nothing else uses exceptions, and nothing may catch `ExitError` except `main` and the tests. The global `errarg` carries the file name or argument for the message. Key-file errors name only the file. Number 16 is not used.
+
+| Code | Raised by | Meaning |
+|---|---|---|
+| 0 | | success |
+| 1 | `readfile`, `readkeyfile` | cannot read (open failure, directory, read error) |
+| 2 | `writefile` | cannot write (also refuses a symbolic link as output, on Windows any reparse point, and on Linux a FIFO that belongs to another user; the output is a temporary file (mode 0600 on Linux) that replaces the target only when complete, and is removed on every failure and when a signal ends the program while it writes; on Windows the system deletes it when the process is ended) |
+| 3 | `run`, `parse_args` | fewer than four or more than six arguments; no arguments at all prints the usage text |
+| 4 | `parse_args`, `wmain` | an invalid option, or an invalid value of `act=`; on Windows an argument that is not valid UTF-16 |
+| 5 | `readkeyfile` | faulty key file |
+| 6 | `run` | the output is the same file as the input or as the key file |
+| 7 | `argon2`, `main` | out of memory: the machine has less than 2 GiB available for the KDF, or an allocation failed |
+| 8 | `low2high` | no BEGIN line of this format |
+| 9 | `parse_args` | a duplicate argument; `argon2i` with `argon2id`; `phrase` with `key=` |
+| 10 | `parse_args`, `getphrase` | a missing argument; `argon2i` or `argon2id` when encrypting with a key file; a phrase that is refused when the input is not a terminal; the end of the input at the prompt (Ctrl+D, or Ctrl+Z in a Windows console); a terminal or console whose echo cannot be switched off |
+| 11 | `low2high` | no END line of this format, or a body shorter than the count of the BEGIN line |
+| 12 | `low2high` | CRC mismatch |
+| 13 | `unseal` | authentication failed: wrong key, damaged data, a file that is not of format 1.0.0, or KDF bytes that encryption does not write |
+| 14 | `randbytes`, `seal` | the system random generator failed or returned an all-zero salt or nonce |
+| 15 | `argon2` | the 2 GiB could not be locked in RAM and `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` is given (`KeyInput::require_lock`) |
+
+## 9. Build and test structure
+
+This section describes how the build is put together. What the tests prove, the local check list, the rules for writing a test and what the tests cannot show are in [TESTING.md](TESTING.md).
+
+[CMakeLists.txt](CMakeLists.txt) is the only build. It refuses any target but Linux or Windows on x86-64 or arm64 (and s390x for the big-endian test build, `GROOVYCHACHA_BIG_ENDIAN_TEST`), and any compiler but GCC or Clang, or MSVC on Windows (MinGW-w64 GCC builds the Windows code for the local compile check); it asks the compiler which architecture it targets (`__x86_64__` or `_M_X64`, `__aarch64__` or `_M_ARM64`), not `CMAKE_SYSTEM_PROCESSOR`. It builds the units except `main.cpp` as the library `groovychacha_core`, with the platform file of the system ([platform_posix.cpp](src/platform_posix.cpp) or [platform_win32.cpp](src/platform_win32.cpp)), then `groovychacha`, `test_primitives`, `test_e2e`, the scan library `groovychacha_core_scan` and the scan binary `groovychacha_scan` (the same sources with `GROOVYCHACHA_RESIDUE_SCAN`), the preloaded scanner `residue_scan.so` (Linux), and `ct_valgrind` (Linux) and `ct_timing`, all with C++11 and no compiler extensions. GCC and Clang: `-Wall -Wextra`, and `-O2` with no `-DNDEBUG` in a Release build. MSVC: `/W4 /utf-8`, `/O2 /Ob2` with no `/DNDEBUG`, and the C and C++ runtime linked in (`/MT`); MinGW links them in with `-static`. On Windows the program and the scan binary link `bcrypt` and `advapi32`, and `test_primitives` also `psapi`.
+
+[CMakePresets.json](CMakePresets.json) has six presets, each with its directory under `build/` and the generator Ninja, which compiles on every thread of the machine:
+
+| Preset | What |
+|---|---|
+| `default` | Release |
+| `ci` | Release, warnings are errors: the local check before a commit |
+| `debug` | Debug, warnings are errors (no `_FORTIFY_SOURCE`) |
+| `arm64` | `ci` cross-built for Linux on arm64 with [cmake/aarch64-linux-gnu.cmake](cmake/aarch64-linux-gnu.cmake) (`aarch64-linux-gnu-g++`, emulator `qemu-aarch64 -L /usr/aarch64-linux-gnu`); its test preset sets `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu`, so that QEMU user mode (through `binfmt_misc`) also finds the arm64 C library for the programs that `test_e2e` starts |
+| `s390x` | `ci` cross-built for Linux on s390x, a big-endian CPU, with [cmake/s390x-linux-gnu.cmake](cmake/s390x-linux-gnu.cmake) and `GROOVYCHACHA_BIG_ENDIAN_TEST=ON`, a test build only: the unit tests and the test `interop` against the program of `build/ci` (`GROOVYCHACHA_INTEROP_PEER`), under QEMU user mode with `QEMU_LD_PREFIX=/usr/s390x-linux-gnu` |
+| `mingw-x86_64` | `ci` cross-built for Windows on x86-64 with MinGW-w64 GCC ([cmake/x86_64-w64-mingw32.cmake](cmake/x86_64-w64-mingw32.cmake)): it compiles and links the Windows code with warnings as errors; nothing runs (no test preset) |
+
+`cmake --preset ci && cmake --build --preset ci && ctest --preset ci` builds and tests the program; the test presets print every line of a test (`verbose`).
+
+| Option | Default | What |
+|---|---|---|
+| `GROOVYCHACHA_WERROR` | OFF | warnings are errors (ON in every preset but `default`) |
+| `GROOVYCHACHA_BUILD_TESTS` | ON | the tests |
+| `GROOVYCHACHA_HARDEN` | ON | the hardening flags of [cmake/harden.cmake](cmake/harden.cmake) and the test `hardening` (section 12) |
+| `GROOVYCHACHA_OPT_LEVEL` | 2 | the `-O` level of the Release build; the constant-time checks run it at 0, 2 and 3 |
+| `GROOVYCHACHA_TIMING_TESTS` | OFF | the statistical timing test `ct_timing` |
+| `GROOVYCHACHA_TIMING_SCALE` | 1 | the sample multiplier of `ct_timing` (10 for a long run) |
+| `GROOVYCHACHA_STATIC` | OFF | Linux: `groovychacha` and `groovychacha_scan` as static PIEs (`-static-pie`); the test programs stay dynamic, and the preloaded scanner is left out. A Windows build links its runtime in already |
+| `GROOVYCHACHA_SANITIZE` | OFF | AddressSanitizer and UndefinedBehaviorSanitizer; no `_FORTIFY_SOURCE`, no residue scan, no address-space limit |
+| `GROOVYCHACHA_SIMD` | ON | the vector code of ChaCha20: AVX2 on x86-64, NEON on arm64 |
+| `GROOVYCHACHA_BIG_ENDIAN_TEST` | OFF | the s390x test build (the preset `s390x`): the portable ChaCha20 (`GROOVYCHACHA_SIMD` forced OFF), the program, `test_primitives` and `test_e2e`, and the tests `primitives` and `interop`; [common.h](src/common.h) allows s390x only with it |
+| `GROOVYCHACHA_INTEROP_PEER` | empty | with `GROOVYCHACHA_BIG_ENDIAN_TEST`: the build directory of a little-endian build whose program the test `interop` exchanges files with ([cmake/interop_test.cmake](cmake/interop_test.cmake)) |
+| `GROOVYCHACHA_REGENERATE_UNICODE` | empty | a directory with the Unicode data files (filled by [tools/fetch_ucd.sh](tools/fetch_ucd.sh)); adds the targets `regenerate_unicode` and `check_unicode` and the test `unicode_check` |
+
+`GROOVYCHACHA_SIMD` adds [src/chacha20_x86.cpp](src/chacha20_x86.cpp) (with `-mavx2`; MSVC needs no flag) or [src/chacha20_arm.cpp](src/chacha20_arm.cpp) (no flag: NEON is in the arm64 baseline) to the library, whichever the compiler's target is, with the flag on that file only (section 11.3), and the definition `GROOVYCHACHA_SIMD` on `chacha20.cpp`. `-DGROOVYCHACHA_SIMD=OFF` builds the portable ChaCha20 only.
+
+`-DGROOVYCHACHA_REGENERATE_UNICODE=dir` adds `regenerate_unicode`, `check_unicode` and the test `unicode_check`, for [src/unicode_tables.h](src/unicode_tables.h) and [tools/gen_unicode.cpp](tools/gen_unicode.cpp): `dir` holds the Unicode data files, which [tools/fetch_ucd.sh](tools/fetch_ucd.sh) downloads and checks against stored SHA-256 sums, and the notice comes from [LICENSE.Unicode](LICENSE.Unicode); the tables belong to the file format, so `regenerate_unicode` is only for a new format. `check_unicode` confirms that the committed tables are exactly what the generator makes of those files and runs [test/unicode_conformance.cpp](test/unicode_conformance.cpp) on the conformance file of that Unicode version. [cmake/generate.cmake](cmake/generate.cmake) runs a tool and writes its output to a file, so no shell redirection is needed.
+
+The target `sbom` (Linux) runs [tools/gen_sbom.sh](tools/gen_sbom.sh) on the built binary and writes `groovychacha.cdx.json` into the build directory: a CycloneDX 1.5 SBOM with the binary's SHA-256, the shared libraries that the binary names (found where its compiler finds them, one component per distribution package with version, purl and file hashes), or the archives of the C and C++ runtime for a static binary, the Unicode data that is compiled in (its only third-party material), the platform (`linux-x86_64` or `linux-aarch64`, or what `SBOM_PLATFORM` says), the name of the file format, the compiler and the source commit. It asks the binary and its compiler, not the machine, so the SBOM of the arm64 cross build describes that build. For a Windows binary (PE), which the release workflow hands to the script in Git Bash, the platform comes from the machine field of the PE header (`windows-x86_64` or `windows-arm64`), the compiler from `SBOM_COMPILER_NAME` and `SBOM_COMPILER_VERSION`, and the one library component is the C and C++ runtime of the compiler, which is linked in. It is generated rather than committed because it holds the hash of the binary.
+
+The CTest tests:
+
+| Test | Built when |
+|---|---|
+| `primitives` | always |
+| `hardening` | `GROOVYCHACHA_HARDEN`, not in the s390x test build |
+| `e2e` | always but in the s390x test build; with `--scan-exe` unless sanitized, with `--scan-lib` on Linux unless static, sanitized or cross-built, with `--no-address-limit` when sanitized or cross-built |
+| `interop` | the s390x test build only: it and the build of `GROOVYCHACHA_INTEROP_PEER` make the interop files and each opens all of them |
+| `ct_valgrind`, `ct_valgrind_detects_a_leak` (label `constant-time`) | Linux; `valgrind` and `valgrind/memcheck.h` are there, and the build is neither a cross build nor sanitized |
+| `ct_branches` (label `constant-time`) | Linux; `bash` is there; `OBJDUMP` is the objdump of the target |
+| `ct_timing` (label `constant-time`, `RUN_SERIAL`: nothing else of the build runs beside it) | `GROOVYCHACHA_TIMING_TESTS` |
+| `unicode_check` | `GROOVYCHACHA_REGENERATE_UNICODE` |
+
+```mermaid
+flowchart LR
+    src["src/*.cpp<br/>all but main"] --> core["groovychacha_core<br/>library"]
+    src --> corescan["groovychacha_core_scan<br/>GROOVYCHACHA_RESIDUE_SCAN"]
+    main["src/main.cpp"] --> groovychacha["groovychacha<br/>CLI binary"]
+    core --> groovychacha
+    main --> scan["groovychacha_scan"]
+    corescan --> scan
+    rc["test/residue_core.cpp"] --> scan
+    rc --> pre["residue_scan.so"]
+    core --> tp["test_primitives"]
+    core --> e2e["test_e2e"]
+    core --> ctv["ct_valgrind, ct_timing"]
+    groovychacha --> e2e
+    scan --> e2e
+    pre --> e2e
+    tp --> ctest["ctest"]
+    e2e --> ctest
+    ctv --> ctest
+```
+
+- `test_primitives` checks BLAKE2b, Argon2's $H'$, SHA-256, HMAC-SHA-256, Argon2i and Argon2id, ChaCha20 and CRC-32 against published vectors (section 1), and the KDF bounds and the two sets of KDF bytes that a file may carry. ChaCha20 runs the vectors of RFC 8439 on the portable code and on the vector code (every vector as 16 blocks, so that the vector code runs), the two codes are compared on 1000 random cases (keys, nonces, 1 to 40 blocks, counters that run over 2^32; a loud skip where the build or the CPU has no vector code), and a changed key bit must change 192 to 320 of the 512 bits of a keystream block; an info line gives the speed of the keystream of each code into memory and which one the program uses. For the format it pins the keys that `derive_keys` makes of a fixed key file and salt, the tweaks of blocks 0 and 259, ten blocks (one call of the vector code and two blocks more) and six blocks from block 2^32 - 3 (the counter wrap) to answers computed by an independent implementation, and checks that a phrase gives the keys of a key file with its 32 bytes of Argon2 output, `pad32` and `unpad32`, the container with a key file and with a phrase (size, magic, a fresh salt and nonce, error 13 with nothing decrypted for a changed byte, another key, another magic, a cut container and KDF bytes that encryption does not write), the cipher with random keys (1000 blocks there and back, equal plaintext blocks, bits of the tweak key and of the nonce, the tweak per block index, a run from a later block against that part of a whole run), that a changed bit of the key or of the salt changes every derived key, and that the destructors of `GroovyChaChaCipher` and `KeyMaterial` leave nothing that depends on a key. It also checks that errors are `ExitError` exceptions, `ct_equal`, the key file parser (comments, tabs, a missing final newline, every byte value in a digit place, and every kind of faulty key file), the e-mail text (written with LF only, read with every line ending, as UTF-16, inside a mail message, with counts and CRCs out of range), size arithmetic, `Buf` and `SecretBuf` across the page and 64 KiB thresholds, and, where the limits allow, `scrub_stack`, `lock_stack`, `SecretBuf` locking and unlocking, `lock_memory` past the limit and `secret_map`; `available_memory`; and, last, `harden_process` read back from the kernel. For text from other systems it checks `decode_text`, one key file in other line endings and encodings, a table of normalisation cases, which phrases are refused and for what reason, which spellings give the same canonical phrase, that the normaliser of the program gives what the plain one in [text_reference.cpp](test/text_reference.cpp) gives, every Hangul syllable, the UTF-8 that `utf16_to_utf8` makes of a line of a Windows console against the plain conversion of the tests, the sort of the normaliser on every input of zeros and ones up to 12 elements, the bounds of its layout, the longest phrase and the longest line, and the hash of the Unicode tables.
+- `unicode_conformance` (run by `check_unicode`, not part of `ctest` without the option, because it needs a file that is not in the repository) runs the complete `NormalizationTest.txt`: every line must give its NFKC column from each of its five columns, every code point the file does not list must be left alone, and the folding of a phrase must give one result for the five columns of a line, hold no ignorable code point and do nothing when applied twice. Every result is compared with that of the plain normaliser in [text_reference.cpp](test/text_reference.cpp), and so are the canonical forms of 20000 random strings of code points and of 20000 random lines with wrong bytes, cuts and control characters.
+- `test_e2e` runs the real binary (the operating system comes in through [test_os.h](test/test_os.h) and [test_os_posix.cpp](test/test_os_posix.cpp) or [test_os_win32.cpp](test/test_os_win32.cpp) only): the fixtures (`hello.gcha` and [test/format-1.0.0/](test/format-1.0.0/)), round trips in all four modes for sizes around the block, phrase mode (2 GiB), `requirelock` and `GROOVYCHACHA_REQUIRE_LOCK`, the words and variables that choose the phrase KDF, a file whose KDF bytes are not those that encryption writes, the count of the arguments and the usage text, wrong keys, a key that differs in one bit, a wrong phrase, tampering, repeated plaintext blocks, a fresh salt, files of another version, key files and e-mail text with CR LF, CR, a byte order mark and as UTF-16, a phrase piped with a byte order mark, trailing spaces and CR LF or typed another way, refused phrases, data with CR, LF, 0x1A and NUL, file names outside ASCII, the same file under other spellings and through links, the output through a temporary file (links, a failed run, a run that a signal ends while it writes) and into a FIFO, a message with a file name outside ASCII, that the sources are ASCII with LF line endings, the phrase typed into a pseudo-terminal (a pseudo-console on Windows, where the end of input is Ctrl+Z), on Windows what PowerShell 5.1, PowerShell 7 and `cmd.exe` hand to the program through a pipe and a redirection, and the memory residue scan. `test_e2e --interop-make` and `--interop-check` (not part of CTest) make files with one build and open the files of all builds ([TESTING.md](TESTING.md), section 6); `test_e2e --nfc-phrase` prints the non-ASCII phrase of the fixtures.
+
+## 10. Design notes for maintainers
+
+- **The code is a copy.** GroovyChaCha is a copy of HappyAES 1.1.0 (commit 4cea0fa of the repository avw1ein/happyaes): its platform layer, its allocators, SHA-256 and HMAC, BLAKE2b, Argon2, CRC-32, the armor, the phrase normaliser with its Unicode tables, the key file, the container, the hardening, the test harness and the workflows come from there; ChaCha20 and the cipher of the format are its own. It shares no code with HappyAES, as a library or otherwise. A fix in one does not reach the other by itself: it is copied by hand, in either direction.
+- **Order of operations is security-relevant.** Encrypt-then-MAC, with the MAC verified before any decryption or unpadding. Header fields are untrusted until the tag is verified, and the KDF bytes decide what the phrase of whoever opens the file goes through, so they must be one of the two sets that encryption writes (`kdf_written`), checked before Argon2 runs. `kdf_ok` is the wider bound of the derivation code, which only the tests reach, with `KeyInput::any_kdf`.
+- **Two versions.** [version.h](src/version.h) holds them. `PACKAGE_VERSION` is the program's version and changes with every release; the code uses it only in the usage banner (and the SBOM and the usage-text test read it), and the titles of the documents repeat it by hand. `FORMAT_NAME` with `MAGIC` is the file format, named after the release that introduced it, and keeps that name in every later release that writes it.
+- **The file format is frozen.** Format GroovyChaCha 1.0.0 is defined by its magic, its name, which is hashed into the keys through the labels (`"GroovyChaCha 1.0.0 tweak"`, `"... mac"`, `"... pad"` and `"... block"`) and written in the e-mail tags, the lengths of salt, nonce, block, header and tag, the meaning of the four KDF bytes and the two sets that are accepted, the cipher, the key derivation, the padding, what the MAC covers, the e-mail encoding, and the canonical form of a phrase with its Unicode tables (section 7.1). Changing any of them makes the existing files unreadable. A change to anything in that list is a new format with a name and a magic of its own; the program reads and writes one format, so the release that brings it does not read files of format 1.0.0. The steps are in the appendix of the skill make-release ([.github/skills/make-release/SKILL.md](.github/skills/make-release/SKILL.md)).
+- **Format fixtures.** `hello.gcha` and the files in [test/format-1.0.0/](test/format-1.0.0/) are files of format 1.0.0 (a key file, the ASCII phrase and the non-ASCII phrase with Argon2i, the ASCII phrase with Argon2id), and `test_e2e` decrypts all of them. Never regenerate them: a release that fails that test has changed the format, whatever its notes say. The known answers of the format in `test_primitives` are the same kind of pin.
+- **Text from outside.** A phrase goes through `canonical_phrase` and nowhere else into the KDF; a key file and an e-mail text go through `decode_text`. Data files never do: they are bytes. What the program writes as text has LF line endings. The sources are ASCII with LF line endings ([.gitattributes](.gitattributes) keeps a checkout from changing that, and the fixtures from being converted), which `test_e2e` checks, because the labels in them are hashed into the keys. `setlocale` is never called.
+- **Unicode tables.** Never regenerate [unicode_tables.h](src/unicode_tables.h) from another Unicode version under the same format name: some phrases would give other keys. `test_primitives` fails on changed tables. Other tables are for a new format only.
+- **Randomisation is mandatory.** Salt and nonce are drawn in `seal` only. Do not add a deterministic mode or a caller-supplied salt or nonce, and do not run `chacha20_blocks` for the format with any key but the tweak of the block and any counter but its number: every block is encrypted with a ChaCha20 key of its own, used for that block only (sections 4.2 and 5.3, and [ANALYSIS.md](ANALYSIS.md), the section on the tweak). <!-- OPEN (analysis): what the fresh salt, the nonce and the key of every block give, and what a tweak or a keystream block used twice would leave -->
+- **Memory model.** Whole files are held in memory, in one buffer: `readfile` reads a regular file straight into a buffer of its size with unbuffered `read`, `seal` and `unseal` transform that buffer in place, and `writefile` writes it with unbuffered `write`. No second copy of the plaintext is made, in the heap or in stdio. `Buf` is a `std::vector` with `SecureAllocator`, which wipes every block before it is released, so a buffer that grows, shrinks or is destroyed leaves no copy; blocks of 64 KiB and more get their own mapping, excluded from core dumps. Argon2 allocates 2 GiB in phrase mode, after checking that the machine has it.
+- **No global state** other than `errarg` and, in the platform layer, what a signal handler needs while the output is written or the phrase is typed; the ChaCha20 code keeps nothing between calls.
+- **The documents say what is known now.** Every document (README.md, SECURITY.md, this file, TESTING.md, ANALYSIS.md, VISUALIZATION.md), every section of the changelog and every comment in the code gives the current figures and findings and says nothing about what an earlier text said: no "earlier revisions", "was given as", "is now", "no longer", "corrected", "superseded", "withdrawn", "reassessed", "contrary to" or "than stated", and no section that lists how the conclusions changed. When a figure or a finding changes, replace it in every place that names it, the sections of released versions in [CHANGELOG.md](CHANGELOG.md) included, so that the text reads as if it had always said so. The changelog says what a release contains and what it changes in the program and its files. Where a measurement comes from (which release, which tool, which machine) is a fact and stays, in the section of [ANALYSIS.md](ANALYSIS.md) that says where the figures come from. The cipher, the core and the scheme are never called "weak": a document states the figure or the comparison. The same rule is written down for AI assistants in [.github/copilot-instructions.md](.github/copilot-instructions.md); keep the two in step.
+- **Checks run locally first; workflows on Linux and Windows runners.** The local check list is in [TESTING.md](TESTING.md), section 1, and [tools/check_local.sh](tools/check_local.sh) runs all of it at once, as parallel as the threads and the free memory of the machine allow. There are four workflows, on Linux and Windows runners of both architectures, with pinned labels (`ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025-vs2026`, `windows-11-arm`; the release builds on `ubuntu-22.04` and `ubuntu-22.04-arm`): [build.yml](.github/workflows/build.yml) on every push and pull request, [constant-time.yml](.github/workflows/constant-time.yml) and [unicode.yml](.github/workflows/unicode.yml) on a push or pull request that changes the files they check, and [release.yml](.github/workflows/release.yml) on a pushed tag `vX.Y.Z`; all four also by hand, the release then as a dry run. There is no macOS runner and no macOS target: GitHub's macOS runners are too slow and too scarce. Windows code runs only on the Windows runners; locally the preset `mingw-x86_64` compiles and links it. Pushes and runs are handed to a runner monitor on a small model (the skill runner-driven-development, [.github/skills/runner-driven-development/SKILL.md](.github/skills/runner-driven-development/SKILL.md), and [.github/copilot-instructions.md](.github/copilot-instructions.md); keep the three in step). The repository is public, and only its owner can push, open issues or pull requests, or comment.
+- **Constant time.** ChaCha20, the portable and the vector code, is additions, XORs and rotations by fixed amounts, and must stay free of key- or data-dependent memory addresses and branches. The same holds for SHA-256, HMAC, BLAKE2b, the key derivation, the cipher with its tweaks, `pad32`, `seal` and Argon2i. Secrets are compared with `ct_equal`, hexadecimal key digits are decoded without branches (`hex_digit` in `keys.cpp`), and `value_barrier` keeps the compiler from turning masks back into branches. The vector code stays in its two files; [chacha20_x86.cpp](src/chacha20_x86.cpp) is the only file compiled with `-mavx2` and includes no header of the program with inline functions (section 11.3). The canonical form of a phrase is computed in constant time as well (section 7.1). In `phrase_scan` and what it calls in [src/text.cpp](src/text.cpp), nothing that comes from the phrase is the condition of an `if`, a `?:`, an `&&` or an `||`, the bound of a loop or an index; there is no `/` and no `%` at all, also where both operands are public, because a compiler may make a division instruction of it (steps are halved with a shift, Hangul is divided by multiplication); a table is read from its first entry to its last; a mask that chooses between two 64-bit values is widened by a shift (`sel64`) and not narrowed to one bit, of which gcc makes a conditional jump; and a count is kept by subtracting a mask, not by adding one bit of it. `ct_valgrind` runs this code with a secret phrase, and `ct_branches` fails on a division instruction in it. [test/text_reference.cpp](test/text_reference.cpp) is the plain normaliser that the tests compare with; it changes only together with a new format. Out of scope by design: Argon2id (its second half pass addresses memory by data), and `unpad32`, which runs after authentication on a length that is public.
+- **Secrets are wiped.** `KeyInput`, `KeyMaterial`, `Sha256` (and so `Hmac256` and `GroovyChaChaCipher`, which also wipes its nonce) and `Blake2b` zeroise their key material and HMAC pad states in their destructors with `wipe` (which is `explicit_bzero`); the key-file parser, the phrase confirmation copy and the Argon2 intermediates (including the 2 GiB table) are wiped before they go out of scope. A destructor uses `wipe` and never a plain store, which the compiler drops for an object whose life ends there. The tweaks and the keystream inside `crypt`, the ChaCha20 states inside the portable and the vector code, K inside `derive_keys` and the padding removed by `unpad32` are wiped as well (section 12 has the list), and the data buffer wipes itself when `main` is done with it. The one buffer that holds the user's data is therefore the only place where plaintext exists, and only for as long as it is needed. Keep new code holding key material or plaintext inside one of these types, or wipe it explicitly.
+- **Secrets are kept out of stdio and `std::string`.** The phrase is a `SecretBuf` (a vector with `LockedAllocator`: private pages, `mlock`ed best effort, excluded from dumps, wiped and unmapped when freed) read byte by byte with `read(2)` (on Windows with `ReadFile`, or `ReadConsoleW` into a locked buffer); the key file is read by `readsecretfile` into a `SecretBuf` as well. A `std::string` keeps short contents inside the object, where no allocator can wipe it, and `getchar` and `fopen` leave copies in library buffers, so none of them may hold a secret. [test/residue_core.cpp](test/residue_core.cpp), run by `test_e2e` through the scan binary `groovychacha_scan` (whose `exit_process` calls it) and, in a native dynamic build, preloaded into the real binary, searches the finished process for the phrase, the keys, what is derived from them and the plaintext, and the test fails if any is left.
+- **Making a release.** A release is a version tag and a GitHub Release with four binaries (Linux x86-64 and arm64, static PIEs; Windows x86-64 and arm64, built with MSVC and their runtime linked in), their SBOMs and `SHA256SUMS`: set `PACKAGE_VERSION`, the titles of the documents and a section of [CHANGELOG.md](CHANGELOG.md); run the whole local check list of [TESTING.md](TESTING.md) section 1 (`tools/check_local.sh`) from a clean tree; push `main`, wait until [build.yml](.github/workflows/build.yml) is green on that commit (and `constant-time.yml` and `unicode.yml` when it started them), and run the release workflow as a dry run; then tag. The tag runs [release.yml](.github/workflows/release.yml), which builds the Linux binaries with `-DGROOVYCHACHA_STATIC=ON` and the Windows binaries with MSVC natively on their runners, runs the tests on them, opens the files of every binary with every other, makes the SBOMs with [tools/gen_sbom.sh](tools/gen_sbom.sh), attests the build provenance and the SBOM of each binary, and publishes the release. The skill make-release ([.github/skills/make-release/SKILL.md](.github/skills/make-release/SKILL.md)) has the commands and what to do when something fails; keep the two in step. Never move or reuse a published tag.
+
+## 11. Platforms
+
+### 11.1 Decisions that stay
+
+| Topic | Decision |
+|---|---|
+| Build system | CMake only (3.16; the presets need 3.21). C++11, extensions off, 64-bit only (`static_assert(sizeof(void *) == 8)`), `-O2` and no `-DNDEBUG` |
+| Targets | Linux on x86-64 and arm64 with GCC or Clang, and Windows on x86-64 and arm64 with MSVC (MinGW-w64 GCC also builds it). [common.h](src/common.h) stops the compilation for any other system or architecture, and [CMakeLists.txt](CMakeLists.txt) stops the configuration; the one exception is the s390x test build (`GROOVYCHACHA_BIG_ENDIAN_TEST`), which is not a target of a release. No macOS target |
+| How arm64 is built | Linux: cross-built on x86-64 with the preset `arm64` and tested under QEMU user mode, or built natively on an arm64 Linux machine with the preset `ci`. Windows: natively on the `windows-11-arm` runner |
+| How Windows is built | With MSVC on the Windows runners (x86-64 and arm64), where it runs; locally the preset `mingw-x86_64` compiles and links the Windows code with MinGW-w64, and nothing of it runs |
+| Operating system code | Only in [platform.h](src/platform.h) with [platform_posix.cpp](src/platform_posix.cpp) (Linux) or [platform_win32.cpp](src/platform_win32.cpp) (Windows). No other source file includes an OS header or stdio for a secret; every message goes through `write_message` |
+| Text | UTF-8 inside the program: phrase, file names, messages. The program never calls `setlocale`, so `tolower`, `strtoull` and `snprintf` behave the same everywhere |
+| Data | Bytes. Plaintext and the binary container are never translated: a CR LF text file decrypts to the same CR LF file |
+| Text the program writes | The armor, with LF only (equal containers give equal text) |
+| Text the program reads | Key file, armor and phrase are accepted with every line ending and in the common encodings (sections 6.3, 6.2 and 7) |
+| File names | Never normalised: the bytes are passed to the kernel as given |
+| Phrase | One canonical form, part of the file format (section 7.1). Anything that changes the bytes of a phrase is a format change |
+| File format | 1.0.0, byte-identical on every system and architecture, big-endian s390x included. `test/format-1.0.0/*` and `hello.gcha` must decrypt with every build, and the files of each build must open with every other ([TESTING.md](TESTING.md), section 6) |
+| ChaCha20 | One portable implementation on every architecture. Next to it the vector code, in a build that has it (`GROOVYCHACHA_SIMD`, ON by default) and on a CPU that can run it: AVX2 on x86-64 where `cpu_has_avx2` says so, NEON on every arm64 CPU. Which one runs is decided when the program runs, at every call of `chacha20_blocks`; both give the same bytes, so a file does not depend on it |
+| Where it is verified | On the local machine first: Linux x86-64 natively, Linux arm64 and s390x under QEMU user mode, the Windows code compiled and linked with MinGW-w64. Then on the runners: Linux and Windows natively on both architectures, on every push (`build.yml`) and for a release ([TESTING.md](TESTING.md)) |
+| KDF side channel | Argon2i, what a phrase goes through when nothing asks, addresses its memory independently of the phrase. Argon2id (`argon2id`) takes about a quarter of the time, and its data-dependent addressing is documented ([ANALYSIS.md](ANALYSIS.md), the section on the phrase) |
+
+### 11.2 What the platform layer does per system
+
+| Function | Linux ([platform_posix.cpp](src/platform_posix.cpp)) | Windows ([platform_win32.cpp](src/platform_win32.cpp)) |
+|---|---|---|
+| `secure_zero` (backs `wipe`) | `explicit_bzero` | `SecureZeroMemory` |
+| `os_random` | `getrandom`, repeated until all bytes are there | `BCryptGenRandom` (the system preferred generator) |
+| Files | POSIX, `O_CLOEXEC`; input: a directory is refused, a regular file reports its size; output through `mkstemp` of `.groovychacha.tmp.XXXXXX` in the target's directory (mode 0600) and `rename`; a symbolic link is refused (`O_NOFOLLOW`), a target that is no regular file is opened directly only when it is a device (`/dev/null`) or a FIFO that belongs to the caller or to root (looked at with `lstat` before the open, which waits for a reader, and with `fstat` after it); while the temporary file exists, a handler for SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGXFSZ and SIGXCPU removes it and lets the signal take its default action (a signal that is ignored or caught already is left alone) | `CreateFileW`, binary; output through a random name in the target's folder (`CREATE_NEW`) and `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`; from its creation until `close_file` the temporary file carries the mark that deletes it with its last handle (`SetFileInformationByHandle`, `FileDispositionInfo`), so that the system removes it when the process is ended while it writes; a link is refused by looking at the handle (`FILE_FLAG_OPEN_REPARSE_POINT`), a console or pipe is opened directly; a new file inherits the access list of its folder |
+| `same_file` | `stat` of both names: `st_dev` and `st_ino` | `GetFileInformationByHandle`: volume serial and file index |
+| `cpu_has_avx2` | x86-64: CPUID leaf 1, ECX bits 27 (OSXSAVE) and 28 (AVX), bits 1 and 2 of XCR0 (read with `xgetbv`), so that the system saves the 256-bit registers, and CPUID leaf 7, EBX bit 5 (AVX2) (`__get_cpuid`, `__get_cpuid_count`). arm64: false | x86-64: `IsProcessorFeaturePresent(40)`, `PF_AVX2_INSTRUCTIONS_AVAILABLE`, which Windows sets only when the CPU has AVX2 and the system saves the 256-bit registers. arm64: false |
+| `available_memory` | `MemAvailable` of `/proc/meminfo` (or `_SC_AVPHYS_PAGES`), what `memory.max` leaves above `memory.current` in every cgroup (v2) from the process's own up to the root, and the `RLIMIT_AS` and `RLIMIT_DATA` limits; the smallest of them | the smaller of free physical memory, the free commit limit and the memory limit of the job object the process is in |
+| `harden_process` | arm64: DIT on where `HWCAP` bit 24 says the CPU has it; `RLIMIT_CORE` 0; `PR_SET_DUMPABLE` 0 | a restrictive access list on the own process and its main thread, four mitigation policies, no crash dialog; arm64: DIT on by trying the instruction (section 11.3) |
+| `exit_process` | `_exit`; in the scan build `residue_scan_at_exit` first | `TerminateProcess` of the own process; in the scan build `residue_scan_at_exit` first |
+| `secure_alloc`, `secure_free` | `malloc` below 64 KiB, an anonymous private mapping with `MADV_DONTDUMP` from 64 KiB on; the whole block wiped before `free` or `munmap` | `malloc` below 64 KiB, `VirtualAlloc` from 64 KiB on, registered with Windows Error Reporting as excluded from dumps (`WerRegisterExcludedMemoryBlock`); wiped before it is released |
+| `locked_alloc`, `locked_free` | whole pages of an anonymous private mapping with `MADV_DONTDUMP`, `mlock` best effort; wiped, unlocked and unmapped | whole pages of `VirtualAlloc`, `VirtualLock` best effort after raising the working set; wiped, unlocked and released |
+| `lock_memory` | `mlock` of the pages, undone if it fails | `VirtualLock` of the pages, with the working set raised first |
+| `secret_map` | `memfd_secret` (Linux 5.14 and later; system call 447 where the headers lack it) for 1 MiB and more, when `RLIMIT_MEMLOCK` or `CAP_IPC_LOCK` allows the size; every page touched once under a SIGBUS handler, so that a refusal shows there; null otherwise | null: Windows has no such mapping |
+| `lock_required`, `argon2i_requested`, `argon2id_requested` | `getenv` of `GROOVYCHACHA_REQUIRE_LOCK`, `GROOVYCHACHA_ARGON2I`, `GROOVYCHACHA_ARGON2ID`; true for exactly `1` | `GetEnvironmentVariableW` of the same names; true for exactly `1` |
+| `lock_stack`, `scrub_stack` | an `alloca` window of 256 KiB (a quarter of `RLIMIT_STACK` when that is smaller, halved down to four pages when the lock fails), locked below the frame of `main`, and wiped before the process ends | `_alloca`, the same window; the stack base comes from `VirtualQuery` |
+| `read_secret_line` | `termios` without echo (restored by a destructor, and by a handler for SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGTSTP that also flushes the typed input; echo goes off again after SIGCONT; a signal that is ignored or caught already is left alone), `read(2)` to LF or end of input, of which 16002 bytes at most are kept; nothing is read when the echo cannot be switched off | console: no echo (nothing is read when `SetConsoleMode` refuses), `ReadConsoleW` into a locked, wiped buffer of as many code units as bytes are kept, UTF-16 to UTF-8 by `utf16_to_utf8` (constant time; an unpaired surrogate is refused by `canonical_phrase`), a line that starts with Ctrl+Z is the end of the input; pipe or file: `ReadFile`, bytes as they are, 16002 at most kept |
+| Arguments | the bytes of `argv` | `wmain` (MinGW: `-municode`), converted to UTF-8; an unpaired surrogate is error 4 |
+| `write_message` | bytes to stdout and stderr | `WriteConsoleW` when the handle is a console, UTF-8 bytes when redirected |
+
+### 11.3 Facts and pitfalls
+
+The code keeps to these facts.
+
+**Every system.** `long` is 64 bits on Linux and 32 bits on Windows, so text is parsed with `strtoull` and `strtoll` and counts are `uint64_t` with `PRIu64`, and a count of the armor does not depend on the size of `long`. Sizes computed from the size of a file go through `checked_add` and `checked_mul`. A static build (`-DGROOVYCHACHA_STATIC=ON`) links with `-static-pie`: CMake puts `-pie` after the link options, and `-pie` after `-static-pie` makes a dynamic executable, so the flag is passed with the libraries; only `groovychacha` and `groovychacha_scan` are static (Valgrind and the preloaded residue scan need the dynamic loader, so the test programs stay dynamic and the preload scan is left out of a static build); the `hardening` test checks that a static build has no interpreter and needs no library, and the SBOM lists the static archives that went in.
+
+**The vector code.** The vector code of ChaCha20 is one file for an architecture, [chacha20_x86.cpp](src/chacha20_x86.cpp) (AVX2) and [chacha20_arm.cpp](src/chacha20_arm.cpp) (NEON). AVX2 is not in the x86-64 baseline, so its compiler flag is set on `chacha20_x86.cpp` only, so that no other code of the program can come to hold an instruction that a CPU may lack. NEON is in every arm64 CPU, and `chacha20_arm.cpp` needs no flag. The flags, from [CMakeLists.txt](CMakeLists.txt):
+
+| File | GCC and Clang (Linux, MinGW) | MSVC |
+|---|---|---|
+| `chacha20_x86.cpp` | `-mavx2` | none: the intrinsics need no flag |
+| `chacha20_arm.cpp` | none: NEON is in the arm64 baseline | none |
+
+A file compiled with `-mavx2` must not include a header of the program with inline functions. An inline function is compiled in every file that uses it, here with AVX2 instructions, and the linker keeps one of the copies for every caller; if it keeps the one from `chacha20_x86.cpp`, code outside the vector code holds AVX2 instructions and fails on a CPU without AVX2. So `chacha20_x86.cpp` includes [chacha20_simd.h](src/chacha20_simd.h) and the headers of the compiler only and declares `wipe` itself, and `chacha20_arm.cpp` does the same.
+
+`chacha20.cpp` gets the definition `GROOVYCHACHA_SIMD` and then calls the AVX2 code only when `cpu_has_avx2()` (section 11.2) says that the CPU has AVX2; the NEON code runs on every arm64 CPU. Where the vector code runs, the portable code runs only for the blocks left over after the full groups and where a test asks for it, so `-DGROOVYCHACHA_SIMD=OFF` is the build that runs the whole suite on the portable code, and the unit tests run the portable code next to the vector code in every build ([TESTING.md](TESTING.md), section 1).
+
+CMake asks the compiler which architecture it targets (`__x86_64__` or `_M_X64`, `__aarch64__` or `_M_ARM64`) and not `CMAKE_SYSTEM_PROCESSOR`, which names the machine of the build. The Windows arm64 code runs only on its runner.
+
+**x86-64.** `-fcf-protection=full` puts IBT and shadow stack markers in the GNU property note, which the `hardening` test requires. `__get_cpuid` and `__get_cpuid_count` of `<cpuid.h>` ask for leaves 1 and 7, and `xgetbv` reads XCR0 (section 11.2).
+
+**arm64.**
+- Linux: the GNU property note carries the BTI marker only if every input has it, and a CPU with BTI stops a program with the marker at the first indirect branch into code without landing pads. So arm64 never links with `-z force-bti`: a static build with a C library built without BTI (Ubuntu 22.04 and 24.04, the release runners) has no marker. `harden.cmake` links a small probe program as the program is linked and sets `GROOVYCHACHA_BTI` to whether it gets the marker; the `hardening` test requires the marker exactly when `GROOVYCHACHA_BTI` is ON, and `bti` landing pads and `paciasp` in the code always (`-mbranch-protection=standard`). It reads the code with the objdump of the target (`aarch64-linux-gnu-objdump` in a cross build).
+- DIT (ARMv8.4) is switched on with `msr dit, #1`, written as the number `0xd503415f` because older assemblers do not know the name; without the feature the instruction is undefined, so on Linux `HWCAP` bit 24 is asked first. The program has one thread and never clears the bit. Windows has no feature bit for DIT, does not let a program read the ID register, and its registry copy of that register says "absent" on the runner's virtual machine while the CPU has it; so `enable_dit` in `platform_win32.cpp` tries the instruction (`__emit`, MSVC arm64 only) under SEH and ignores an illegal-instruction exception. `test_primitives` reads the bit back (`_ReadStatusReg`); with `GROOVYCHACHA_EXPECT_DIT=1`, which the jobs on `windows-11-arm` set, a bit that is not set fails.
+- Page sizes other than 4 KiB occur on arm64 kernels; the platform layer asks `sysconf(_SC_PAGESIZE)` and rounds every mapping, lock and stack window to it.
+
+**Windows.**
+- Link `bcrypt` and `advapi32` (and `psapi` for the tests that read the working set); MSVC and MinGW link the C and C++ runtime statically (`/MT`, `-static`), so no DLL travels with the program.
+- Functions that older systems lack (`CreatePseudoConsole`, `SetProcessMitigationPolicy`, `WerRegisterExcludedMemoryBlock`) are looked up at run time; the pointer is made with `memcpy` from the `FARPROC`, which keeps MSVC (C4054) and gcc (`-Wcast-function-type`) quiet.
+- `VirtualLock` is limited by the minimum working set: on `ERROR_WORKING_SET_QUOTA` the minimum and maximum are raised by the size plus 256 KiB (`SetProcessWorkingSetSize`, allowed for a user, commits nothing) and the lock is tried again. The arena is `VirtualAlloc(MEM_COMMIT)`: a failed commit is `bad_alloc`, error 7.
+- A job object with a process memory limit is how `RLIMIT_AS` is imitated, in the test harness (assigned while the child is suspended) and in `available_memory`.
+- The stack base comes from `VirtualQuery` (`AllocationBase`): `GetCurrentThreadStackLimits` is not declared by the MinGW headers. The x64 home space of the callees (32 bytes) lives in the frame of `scrub_stack` and is not wiped, which is why its test allows 80 bytes there.
+- The runner's token has SeDebugPrivilege enabled, which bypasses the access list of the process: a check of it must disable the privilege in the checking process first.
+- MSVC `/W4` reports conversions (`int` to `char`, `uint32_t` to `uint8_t`) that gcc and clang do not; `sscanf` and `getenv` need `_CRT_SECURE_NO_WARNINGS` in the test code.
+- MSYS2's MINGW64 is deprecated: the `windows-mingw` job of `build.yml` uses UCRT64.
+- Windows PowerShell 5.1 and `cmd.exe` change a piped phrase before the program sees it ([README](README.md), [TESTING.md](TESTING.md) section 4).
+
+**Big endian.** The program reads and writes the format byte by byte, so it does not depend on the byte order of the CPU. The s390x test build (`GROOVYCHACHA_BIG_ENDIAN_TEST`, the preset `s390x`, cross-built with [cmake/s390x-linux-gnu.cmake](cmake/s390x-linux-gnu.cmake)) shows it: under QEMU the unit tests pass and the files of the s390x and x86-64 builds open with both. It has the portable ChaCha20 only (`GROOVYCHACHA_SIMD` is forced OFF), no hardening test, and no end-to-end test (QEMU sets no address-space limit on a child, and the residue scan looks for the little-endian form of some marks).
+
+**The cross build and QEMU.** [cmake/aarch64-linux-gnu.cmake](cmake/aarch64-linux-gnu.cmake) uses the cross compiler of the distribution (Debian and Ubuntu: `g++-aarch64-linux-gnu`, which brings its C library in `/usr/aarch64-linux-gnu`) and sets `qemu-aarch64 -L /usr/aarch64-linux-gnu` as the emulator through which CTest starts the test programs. The programs that `test_e2e` starts in turn (`groovychacha`, `groovychacha_scan`, the shell of a control) go through the kernel's `binfmt_misc` entry for arm64 (`qemu-user-binfmt`), which finds the C library through `QEMU_LD_PREFIX`, set by the test preset `arm64`. Under QEMU user mode:
+- the address-space limit of a child is not enforced, so `test_e2e` runs with `--no-address-limit` and "error 7 with too little memory" is skipped;
+- the preloaded residue scanner is shown a shell of the build machine as its control, so it is left out of a cross build, and only the scan binary scans;
+- Valgrind does not run, so `ct_valgrind` is not built, and timings mean nothing, so `ct_timing` is not run: on arm64 both need a native arm64 machine;
+- `memfd_secret` is not available, and `test_primitives` says that `secret_map` is skipped;
+- what the CPU reports through `HWCAP` is what QEMU emulates, so DIT and the NEON code run as the emulated CPU has them, not as a real one does.
+
+## 12. Memory, process and build hardening
+
+How the program keeps secrets from leaving the process, and how that is checked. What it does for a user is in the [README](README.md); the threat model is in [SECURITY.md](SECURITY.md).
+
+**Containers.** `Buf` is `std::vector<uint8_t, SecureAllocator>`: it wipes the whole block on release, and blocks of 64 KiB and more get their own mapping (excluded from dumps). `SecretBuf` uses `LockedAllocator`: private pages, locked best effort, excluded from dumps, wiped and unmapped on release; it holds the phrase, the key file text, the Argon2 input and output, and the cells of the normaliser. Neither is a `std::string`, whose short-string buffer lives inside the object and cannot be wiped. The Argon2 table is a `memfd_secret` mapping where the kernel and the lock limit allow it, otherwise a `secure_alloc` mapping that is locked when the limit allows it and then zeroed; it is wiped and unmapped on every way out.
+
+**Errors unwind.** `errorexit` reports and throws `ExitError{code}`; `main` runs everything in one `try` and passes the code to `exit_process` (`bad_alloc` is error 7). Never call `exit` on an error path: it skips the destructors that wipe keys, cipher state and data. Only `main` and the tests catch `ExitError`.
+
+**No stdio for secrets.** The phrase is read straight into a `SecretBuf` and the key file through the same wiped buffer; no library buffer keeps a copy. `decode_text` works in place for the same reason.
+
+**The stack.** `lock_stack` touches and locks a 256 KiB window below `main` (halved down to four pages when the lock limit is small), which covers every local of the program (keys, the tweaks and the keystream of a batch of eight blocks, 768 bytes, the ChaCha20 states, the HMAC pad states, the hash blocks, the Argon2 blocks), and is never unlocked. `scrub_stack` wipes the same window before `main` returns, because which temporaries and spilled registers a compiler leaves behind cannot be audited from the source. `run` is `noinline`, so its frame and those it calls lie in that window. Then `exit_process` ends the process with `_exit`: the vector registers can still hold plaintext (glibc copies through them) and exit-time code, such as the dynamic linker's resolver for a lazily bound symbol, would save them on the stack after the wipe. A change near `scrub_stack` is followed by the residue test, several times ([TESTING.md](TESTING.md), section 3).
+
+**The secrets of a container.** What exists for one container, and where it ends:
+
+| Secret | Held in | Wiped by |
+|---|---|---|
+| K: the 32 bytes of the key file, or of Argon2 for a phrase | `KeyInput::key`; a local of `derive_keys`; the `SecretBuf` that `argon2` returns | `~KeyInput`; `wipe` before `derive_keys` returns; `wipe` and the allocator of the `SecretBuf` |
+| The phrase, its line and its cells | `KeyInput::phrase` and the buffers of `read_secret_line`, `getphrase` and `phrase_scan` | their `LockedAllocator` |
+| The Argon2 table, its initial hash and its blocks | `Arena`, locals of `argon2` and `compress` | `secure_free` (2 GiB), `wipe` of every intermediate |
+| The tweak key, the MAC key, the mask of the length byte | `KeyMaterial`; the HMAC output of `derive_keys` that is not kept | `~KeyMaterial`, every member with `wipe`; `wipe` before `derive_keys` returns |
+| The HMAC states keyed with K, with the tweak key and with the MAC key | `Hmac256`, two `Sha256` each, and the copies that `mac` makes | `~Sha256`; `Sha256::block` wipes its message schedule |
+| The tweaks of a batch of up to eight blocks (their ChaCha20 keys) and their keystream blocks | locals of `GroovyChaChaCipher::crypt` | `wipe` before the function returns |
+| The ChaCha20 state with the key in it, the round state, and in the vector code the words of every lane | locals of the portable `block` in `chacha20.cpp`, of `chacha20_avx2` and of `chacha20_neon` | `wipe` before the function returns |
+| The padding that `unpad32` removes; the stale tail and the tag after decryption | the data buffer | `wipe` in `unpad32` and in `unseal` |
+
+`test_primitives` checks what the destructors of `GroovyChaChaCipher` and `KeyMaterial` leave: two objects made with different keys must be the same bytes afterwards. The residue scan looks for these values in the finished process ([TESTING.md](TESTING.md), section 3).
+
+**Best effort, silent.** Locking limits differ by distribution and by account. Every hardening call may fail and is then ignored; the tests skip below a limit. What cannot be locked (the data buffer, the 2 GiB table without a large limit or `memfd_secret`) can be swapped (`requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` makes the table an error, level 15): encrypted swap is the remedy, and hibernation writes all of RAM, locked or not.
+
+**Process hardening.** On Linux `harden_process` sets `RLIMIT_CORE` to 0 and clears the dumpable flag (`PR_SET_DUMPABLE`), so no core file is written and a debugger or another process of the same user cannot attach or read the memory through `/proc`. On Windows it replaces the access lists of the process and of its main thread by one entry that gives the owner only `PROCESS_QUERY_LIMITED_INFORMATION`, `PROCESS_TERMINATE` and `SYNCHRONIZE` (thread: the matching thread rights), plus an OWNER RIGHTS entry that grants `READ_CONTROL` only (so a debugger or dump tool of the same user cannot read it, and the owner cannot rewrite the list), sets the mitigation policies for dynamic code, extension points (AppInit DLLs, global hooks), remote images and child processes, and switches off the crash dialog; secret blocks are registered with Windows Error Reporting as excluded from dumps. The strict handle check is left out on purpose: the program is single-threaded and closes each handle once, so the gain is small and a crash is worse than a failed call. On arm64 CPUs that have it, the data-independent timing mode (DIT) is switched on (section 11.3). Root, a process with `CAP_SYS_PTRACE`, an administrator and the debug privilege are not stopped; this is a mitigation, not a boundary. `test_primitives` reads the settings back from the system.
+
+**Build hardening** ([cmake/harden.cmake](cmake/harden.cmake); every GCC and Clang flag is tried first and left out if the compiler does not know it; `GROOVYCHACHA_HARDEN=OFF` turns it off). Linux: `-fstack-protector-strong`, `-fstack-clash-protection`, `-fcf-protection=full` (x86-64: IBT and shadow stack) or `-mbranch-protection=standard` (arm64: PAC, and the BTI marker where every input has it; never `-z force-bti`), `-D_FORTIFY_SOURCE=3` (not in Debug, not with the sanitizers), PIE, `-z relro -z now -z noexecstack`; with `GROOVYCHACHA_STATIC=ON` a static PIE. MSVC: `/GS /sdl /guard:cf /Qspectre`, `/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /GUARD:CF /DEPENDENTLOADFLAG:0x800`, and `/CETCOMPAT` on x86-64. MinGW: `-fstack-protector-strong`, `--dynamicbase --nxcompat --high-entropy-va`. The `hardening` test reads the finished binary ([cmake/check_hardening.cmake](cmake/check_hardening.cmake)): an ELF PIE, a stack that is not executable, `GNU_RELRO`, `BIND_NOW`, `__stack_chk_fail`, the IBT and SHSTK markers (x86-64) or `bti` and `paciasp` in the code and the BTI marker exactly when the toolchain gives it (arm64), and for a static build no interpreter and no needed library; a PE image with ASLR, high-entropy ASLR, DEP and, built with MSVC, control flow guard. So a flag that is passed but does nothing fails.
+
+**Constant time.** `value_barrier` (an empty `asm` that GCC and Clang cannot see through, a volatile read with MSVC) keeps the compiler from turning masks into branches in `ct_equal` (the MAC compare), the key file's hexadecimal decoding (`hex_digit`, branch-free, tested for every byte value) and the masks of the phrase normaliser. ChaCha20, in the portable and in the vector code, is additions, XORs and rotations by fixed amounts: no memory address or branch depends on key or data. SHA-256, HMAC, BLAKE2b, the key derivation, the cipher with its tweaks, `pad32` and `seal` work on secrets without a branch or an address that depends on them. The canonical form of a phrase is made with full scans of the Unicode tables, masks and a sort whose comparisons are fixed (section 7.1), and so is the UTF-8 of a line of a Windows console (`utf16_to_utf8`). Argon2i addresses its memory independently of the phrase; Argon2id is not constant-time, by design, and neither is `unpad32`, which runs after authentication on a public length. On arm64 `harden_process` switches on the data-independent timing mode (DIT) where the CPU has it: on Linux when `HWCAP` bit 24 says so, on Windows by trying the instruction (section 11.3). Verified with Valgrind, a branch report and a timing test ([TESTING.md](TESTING.md), section 5): measured, not proved.

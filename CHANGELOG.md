@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to GroovyChaCha, newest first. Every release says whether the **file format**
+changed, because that decides whether files written by one release can be read by another.
+A format is named after the release that introduced it. The program reads and writes one format,
+GroovyChaCha 1.0.0; see section 1 of the [README](README.md).
+
+Maintainers: add the entry for a release here before tagging it. The section of the tag's version is
+the text of the GitHub Release (the skill make-release, `.github/skills/make-release/SKILL.md`).
+
+## [Unreleased]
+
+## [1.0.0] - [[DATE of release]]
+
+The first release, and file format GroovyChaCha 1.0.0.
+
+### Added
+
+- **Format GroovyChaCha 1.0.0.** One layer of ChaCha20 (RFC 8439) on 256-bit blocks, with a secret 256-bit
+  tweak for every block that is the ChaCha20 key of that block, so that every block of every file is
+  encrypted by its own instance of the cipher. A block is XORed with the first 32 bytes of the ChaCha20
+  keystream block under its tweak, the nonce of the file and the block number as the counter; decryption
+  is the same operation. The tweak key, the MAC key and the mask of the length byte are HMAC-SHA-256 under
+  the 256-bit key of a labelled message with the random salt of the file, and the tweak of a block is
+  HMAC-SHA-256 under the tweak key of a label and the block number. A file is a 36-byte header (magic
+  `G C 1 0x00`, the four KDF bytes, a 16-byte salt and a 12-byte nonce), the ciphertext in blocks of 32 bytes
+  and a 32-byte HMAC-SHA-256 tag, which is checked before anything is decrypted; the smallest file is
+  100 bytes.
+- **The key is 256 bits**, as long as the ChaCha20 key of a block: a key file of four
+  keys of 16 hexadecimal digits, or a phrase of 20 to 1000 characters through Argon2i (2 GiB, 6 passes,
+  4 lanes; the default) or Argon2id (`argon2id`: 2 GiB, 1 pass, 4 lanes). One phrase gives the same keys
+  on every system however it was typed (its canonical form, Unicode 18.0.0 NFKC).
+- **E-mail style** (`act=em`, `act=dm`) with a CRC-32 over the text between `*BEGIN GroovyChaCha 1.0.0 message`
+  and `*END GroovyChaCha 1.0.0 message` lines.
+- **The command line** `groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile [argon2i|argon2id]
+  [requirelock]`, the variables `GROOVYCHACHA_ARGON2I`, `GROOVYCHACHA_ARGON2ID` and `GROOVYCHACHA_REQUIRE_LOCK`, and
+  error levels 1 to 15.
+- **Everything from the standards, in the repository:** ChaCha20 (RFC 8439) as portable constant-time code
+  and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), with the
+  same bytes as the result, the vector code chosen when the CPU has it; SHA-256 and HMAC-SHA-256
+  (FIPS 180-4, RFC 2104), BLAKE2b, Argon2i and Argon2id (RFC 9106) and CRC-32. No cryptographic library is
+  linked. `-DGROOVYCHACHA_SIMD=OFF` builds the portable code only.
+- **Linux and Windows on x86-64 and arm64.** A platform layer for each: on Windows the arguments as UTF-16
+  (`wmain`), the phrase read from the console without echo and turned into UTF-8 in constant time, Ctrl+Z as
+  the end of the input, `BCryptGenRandom`, output through a temporary file that the system deletes if the run
+  is ended, locked and wiped memory (`VirtualLock`), no crash dumps of secrets, an access list that keeps
+  debuggers of the same user out, mitigation policies against injected code, and DIT on arm64. Files made on
+  one system open on every other.
+- **Hardening:** keys, phrases and plaintext in wiped and, for secrets, locked memory; no core dumps and no
+  debugger of the same user; data-independent timing on arm64 where the CPU has it; an output that replaces
+  its target through a temporary file. On Linux stack protector, fortified sources, full RELRO and a
+  non-executable stack, with IBT and shadow stack on x86-64 and PAC on arm64 (BTI where every part of the
+  program has it); a static PIE with `-DGROOVYCHACHA_STATIC=ON`. On Windows `/GS /sdl /guard:cf /Qspectre`,
+  ASLR with high entropy, DEP and CET compatibility on x86-64.
+- **Tests, run locally and on the Linux and Windows runners of both architectures:** ChaCha20 against the
+  vectors of RFC 8439 on the portable and the vector code, and the two codes against each other; known
+  answers for every other primitive and for the keys, tweaks and blocks of the format (computed by an
+  implementation outside the program); end-to-end tests of the binary, the memory residue scan, the phrase
+  typed into a terminal, and on Windows into a console and through PowerShell 5.1, PowerShell 7 and
+  `cmd.exe`; the constant-time checks (Valgrind Memcheck, the disassembly gate and a statistical timing
+  test); the hardening of the binary and of the process; the Unicode tables against the Unicode data.
+  TESTING.md, section 1 has the list.
+- **Local checks in parallel:** `tools/check_local.sh` runs every build of the local check list at once,
+  within the threads and the free memory of the machine, the timing test last and alone. Presets for
+  `arm64` (under QEMU), `s390x` (a big-endian test build under QEMU that runs the unit tests and opens files
+  with the x86-64 build) and `mingw-x86_64` (the Windows code compiled and linked with MinGW-w64).
+- **Workflows:** `build.yml` builds and tests Linux and Windows on x86-64 and arm64 (GCC, Clang, MSVC,
+  MinGW, static, portable ChaCha20, sanitizers) and opens the files of each build with every other;
+  `constant-time.yml` (Valgrind and the disassembly gate on Linux, the timing test on Linux and Windows) and
+  `unicode.yml` run when the code they check changes; `release.yml` builds, tests and publishes a tag.
+- **A CycloneDX SBOM** of a built binary: `cmake --build --preset ci --target sbom`.
+- **Release binaries** for Linux and Windows on x86-64 and arm64: static PIEs for Linux, and binaries built
+  with MSVC with the C++ runtime linked in for Windows 10 and later (not signed with Authenticode, so
+  SmartScreen may warn about a downloaded copy). They are built and tested on GitHub's runners of each
+  system and architecture, the files of every binary are opened with every other before anything is
+  published, and each comes with `SHA256SUMS`, an SBOM and attestations of its build provenance and its SBOM
+  (`gh attestation verify`; SECURITY.md, "Verifying a download").
+
+There is no macOS binary and no macOS runner: GitHub's macOS runners are too slow and too scarce.

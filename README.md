@@ -1,0 +1,513 @@
+# GroovyChaCha 1.0.0
+
+Copyright (C) by Andy van Wezel, 2026.
+Released under the MIT License (see [LICENSE](LICENSE)).
+
+## Contents
+
+- [Introduction](#introduction)
+
+1. [Quick start](#1-quick-start)
+2. [Why use GroovyChaCha?](#2-why-use-groovychacha)
+3. [How does it work?](#3-how-does-it-work)
+4. [The encryption scheme](#4-the-encryption-scheme)
+5. [How to use GroovyChaCha with e-mail software](#5-how-to-use-groovychacha-with-e-mail-software)
+6. [How to use GroovyChaCha normal style](#6-how-to-use-groovychacha-normal-style)
+7. [Keys](#7-keys)
+8. [Intramural security](#8-intramural-security)
+9. [Error levels](#9-error-levels)
+10. [Disclaimer](#10-disclaimer)
+
+What each release contains is in [CHANGELOG.md](CHANGELOG.md). See also [VISUALIZATION.md](VISUALIZATION.md) for diagrams of one block going through the cipher, [STRUCTURE.md](STRUCTURE.md) for the code layout, [TESTING.md](TESTING.md) for the tests and how to run them, and [SECURITY.md](SECURITY.md) for the threat model and how to report a problem.
+
+The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attacks in work, data and memory, the key derivation, the phrase, the tweak, ChaCha20, and the choice of the key length and of the hash function. It is not an independent review.
+
+---
+
+## Introduction
+
+**THIS IS A HOBBY PROJECT**
+
+GroovyChaCha gives you a way to protect your data, whether you keep it at home or send it throughout the world. The program provides two sorts of output, High-ASCII and Low-ASCII. You can use the first for security at home. The second one is aimed at e-mail.
+
+It runs on Linux and on Windows, each on x86-64 and arm64, and a file made on one of them opens on every other, with a key file or with a phrase typed in any language: the same phrase gives the same keys on every system. There is no macOS build. Section 1 shows how to get it or build it.
+
+The program reads and writes one file format, format 1.0.0. It is built on ChaCha20, the stream cipher of RFC 8439: one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, under a 256-bit key, and authenticated with HMAC-SHA-256. See section 2 for the reasoning behind these choices.
+
+Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-256 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. Only the composition of these pieces is GroovyChaCha's own: the tweak per block around ChaCha20 and the way the keys of a file are made, both described in section 4.
+
+Features:
+
+- One file format, format 1.0.0, read and written.
+- ChaCha20 on a 256-bit block, with a secret 256-bit tweak as the ChaCha20 key of the block, so every block is encrypted by its own instance of the cipher.
+- A 256-bit key: a key file of four 64-bit keys, or 256 bits derived from a phrase.
+- HMAC-SHA-256 authentication (256-bit key and tag), checked before decryption.
+- CRC-32 check on e-mail output.
+- Key phrase (Argon2i, or Argon2id on request, 2 GiB of memory, salted) or key file.
+- One phrase gives the same keys on every system, however it is typed (Unicode NFKC).
+- Constant-time ChaCha20: only additions, XORs and fixed rotations, no key- or data-dependent memory access or branch. The same holds for the phrase on its way to the key derivation.
+- Linux and Windows on x86-64 and arm64, one file format: files made on one open on every other.
+- Self-contained: ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
+- Easy to use.
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.9 seconds for a file made with Argon2id. Encryption runs at about 41 MB/s (section 2.5).
+
+---
+
+## 1. Quick start
+
+GroovyChaCha has no dependencies. It needs only a C++11 compiler and CMake; it uses nothing beyond the C++ standard library and the system headers. It is for 64-bit Linux and Windows on x86-64 and arm64.
+
+### Get the program
+
+**Download.** The [releases](https://github.com/avw1ein/groovychacha/releases) carry a binary for each system, `groovychacha-X.Y.Z-linux-x86_64`, `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-windows-x86_64.exe` and `groovychacha-X.Y.Z-windows-arm64.exe`, with `SHA256SUMS`, an SBOM and two attestations for each. The Linux binaries are static: they run on any 64-bit Linux, whatever its C library; make one executable (`chmod +x`) and copy it to a directory in your `PATH` as `groovychacha`. The Windows binaries run on Windows 10 and 11 and carry their C++ runtime, so they need nothing else; copy one to a folder in your `PATH` as `groovychacha.exe` and run it from PowerShell, Windows Terminal or `cmd.exe`. No binary is signed with a key of its own, and the Windows binaries carry no Authenticode signature, so SmartScreen may warn about a downloaded copy; [SECURITY.md](SECURITY.md) says how to check a download. Or build it yourself.
+
+**Build.** The repository is public: clone it (`git clone https://github.com/avw1ein/groovychacha.git`) and build the program from source. The steps are three: configure, build, test (the tests need 2 GiB of free memory).
+
+```sh
+# needs g++ or clang++ and cmake (3.21 or newer for the presets); use your distribution's packages
+cmake --preset ci
+cmake --build --preset ci
+ctest --preset ci
+```
+
+The program is `build/ci/groovychacha`. The preset `ci` treats every compiler warning as an error; `default` builds the same program without that. The program uses the C and C++ libraries of your system; add `-DGROOVYCHACHA_STATIC=ON` to the first command to link them in (a static PIE that needs nothing from the system; it needs the static C and C++ libraries, which the compiler packages usually bring). Copy it to a directory in your `PATH`, or run it as `./build/ci/groovychacha`.
+
+*arm64*
+
+On an arm64 Linux machine the commands above build and test the program natively. On x86-64 the preset `arm64` cross-builds it, and its tests run under QEMU user mode:
+
+```sh
+# needs g++-aarch64-linux-gnu, qemu-user and qemu-user-binfmt
+cmake --preset arm64
+cmake --build --preset arm64
+ctest --preset arm64
+```
+
+The program is `build/arm64/groovychacha`. The test preset sets `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu`; to run the cross-built program yourself under QEMU, set it too.
+
+*Windows*
+
+On Windows the build needs Visual Studio (2022 or later, with the C++ workload) or its Build Tools, and CMake; run the commands in a Developer PowerShell or Developer Command Prompt (`ctest` needs 2 GiB of free memory as well):
+
+```powershell
+cmake -S . -B build -DGROOVYCHACHA_WERROR=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+The program is `build\Release\groovychacha.exe`, with the C++ runtime linked in. MinGW-w64 GCC builds it too (MSYS2 UCRT64: `cmake -S . -B build -G Ninja`). On Linux, the preset `mingw-x86_64` compiles and links the Windows program with MinGW-w64 (`g++-mingw-w64-x86-64`) without running it.
+
+*Vector code*
+
+The build holds two implementations of ChaCha20: portable code for every CPU, and vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once). The program decides when it runs: on x86-64 it uses the vector code when the CPU has AVX2 and the system has enabled it, and the portable code otherwise; every arm64 CPU has NEON. The files are the same either way. Add `-DGROOVYCHACHA_SIMD=OFF` to the configure command to build the portable code only.
+
+**Verifying a build.** `cmake --build --preset ci --target sbom` writes `build/ci/groovychacha.cdx.json`, a CycloneDX SBOM of the program with its SHA-256; [SECURITY.md](SECURITY.md) says more, and how to verify a download.
+
+**Systems and tests.** The tests run locally first: the unit tests, the end-to-end tests with the real program (a phrase typed into a terminal included), a search of the exited process's memory for secrets, and a check that files made by the x86-64 build, the arm64 build and a big-endian s390x build open in the others. The arm64 and s390x builds are tested under QEMU user mode unless they are built on such a machine, and the Windows code is compiled and linked. GitHub's Linux and Windows runners, x86-64 and arm64, then run the tests natively on every push, the Windows ones with a phrase typed into a console and piped by PowerShell and `cmd.exe`, and open the files of every build with every other; the release binaries are built and tested there. There is no macOS build: GitHub's macOS runners are too slow and too scarce. What depends on your setup (your terminal, your shell profile, a machine with less than 2 GiB free) is not covered. [TESTING.md](TESTING.md) says what is tested and what is not.
+
+### First run
+
+For a quick e-mail-style demonstration:
+
+```sh
+./groovychacha act=dm in=hello.gcha out=hello.txt key=sample.key
+cat hello.txt
+```
+
+On Windows, in PowerShell (in `cmd.exe` the program is `groovychacha.exe` and `type` shows a file):
+
+```powershell
+.\groovychacha.exe act=dm in=hello.gcha out=hello.txt key=sample.key
+Get-Content hello.txt
+```
+
+`hello.txt`, `hello.gcha` and `sample.key` are ASCII files. The examples in this README are written for a Linux shell; on Windows the program is `groovychacha.exe`, and the arguments are the same.
+
+For a quick demonstration in normal style, encrypt and decrypt a file:
+
+```sh
+./groovychacha act=e in=myfile out=myfile.gcha key=sample.key
+./groovychacha act=d in=myfile.gcha out=myfile.out key=sample.key
+```
+
+To see how to make a key file:
+
+```sh
+cat sample.key
+```
+
+To get help:
+
+```sh
+./groovychacha
+```
+
+### The command line
+
+```
+groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile
+         [argon2i|argon2id] [requirelock]
+```
+
+Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, `act=em` and `act=dm` do the same in e-mail style, sections 5 and 6), the input file, the output file, and `phrase` or `key=` with a key file (section 7). The other two are optional words. The arguments may stand in any order, and each may be given once; a run takes four to six arguments, and fewer or more is error 3.
+
+| Word | Variable in the environment | Used when | What it does |
+|---|---|---|---|
+| `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (section 7). |
+| `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (section 7). |
+| `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (section 8). |
+
+- A variable counts when its value is exactly `1`.
+- A word goes before a variable: `argon2id` gives Argon2id when `GROOVYCHACHA_ARGON2I=1` is set. When both `GROOVYCHACHA_ARGON2I=1` and `GROOVYCHACHA_ARGON2ID=1` are set and no word is given, Argon2i is used.
+- For `requirelock` the word or the variable is enough.
+- `argon2i` together with `argon2id` is error 9.
+- `phrase` together with `key=` is error 9: the key comes from the phrase or from the key file, and a key file next to a phrase would not be used.
+- `argon2i` or `argon2id` when encrypting with `key=` is error 10: there is no phrase. The two variables are ignored with `key=`.
+- Decryption needs none of the words. For a phrase the file says which Argon2 variant made its key; `argon2i` and `argon2id` given when decrypting change nothing.
+
+Section 9 lists the error levels.
+
+### The file format
+
+A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.0.0 message` and a binary file with the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
+
+| | Format 1.0.0 |
+|---|---|
+| Cipher | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key |
+| Key | 256 bits: a key file of four keys, or Argon2 output from a phrase |
+| Authentication | HMAC-SHA-256, 256-bit key and tag |
+| A binary file starts with | the bytes `G`, `C`, 1, 0 |
+| An e-mail message starts with | `*BEGIN GroovyChaCha 1.0.0 message` |
+| Smallest file | 100 bytes |
+
+Format 1.0.0 is frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own.
+
+The rules that turn a typed phrase into a key (section 7) are part of the format. They make a phrase give the same key on every system, and they stay as they are for the whole of format 1.0.0.
+
+---
+
+## 2. Why use GroovyChaCha?
+
+### 2.1 In short
+
+What you get, with a key file of random keys:
+
+- **A 256-bit key.** Every guess at the key is checked on the authentication tag of a file. <!-- OPEN (analysis): the cost of a key search, on a classical and on a quantum computer, with the data and the memory it needs -->
+- **Authentication.** A file that is changed, damaged or opened with the wrong key is refused before anything is decrypted.
+- **Expensive guessing of a phrase.** One guess at a phrase takes 2 GiB of memory and about 7.7 seconds, or about 1.9 seconds when the file is made with Argon2id (section 2.5).
+
+What you pay:
+
+- **One layer.** The cipher is a single ChaCha20 layer. Behind it there is no second line of defence (section 2.4).
+- **No diffusion within a block.** A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher. The tag, checked before anything is decrypted, is what refuses a changed file.
+- **Review.** GroovyChaCha is a hobby project. Its figures are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs, and nobody else has reviewed the construction.
+
+If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20 and the key derivation are GroovyChaCha's own.
+
+### 2.2 Where the strength comes from
+
+Two things carry it:
+
+- **HMAC-SHA-256 under all 256 key bits.** From the 32 key bytes and the random salt of a file, HMAC-SHA-256 makes the key of the tweaks, the key of the authentication tag and the mask of the length byte. Each of them depends on every key bit, and a guess at the key is checked on the tag. <!-- OPEN (analysis): what this gives against a search of the key and of parts of it, and where the figure for a key search comes from -->
+- **One cipher instance per block.** The secret tweak of a block is the ChaCha20 key of that block, and with the random salt and the random nonce every block of every file is encrypted by its own instance of ChaCha20. The program draws the salt and the nonce for every encryption, and no option switches that randomness off (section 4). <!-- OPEN (analysis): what one instance per block gives an attacker to work with, and how the strength depends on it -->
+
+### 2.3 Why ChaCha20
+
+Format 1.0.0 uses ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. GroovyChaCha uses the first 32 bytes of each, with the tweak of a block as the 256-bit key. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
+
+<!-- OPEN (analysis): why ChaCha20; what is known about its strength; the key length against that of K; why HMAC-SHA-256 is the hash function that fits a 256-bit key -->
+
+ChaCha20 is a published standard (RFC 8439); the construction around it has had no outside review.
+
+### 2.4 What one layer gives and what it does not
+
+A guess at the key is checked on the tag; the cipher is not run for it. The ChaCha20 layer is the only step between a plaintext block and its ciphertext block: the block is XORed with keystream made under the tweak of the block. The tweaks are never written to a file; each one is used only as the ChaCha20 key of its block. The one HMAC value that a file holds is the tag at its end, and every file has its own MAC key.
+
+<!-- OPEN (analysis): what the ChaCha20 layer gives for the HMAC values behind it; the chance of guessing or forging a tag -->
+
+What one layer does not give is a second line of defence: nothing stands behind ChaCha20 if the rule of one instance per block is ever broken. That needs a tweak used twice with the same nonce: two files of one key file with the same random salt and the same random nonce.
+
+<!-- OPEN (analysis): the chance of a salt used twice, with and without the same nonce, and what protects the blocks concerned then -->
+
+The counter of ChaCha20 is the number of the block, and it wraps after 2^32 blocks (128 GiB); every block has its own key. Files are made by the owner's machine only.
+
+<!-- OPEN (analysis): equal inputs within one file, and attacks that need the encryption to be run on chosen or superposed inputs -->
+
+### 2.5 What "slow" means
+
+| | Cost | Who pays |
+|---|---|---|
+| Encrypting and decrypting | about 41 MB/s with a key file | you <!-- OPEN (analysis): whether an attacker ever runs the cipher --> |
+| One guess at a key file | the tag check of the smallest file <!-- OPEN (analysis): its cost in SHA-256 compressions --> | the attacker |
+| One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.9 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
+
+Measured on an Intel Core Ultra 7 265 under Linux, on one core, with program 1.0.0 as the `ci` preset builds it (vector code: AVX2), best of three:
+
+| | Format 1.0.0 |
+|---|---|
+| 1 MiB with a key file | 0.036 s to encrypt, 0.038 s to decrypt |
+| 16 MiB with a key file | 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s (0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code only, `-DGROOVYCHACHA_SIMD=OFF`) |
+| ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) |
+| A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s |
+| A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.9 s |
+| Peak memory with a phrase | 2.0 GiB |
+| File for a message of 1 byte | 100 bytes = 36 header + 32 block + 32 tag |
+
+One HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets the speed of the program, so the vector code does not make the program faster.
+
+### 2.6 Limits
+
+The construction has not been reviewed by others.
+
+<!-- OPEN (analysis): what the figures of this section are and are not, for a key file of random keys and for a phrase -->
+
+---
+
+## 3. How does it work?
+
+Encryption works on blocks of 256 bits, 32 bytes. Every block is XORed with 32 bytes of ChaCha20 keystream, made with the *tweak* of the block as the ChaCha20 key, the random nonce of the file and the number of the block as the counter. The blocks are not chained: each one is encrypted on its own, and decryption is the same operation.
+
+| | Format 1.0.0 |
+|---|---|
+| Block | 256 bits |
+| Cipher steps | 1, ChaCha20 with the tweak of the block as its key |
+| Tweak of a block | 256 bits, secret: the ChaCha20 key of the block |
+| Nonce | 96 bits, random for every file |
+| Key | 256 bits: the four lines of a key file, or what the phrase derivation gives |
+
+The key K is 256 bits: the four lines of a key file, or 32 bytes that Argon2 makes from the phrase. HMAC-SHA-256 makes the key of the tweaks, the key of the authentication tag and the mask of the length byte from all 256 bits and the random salt of the file, so every bit of the key influences every step, and two files encrypted with the same key file share no key.
+
+Every block gets its own tweak, an HMAC-SHA-256 under the key of the tweaks of the block number, and that tweak is the ChaCha20 key of the block. So every block, within one file or across files, is encrypted by its own instance of ChaCha20. <!-- OPEN (analysis): which attacks on a large file this rules out, and how the strength of the cipher depends on it (section 2) --> The whole output is protected by an HMAC-SHA-256 tag, which is checked before anything is decrypted, so a changed file is rejected rather than decrypted to garbage.
+
+On completion of encryption, the result can be translated into Low-ASCII (e-mail style) using the following characters:
+
+```
+0123456789:; ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz
+```
+
+This makes the output file about 133% of the size of the input file. Very small files will grow more. Start and end lines are added, and also a newline (LF) after every 60th character.
+
+---
+
+## 4. The encryption scheme
+
+Section 4.1 gives the keys of a file, section 4.2 the steps that one block goes through, and section 4.3 what is written to the file.
+
+### 4.1 The keys of a file
+
+Every key of a file is made with HMAC-SHA-256 under K from a label and the salt. K is 32 bytes: the four keys of the key file in their order, or 32 bytes that Argon2 makes from the phrase and the salt. Each label starts with the name of the format:
+
+| Key | How it is made |
+|---|---|
+| Tweak key, 32 bytes | HMAC-SHA-256 under K of `GroovyChaCha 1.0.0 tweak` and the salt |
+| MAC key, 32 bytes | HMAC-SHA-256 under K of `GroovyChaCha 1.0.0 mac` and the salt |
+| Mask of the length byte | the first byte of HMAC-SHA-256 under K of `GroovyChaCha 1.0.0 pad` and the salt |
+| Tweak T_i of block i, 32 bytes | HMAC-SHA-256 under the tweak key of `GroovyChaCha 1.0.0 block` and the number i as 8 bytes, most significant first; the whole output; the first block is number 0 |
+
+There is no cipher key of the file and no label for one: the tweak of a block is its ChaCha20 key. So every bit of K and every bit of the salt matters to every key and tweak, and two files made with the same key file share none of them.
+
+### 4.2 One block
+
+Encryption is performed in four steps.
+
+```
+Step  0: Rounding the file size up to a multiple of 32 bytes.
+         The missing bytes (1 to 32) are filled up with random
+         information from the system random generator; the last
+         byte holds the masked length.
+Step  1: The 256-bit tweak T_i of block i, made with the tweak
+         key from the label and the block number.
+Step  2: The ChaCha20 block function (RFC 8439) with key T_i,
+         the nonce of the file and counter i mod 2^32. It gives
+         64 bytes of keystream; the first 32 are used.
+Step  3: XOR of the plaintext block with those 32 bytes. The
+         result is the ciphertext block.
+```
+
+In one line, for block i with plaintext P_i, tweak T_i and the nonce N: C_i = P_i XOR the first 32 bytes of ChaCha20(T_i, N, i mod 2^32). That is the ChaCha20 encryption of RFC 8439 section 2.4 of 32 bytes with that key, nonce and initial counter. Decryption is the same operation. The last 32 bytes of each 64-byte keystream block are not used. The counter wraps after 2^32 blocks (128 GiB); every block has its own key. The last byte of the padding holds the number of data bytes in the last block (0 to 31) in its low five bits and three random bits above them, XORed with the mask of the length byte. [VISUALIZATION.md](VISUALIZATION.md) draws these steps and the way from the key file or the phrase to the keys.
+
+### 4.3 The file
+
+The output consists of: a 4-byte header (G, C, 1, 0: the file format's major version, then minor times 16 plus patch), the phrase hashing parameters (4 bytes: log2 of the memory in KiB, the passes, the lanes, and which Argon2 variant, 0 for Argon2id and 1 for Argon2i), the salt (16 bytes), the nonce (12 bytes), the encrypted blocks, and a 32-byte HMAC-SHA-256 tag over all of it. The MAC key is 256 bits, made from the same key as the tweaks. Decryption reads the format from the first four bytes. It checks the tag before it decrypts anything and stops with error 13 if the tag does not match.
+
+| | Format 1.0.0 |
+|---|---|
+| Before the encrypted blocks | 36 bytes = 4 + 4 + 16 + 12 |
+| Block | 32 bytes |
+| Padding | 1 to 32 bytes |
+| Tag | 32 bytes |
+| File for a message of 1 byte | 100 bytes |
+
+A message of b bytes gives a file of 36 + 32 × (floor(b / 32) + 1) + 32 bytes.
+
+With a key file no phrase is hashed, and the four parameter bytes are 21, 1, 4, 0; nothing reads them, but the tag covers them. With a phrase they are 21, 6, 4, 1 for Argon2i and 21, 1, 4, 0 for Argon2id.
+
+The salt and the nonce come from the system random generator on every encryption; there is no option to choose or repeat them, and the program stops with error 14 if the generator fails or gives a salt or a nonce of zeros only. Encrypting the same file twice therefore gives two unrelated outputs. This is deliberate: it gives every file its own tweaks and its own nonce, so that every block, in one file or across files, has its own cipher instance.
+
+---
+
+## 5. How to use GroovyChaCha with e-mail software
+
+Encrypt whatever you like to transmit, using the `act=em` option. Copy the result into a message, and send the message. The recipient must export the message into a file, and decrypt that file using the `act=dm` option. GroovyChaCha can search for the code in the file, since the code is encapsulated by identification lines.
+
+```sh
+./groovychacha act=em in=letter.txt out=letter.gcha key=my.key
+./groovychacha act=dm in=letter.gcha out=letter.txt key=my.key
+```
+
+On Windows: `.\groovychacha.exe act=em in=letter.txt out=letter.gcha key=my.key` in PowerShell, and the same without `.\` in `cmd.exe` when the program is in a folder of the `PATH`.
+
+The identification lines name the format: `*BEGIN GroovyChaCha 1.0.0 message` and `*END GroovyChaCha 1.0.0 message`, and they must each start a line. A message whose lines name another format is error 8 (the beginning) or error 11 (the end). The CRC-32 on the last line catches damage in transmission (error 12); the HMAC tag is what authenticates the message. With `phrase` in the place of `key=`, the words `argon2i` and `argon2id` work as in normal style (section 7).
+
+GroovyChaCha always writes the message with LF line endings. It reads it back however a mail program or an editor saved it: with CR LF or CR line endings, with a byte order mark, as UTF-16 (with its byte order mark), with the damage that quoting in a reply does to it, and with other text before and after it.
+
+---
+
+## 6. How to use GroovyChaCha normal style
+
+Encrypt using the `act=e` option, and decrypt using the `act=d` option. `act=d` needs no word: the header of the file says how its key is made.
+
+```sh
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key          # a key file
+./groovychacha act=e in=myfile out=myfile.gcha phrase              # a phrase, through Argon2i
+./groovychacha act=e in=myfile out=myfile.gcha phrase argon2id     # a phrase, through Argon2id
+./groovychacha act=d in=myfile.gcha out=myfile.out key=my.key      # a key file
+./groovychacha act=d in=myfile.gcha out=myfile.out phrase          # a phrase, either Argon2 variant
+```
+
+The output file contains High-ASCII and should be treated as binary data. Your own data is never translated either: a text file with CR LF line endings decrypts to exactly that file. File names are given to the system as they are, never normalised; a name may hold any character the system allows. On Windows the program takes its arguments as Unicode from the system, so a file name in any script works in PowerShell and `cmd.exe` alike; a backslash or a forward slash both separate folders there.
+
+---
+
+## 7. Keys
+
+There are two sorts of keys: a key file with four random keys, or a phrase from which the key is derived. Everything that matters about choosing and handling them is in this section.
+
+### Key file
+
+```sh
+key=sample.key
+```
+
+Examine the file `sample.key` to see how to construct a key file. It's an ASCII file with four 64-bit keys in hexadecimal: four lines of 16 hexadecimal digits, 32 bytes in all, which make the 256-bit key K. Every bit counts. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, spaces and tabs before a key are allowed, and what follows the fourth key is not read. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (section 8).
+
+Fill it with random values, for example from `/dev/urandom` (Linux) or a password manager; four random keys give the cipher its full 256 bits.
+
+**NEVER use `sample.key` for real data.** It is published together with this program, so anyone can decrypt what you encrypt with it. It is meant for the demonstration in section 1 only.
+
+### Phrase
+
+Put `phrase` on the command line instead of `key=` (and, if you want the program to refuse to run when the 2 GiB table could be swapped out, `requirelock` after it; section 8). The program prompts for a phrase of 20 to 1000 characters. The key is derived with Argon2 (RFC 9106), a slow function that needs 2 GiB of memory, and a random salt, so the same phrase gives different keys for every file and every guess costs an attacker that memory as well. Argon2 gives 32 bytes, the key K of the file. If the machine cannot provide 2 GiB, the program stops with error 7 rather than running with less (section 9 says how that is decided). The time that the derivation takes passes again when a file is opened.
+
+**Argon2i and Argon2id.** The program has two variants of Argon2, and a file says in its header which one made its key:
+
+- **Argon2i** with 2 GiB of memory, 6 passes and 4 lanes. It is the default. The word `argon2i` on the command line when you encrypt, or `GROOVYCHACHA_ARGON2I=1` in the environment, asks for it by name.
+- **Argon2id** with 2 GiB of memory, 1 pass and 4 lanes, the first recommendation of RFC 9106. It is about four times faster. To use it, put the word `argon2id` on the command line when you encrypt, or set `GROOVYCHACHA_ARGON2ID=1` in the environment (exactly `1`).
+
+A word goes before a variable, and when both variables are set and no word is given, Argon2i is used. `argon2i` together with `argon2id` is error 9.
+
+Deriving the key takes about 7.7 seconds with Argon2i and about 1.9 seconds with Argon2id on Linux x86-64 (section 2.5).
+
+Argon2id reads memory at places that depend on the phrase during most of its run, and on a machine where other, untrusted code runs at the same time on the same processor (a shared server, a virtual machine on shared hardware, a workstation with other users) such a program can watch the processor cache and use what it sees to test guesses of the phrase. Argon2i addresses memory independently of the phrase from beginning to end, so there is nothing to watch; the price is the longer run, and less resistance to attacks that trade time for memory, which the extra passes make up for (RFC 9106 section 7). Argon2id is what RFC 9106 recommends, and on a machine that only you use, where no such program runs, `argon2id` saves the time. Argon2i does not help against whoever controls the machine itself (the administrator, the hypervisor), who can read the phrase and the table from memory. Before Argon2 the phrase is brought into its canonical form (below), and that is done in the same steps and with the same memory accesses for every phrase of one length, whatever its characters: such a program can learn how long the phrase is and nothing else about it ([ANALYSIS.md](ANALYSIS.md)).
+
+Which variant a file uses is written in its header and is checked with the rest of it, so opening a file takes no word and no variable (a word or a variable given when decrypting is ignored). The header is read before the file can be checked, so the program runs a phrase only through the two derivations above, the ones that encryption writes: a file whose header asks for anything else (less memory, other passes or lanes) is error 13, and the phrase is not used for it. A file cannot choose a cheap derivation for whoever opens it. It can name either of the two, and a file made with `argon2id` is opened with Argon2id. With `key=` there is no phrase to derive a key from: `argon2i` and `argon2id` are error 10 when encrypting, the variables are ignored.
+
+On a terminal the phrase is read with the echo off and, when encrypting, asked twice; from a pipe or a file it is read as it comes. If the echo of the terminal cannot be switched off, the program reads nothing and stops with error 10. The program also stops with error 10 when the input ends before a phrase is typed.
+
+Before the key is derived, the phrase is brought into one canonical form, so that the same phrase gives the same key whatever system, keyboard, terminal or pipe it comes from:
+
+- The line ending (LF or CR LF) and trailing spaces are not part of the phrase. Leading spaces are.
+- The phrase must be valid UTF-8 and must not hold a control character, such as a tab or what an arrow key sends. Otherwise it is refused, for encryption and for decryption alike, before anything is derived: on a terminal the program asks again, otherwise it stops with error 10.
+- Characters that can be entered in more than one way become one (Unicode normalisation form NFKC, Unicode 18.0.0): an accented letter typed as one character or as a letter followed by its accent, full-width and half-width forms, no-break and other spaces, ligatures.
+- Invisible characters are removed: zero width spaces and joiners, soft hyphens, direction marks, variation selectors, a byte order mark.
+- The phrase must hold at least 20 and at most 1000 characters, counted after all this, as characters and not as bytes. A phrase with fewer or with more is refused in the same way as one that is not valid UTF-8. So is a line of more than 16000 bytes, whatever it holds: that is 16 bytes for every character a phrase may have.
+
+What stays different: upper and lower case, and characters that only look alike, such as straight and curly quotes, a hyphen and a dash, or a Latin and a Cyrillic letter. When a phrase is piped in, the pipe must carry UTF-8. A shell that converts the phrase to another character set before GroovyChaCha sees it gives another phrase, and GroovyChaCha cannot tell. A phrase of random printable ASCII characters avoids all of this. Per system:
+
+- **Linux:** a UTF-8 terminal and shell pipe UTF-8, which is what the program wants.
+- **Windows PowerShell 5.1** (`powershell.exe`) pipes ASCII to a program by default, so every other character becomes a `?` and the program derives the key of another phrase, with no error. Such a file does not open with the real phrase. Set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false` first, or use PowerShell 7 (`pwsh`), which pipes UTF-8. Typing the phrase at the prompt avoids the problem, and so does a phrase of ASCII only.
+- **Windows `cmd.exe`** pipes in the code page of the console: run `chcp 65001` first. Under another code page the bytes are not valid UTF-8 and the program refuses the phrase with error 10, so there is no wrong key, only an error.
+- **Windows terminals:** the console is supported (the tests type through a pseudo-console, which Windows Terminal uses as well); the program reads the phrase from the console as UTF-16 and turns it into UTF-8. A terminal that presents standard input as a plain pipe (for example mintty without a pseudo-console) shows the phrase as it is typed and does not ask twice; the key is still right.
+- In a Windows console, Ctrl+Z at the start of a line ends the input, as Ctrl+D does in a Linux terminal; either gives error 10 when no phrase was typed.
+
+Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for the whole of format 1.0.0.
+
+**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. <!-- OPEN (analysis): how many bits ordinary text and a remembered sentence carry, against the strength of the cipher --> Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
+
+**So: let a password manager generate a random string, store it there, and use that as the phrase.** How long the string must be depends on the characters it draws from:
+
+<!-- OPEN (analysis): the table of the length of a random phrase for each target strength (printable ASCII, letters and digits, hexadecimal, Diceware words), what the 20-character minimum is sized for, and whether the 1000 characters cover every row -->
+
+<!-- OPEN (analysis): the strength of a phrase against a quantum computer, and which row of the table to take for it -->
+
+Details are in [ANALYSIS.md](ANALYSIS.md). If you must rely on memory alone, use a long sentence that exists nowhere else, and treat it as the lesser option it is.
+
+### Handling
+
+- Don't send keys or phrases through insecure channels.
+- Don't use the same key or phrase for everything.
+- Don't write your keys on your keyboard, and don't pipe a phrase in from a shell command line that ends up in your history.
+- Don't share your keys with others, unless they need them.
+
+---
+
+## 8. Intramural security
+
+This kind of security is not trivial because, for example, original files won't be destroyed. If you work on a computer connected to a LAN or WAN, it's also possible for someone else to peek at your computer. GroovyChaCha keeps your data in a single buffer that is encrypted or decrypted in place and wiped after writing, and erases keys and the phrase from memory when it is done with them, also when it stops with an error. It reads the phrase and the key file without stdio, so no library buffer keeps a copy. It asks the system to keep the keys, the text of the key file, the phrase and the working variables of the cipher in RAM, and the 2 GiB of the phrase derivation as well when the system allows it. Your data is not locked, because it can be as large as the file, and without enough locked memory the system can still swap any of this to disk; encrypted swap is the remedy, and hibernation (suspend to disk) writes all of RAM to disk whatever a program locked, so do not hibernate while you work with secrets, or encrypt the disk. ChaCha20 runs as portable code or as vector code (AVX2, NEON), both with only additions, XORs and fixed rotations, so its running time and memory access pattern do not depend on the key or the data; the Argon2id phrase derivation reads memory at data-dependent addresses after its first half pass, which Argon2i, the default, does not; see [ANALYSIS.md](ANALYSIS.md).
+
+All of the following is best effort: a failing call is ignored and the program carries on, and none of it is a boundary against root or an administrator, who can read any process.
+
+| | Linux | Windows |
+|---|---|---|
+| Core and crash dumps | `RLIMIT_CORE` is 0; the process is marked non-dumpable; blocks of 64 KiB and more are excluded from dumps | the error dialog of a crash is switched off; the 2 GiB table, the locked pages and the stack window are registered with Windows Error Reporting as excluded from dumps (not verified: no call reads that back) |
+| A debugger of the same user | refused (non-dumpable) | refused: the access list of the process gives its owner only the right to query, wait for and end it, none to read or write its memory; an administrator, and any process that has the debug privilege enabled, still gets in |
+| Code from outside | - | the process allows no code generated at run time, no extension points (hooks, AppInit DLLs), no images from network shares and no child process |
+| The CPU | on arm64 the data-independent timing mode (DIT) is switched on where the CPU has it | the same, on arm64 |
+| The 2 GiB table (phrase mode) | a `memfd_secret` mapping (Linux 5.14 and later) when `RLIMIT_MEMLOCK` is at least 2 GiB or the process has `CAP_IPC_LOCK`: never swapped, no hibernation while it exists, and out of the kernel's own view of memory, so that not even root can read it through `/proc/<pid>/mem` or `ptrace`; otherwise `mlock`, as far as the limit allows, and swappable when it does not | `VirtualLock`, after raising the working set when needed; pageable when that fails |
+| Keys and phrase kept in RAM | `mlock`, as far as `RLIMIT_MEMLOCK` (`ulimit -l`) allows | `VirtualLock`, after raising the working set when needed |
+| Files written | written to a temporary file next to the output (`.groovychacha.tmp.XXXXXX`, mode 0600) that replaces it when complete: a failed write leaves an existing output unchanged, and an existing file's mode, owner and hard links are not kept; a run that a signal ends while it writes (Ctrl+C, a closed terminal, a limit on the size of a file or on CPU time) takes the temporary file with it; a symbolic link as output is refused (error 2); a device such as `/dev/null` or a FIFO as output is written to directly, and the FIFO must be yours or root's (error 2 otherwise); the input file or the key file as output, also through a link, is error 6 | written to a temporary file next to the output and moved over it when complete; until then the temporary file is marked to be deleted with its last handle, so that a run that is ended while it writes (Ctrl+C, a closed console) leaves none (not verified: no test ends the program at that moment); a new file inherits the access list of its folder (deliberately: an encrypted file is made to be shared, and a list of the owner alone would also keep out the backup and virus scanners that run as the system); for files that only you may read, restrict the output folder once, for example `icacls <folder> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`, and every new file in it inherits that; a link as output is refused; the input file or the key file as output is error 6 |
+
+The word `requirelock` on the command line (in any position, at most once), or `GROOVYCHACHA_REQUIRE_LOCK=1` in the environment, turns a table that could not be locked in RAM into an error; it concerns phrase mode only, which is where the 2 GiB table is, and either one is enough: the program stops with level 15 before it writes anything. Without it a table that cannot be locked is used anyway, and encrypted swap is the remedy. On Linux an ordinary user has an `ulimit -l` far below 2 GiB, so the setting is mostly for machines where the limit is raised on purpose (`ulimit -l unlimited` as root, `LimitMEMLOCK=infinity` in a service, `setcap cap_ipc_lock+ep` on the program). On Windows there is no such limit to raise: the program asks the system for a working set large enough to lock the table (`SetProcessWorkingSetSize`), and the system grants it or not depending on the memory that is free, so `requirelock` decides there from run to run.
+
+The program itself is built with the hardening of the compiler and the linker. On Linux: stack protection, `_FORTIFY_SOURCE=3`, a position-independent executable with read-only relocations and a stack that cannot be executed, and control-flow protection (IBT and shadow stack on x86-64, PAC on arm64, and BTI where every part of the program has it, which the static release binary does not, since its C library has no BTI). On Windows: stack protection (`/GS`, `/sdl`), the Spectre mitigation of the compiler, control flow guard, ASLR with high entropy, DEP, and CET shadow stack compatibility on x86-64. The build checks the result. The tests read the access list and the mitigation policies back from the running Windows process, and the limits on Linux. Security software may slow the 2 GiB derivation on Windows. Nothing here protects against malware that runs as you.
+
+---
+
+## 9. Error levels
+
+The program ends with one of sixteen levels: 0 when all went well, and 1 to 15 for an error. You can use these in a shell script or in a parent program.
+
+| Level | Meaning |
+|------:|---------|
+| 0 | Normal program termination. |
+| 1 | Unable to read from a certain file. |
+| 2 | Unable to write to a certain file; also a symbolic link as output (on Windows any link or junction), and a FIFO as output that belongs to another user (Linux). |
+| 3 | Wrong number of parameters: fewer than four or more than six; also when the program is run without arguments, after the help text. |
+| 4 | Invalid option; on Windows also an argument that is not valid Unicode (an unpaired surrogate). |
+| 5 | Faulty key file. |
+| 6 | Input file and output file must differ; so must the key file and the output file, also through a link. |
+| 7 | Not enough memory; phrase mode needs 2 GiB free (see below). |
+| 8 | Can't find beginning of code. |
+| 9 | Duplicate argument on command line; also `argon2i` together with `argon2id`, and `phrase` together with `key=`. |
+| 10 | Argument missing on command line (also `argon2i` or `argon2id` when encrypting with `key=`, where there is no phrase), or no usable phrase (too short, too long, not valid UTF-8, or with a control character, when it does not come from a terminal; also when the input ends before a phrase is typed, with Ctrl+D on Linux or Ctrl+Z and Enter in a Windows console, and when the echo of the terminal or console cannot be switched off). |
+| 11 | Can't find end of code. |
+| 12 | CRC error, e-mail style only. |
+| 13 | Authentication failed: wrong key, or data damaged or altered, or not a file of format 1.0.0; also a file whose header asks for another phrase derivation than the two that encryption writes. |
+| 14 | System random generator failed. |
+| 15 | The 2 GiB table could not be locked in RAM, and `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` is given (section 8). |
+
+**Level 7** is decided before the memory is taken, from what is free and from the limits set on the process: on Linux the `MemAvailable` of the kernel, the cgroup limits and the `ulimit -v` and `-d` limits; on Windows the free physical memory, the free commit limit and the memory limit of a job object the process runs in. The program never runs with less and never lets the system kill it for lack of memory.
+
+---
+
+## 10. Disclaimer
+
+GroovyChaCha encrypts text files or executables in format 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit tweak as its ChaCha20 key, under a 256-bit key, authenticated with HMAC-SHA-256. Intramural security is not trivial.
+
+ChaCha20 is a stream cipher by Daniel J. Bernstein; the form that GroovyChaCha uses, with a 96-bit nonce and a 32-bit block counter, is specified in RFC 8439 of the Internet Research Task Force.
+
+GroovyChaCha is free of charge, and provided as is. Andy van Wezel makes no claims and offers no warranties of any sort with GroovyChaCha. Andy van Wezel also assumes no responsibility for any sort of damage resulting from apparent or actual use of GroovyChaCha. The user accepts all responsibility for the use and distribution of the program. In some countries there are laws concerning encryption.
+
+GroovyChaCha is released under the MIT License; see the [LICENSE](LICENSE) file for the full terms. You may use, copy, modify, merge, publish, distribute, sublicense and sell copies of it, provided the copyright and permission notice are kept in all copies or substantial portions of the software.
+
+The tables in `src/unicode_tables.h`, which the program uses to bring a phrase into its canonical form, are derived from the Unicode Character Database and come under the Unicode License v3; see [LICENSE.Unicode](LICENSE.Unicode).

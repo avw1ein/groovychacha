@@ -1,0 +1,182 @@
+# Security policy
+
+## Reporting a problem
+
+The repository is public, but only its owner can open issues or pull requests or comment there,
+so there is no public issue tracker. Report a problem to the owner, Andy van Wezel, directly. Give what is needed to understand and reproduce it (the system, the
+version, the command, a file that shows it), and leave out anything that is a real secret. If a
+flaw would put people's files at risk before it is fixed, say first only that you have a report
+and what it concerns, and agree on how to hand it over.
+
+GroovyChaCha is a one-person project with no independent review. Expect a reply, not a service level.
+
+## What is supported
+
+Release 1.0.0 and `main`, on Linux and Windows, each on x86-64 and on arm64 (no macOS build). The program reads and writes one file
+format, format 1.0.0 (one ChaCha20 layer on 256-bit blocks with a 256-bit tweak per block as its
+key, HMAC-SHA-256, a 256-bit key). The format does not change: a change to the bytes of a file or to their meaning is a
+format with a name and magic bytes of its own, announced in the [changelog](CHANGELOG.md), so a
+security fix that needs one will say so.
+
+## What GroovyChaCha is meant to protect
+
+A file at rest, against someone who gets the encrypted file and has no key: 256-bit blocks, each
+XORed with ChaCha20 keystream under its own secret 256-bit tweak as the key, with a random nonce per
+file, HMAC-SHA-256 over everything (checked before anything is decrypted), and, in phrase mode,
+Argon2i (or Argon2id on request) with 2 GiB of memory and a random salt. [ANALYSIS.md](ANALYSIS.md)
+gives the reasoning. **The construction has not been reviewed by others, and it is not a standard.**
+
+HMAC-SHA-256 with a 256-bit key makes the tweaks and the authentication key of every file from all
+256 key bits and a random salt; with the random nonce, every block has its own instance of the
+cipher.
+
+<!-- OPEN (analysis): what the strength rests on; the cost of a key search with a key file of random keys, on a classical and on a quantum computer, with the data and memory it needs; what an attacker can see of ChaCha20 and of the tweaks -->
+
+There is one layer and no second line of defence. A tweak used twice with the same nonce needs two
+files of one key file with the same random salt and the same random nonce.
+
+<!-- OPEN (analysis): the chance of that, and what protects the blocks concerned then -->
+
+A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag check
+before decryption is what refuses a changed file. The program draws the salt and the nonce itself
+for every file and has no option to fix them; code that reuses the cipher without the tweak, or
+with a fixed salt or nonce, is outside what is described here.
+
+If you need a reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library.
+GroovyChaCha has ChaCha20 at its core, and that does not make it one: the construction around
+ChaCha20 is GroovyChaCha's own.
+
+## What it does not protect against
+
+- **A guessable phrase.** The phrase is chosen by a person: every guess costs the attacker one
+  Argon2 run with 2 GiB of memory, on one file, and no more.
+  <!-- OPEN (analysis): the strength of a phrase against that of the cipher -->
+  Use a random string from a password manager, or a key file with four random keys (README,
+  section 7).
+- **Someone who can run code as you, or as root or an administrator.** That person can read the process's memory, the
+  file you typed the phrase into, the plaintext before and after. The measures against debuggers
+  and dumps (README, section 8) are mitigations, not boundaries.
+- **Swap and hibernation.** Keys and the phrase are locked in RAM as far as the system allows, but
+  the 2 GiB table and your data usually cannot be, and a hibernation file holds all of RAM. Use
+  encrypted swap or an encrypted disk, and do not hibernate while you work with secrets. On Linux, where
+  the limit allows 2 GiB, the table is a `memfd_secret` mapping, which is never swapped and blocks
+  hibernation while it exists; Windows has no such mapping, so there the table can be paged out
+  unless it is locked; `requirelock` on the command line, or `GROOVYCHACHA_REQUIRE_LOCK=1`,
+  makes the program stop (error 15) when it cannot lock the table.
+- **Timing and cache observation on a shared machine.** ChaCha20 (the portable code and the
+  vector code, AVX2 and NEON), SHA-256 and HMAC, BLAKE2b, the key derivation, the cipher, the
+  padding, the MAC compare, the key file decoding, Argon2i and the canonical form of a phrase (the
+  UTF-8 check, the Unicode normalisation, the count of its characters) are free of
+  secret-dependent branches and addresses (checked with Valgrind, a disassembly report and a
+  timing test; measured, not proved). Of a phrase such an observer can learn the length of the
+  line it is typed as, the length of its canonical form and whether it is refused, and nothing
+  about its characters. The removal of the padding after authentication depends on the length of
+  the data, which is public. Argon2id reads memory at data-dependent addresses in its second half,
+  by design (RFC 9106). A local observer on the same machine could use that to test phrase guesses
+  offline. Argon2i addresses memory independently of the phrase, and it is what the program
+  derives the key of a phrase with unless `argon2id` on the command line or `GROOVYCHACHA_ARGON2ID=1`
+  asks for Argon2id. If other, untrusted code runs on the processor you encrypt on (a shared
+  server, a virtual machine on shared hardware), encrypt without those. What the terminal and the
+  keyboard driver do with a phrase while it is typed is outside the program. Argon2i takes about
+  four times as long as Argon2id, and it is no defence against a host that can read the process's
+  memory. Opening a file needs no option: its header says which of the two derivations made its
+  key, and the program runs that one. It runs no other: a header that asks for less memory, or for
+  other passes or lanes than encryption writes, is error 13 before the phrase is used, so a file
+  cannot choose a cheap derivation for your phrase. A file can name either of the two, so a file
+  made with `argon2id` is opened with Argon2id; open a file that someone else gave you on a machine
+  where no untrusted code runs if this is your concern.
+- **Look-alike phrases.** Different characters that look alike (straight and curly quotes, a Latin
+  and a Cyrillic letter) give different keys, and a shell that changes the encoding of a phrase
+  before the program sees it gives the key of another phrase, with no error (Windows PowerShell 5.1
+  pipes ASCII unless told otherwise, README section 7). A random ASCII phrase
+  avoids both.
+- **Deletion.** The original file stays where it is.
+
+## What has not been verified
+
+No part of GroovyChaCha has been reviewed by anyone outside the project: the ChaCha20 code (portable,
+and the vector code for AVX2 and NEON), SHA-256 and HMAC-SHA-256, the tweak per block, the key
+derivation and the format itself are this project's own work. The tests check the primitives
+against the vectors of their standards, the two ChaCha20 implementations against each other, and
+the keys, the tweaks, the cipher and the files of the format against known answers computed by an
+independent implementation; they do not show that the construction is sound.
+
+<!-- OPEN (analysis): what is not verified about the strength of the construction and of ChaCha20 as it is used here -->
+
+Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):
+
+- the program on a native arm64 machine: the arm64 build is cross-built on x86-64 and its tests run
+  under QEMU user mode only. There Valgrind does not run and a timing test means nothing, so the
+  constant-time checks with Valgrind and the timing test on arm64 need a native arm64 machine; the
+  disassembly report covers arm64;
+- on arm64: that the data-independent timing mode (DIT) is switched on by a CPU that has it, that
+  BTI is enforced where the file carries the marker (QEMU enforces it, as an arm64 CPU with BTI
+  does; whether the kernel maps the program `PROT_BTI` is not observed). The marker is in the file
+  when every part of the program has BTI: in a build with a C library built for BTI, and not in the
+  release binary, whose static C library (that of Ubuntu 22.04) has none, and the `memfd_secret` mapping, which QEMU does not provide;
+- error 7 under a limit on the address space on arm64: QEMU does not hold the guest to such a
+  limit, so that test is skipped there;
+- the `memfd_secret` mapping of the 2 GiB table itself: the test machine has a lock limit far below
+  2 GiB, so only the fallback and a mapping of 2 MiB are exercised;
+- the program on an x86-64 CPU without AVX2: every test machine has it. The portable ChaCha20 code
+  is tested in every build, and a build without the vector code (`-DGROOVYCHACHA_SIMD=OFF`) runs the
+  whole suite on it; that a normal build finds no AVX2 on such a CPU and takes the portable code has
+  not been seen;
+- the Windows build on the test machine: it is compiled and linked there with MinGW-w64, and its tests
+  (the console, PowerShell and `cmd.exe`, the residue scan, the hardening of the process) run on GitHub's
+  Windows runners only, x86-64 and arm64;
+- your own terminal emulator and shell profile.
+
+## Verifying a download
+
+Every release carries `SHA256SUMS`, a CycloneDX SBOM for each binary, and two attestations for each
+binary, made by the release workflow on the GitHub runner that built it: its build provenance (which
+workflow, commit and runner made it) and its SBOM. With the GitHub CLI (2.49 or newer):
+
+```sh
+sha256sum -c SHA256SUMS
+gh attestation verify groovychacha-X.Y.Z-linux-x86_64 --repo avw1ein/groovychacha
+gh attestation verify groovychacha-X.Y.Z-linux-x86_64 --repo avw1ein/groovychacha --predicate-type https://cyclonedx.org/bom
+```
+
+The same for `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-windows-x86_64.exe` and
+`groovychacha-X.Y.Z-windows-arm64.exe`. On Windows without `sha256sum`, PowerShell gives the hash:
+`Get-FileHash groovychacha-X.Y.Z-windows-x86_64.exe` (compare it with the line in `SHA256SUMS`). The binaries are
+not signed with a key of their own, and the Windows binaries carry no Authenticode signature, so
+SmartScreen may warn about a downloaded copy; the attestations are what ties them to the tagged commit and
+the workflow that built them.
+
+## Verifying a build
+
+A binary you build yourself from the repository (README, section 1) is checked the same way:
+
+```sh
+cmake --build --preset ci --target sbom      # writes build/ci/groovychacha.cdx.json
+sha256sum build/ci/groovychacha
+```
+
+The SBOM is CycloneDX 1.5 JSON. It names the binary with its SHA-256, the shared libraries it
+loads (or the archives of the C and C++ runtime of a static build), the Unicode data compiled into
+it, and the compiler that built it. `--preset arm64` does the same for
+the arm64 build, in `build/arm64/groovychacha.cdx.json`. On Windows, in Git Bash:
+`bash tools/gen_sbom.sh build/Release/groovychacha.exe > groovychacha.cdx.json`, with `SBOM_COMPILER_NAME` and
+`SBOM_COMPILER_VERSION` set to the compiler (MSVC cannot be asked for its version that way). The SHA-256 in the SBOM and the output of
+`sha256sum` name the same file; compare them with the figures of whoever gave you a binary.
+
+## Supply chain
+
+On Linux GroovyChaCha links no library other than the C and C++ runtime of the system, and with
+`-DGROOVYCHACHA_STATIC=ON` it links that in as well (a static PIE). On Windows the C and C++ runtime of the
+compiler is linked in (MSVC `/MT`, with the Universal C Runtime of the Windows SDK; MinGW `-static`), and the
+program loads only libraries of the system (`kernel32`, `advapi32`, `bcrypt`). Every algorithm is implemented in
+this repository from its published standard: ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2i, Argon2id and
+CRC-32. One piece of outside material is bundled, as a source file:
+
+- The Unicode tables in `src/unicode_tables.h`, generated from the Unicode Character Database
+  18.0.0, under the Unicode License v3 ([LICENSE.Unicode](LICENSE.Unicode)). `tools/fetch_ucd.sh`
+  checks the data files against stored SHA-256 sums, the generated tables are pinned by a SHA-256
+  over them, and `-DGROOVYCHACHA_REGENERATE_UNICODE` with the target `check_unicode` compares a fresh
+  generation with the committed header.
+
+The build and the tests run locally and need nothing from the network; only `tools/fetch_ucd.sh`
+downloads, when the Unicode tables are generated again.

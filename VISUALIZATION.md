@@ -1,0 +1,588 @@
+# GroovyChaCha 1.0.0 in pictures: one block
+
+GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: blocks of 32 bytes, each XORed with the first half of one ChaCha20 keystream block under its own key, the tweak of the block. The format is frozen: a change to it needs a new format name and magic.
+
+This document draws the way from the key file or the phrase to the keys, and what happens to a single 32-byte block on its way from plaintext to ciphertext. It shows *where* every byte comes from and *where* it goes; the reasons why the construction is built this way are in [ANALYSIS.md](ANALYSIS.md), and the code that does it is described in [STRUCTURE.md](STRUCTURE.md). All labels, sizes and offsets are read from [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), [src/keys.cpp](src/keys.cpp), [src/container.cpp](src/container.cpp), [src/armor.cpp](src/armor.cpp), [src/sha256.cpp](src/sha256.cpp) and [src/chacha20.cpp](src/chacha20.cpp).
+
+In one line, for block number $i$:
+
+```
+c_i  =  m_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]          T_i  =  HMAC-SHA-256_Ktw( "GroovyChaCha 1.0.0 block" ‖ i )
+```
+
+Everything below unpacks that line.
+
+## 0. Vocabulary and glyphs
+
+| Term | Meaning in this document |
+|---|---|
+| **block** | 32 bytes = 256 bits, the unit the cipher works on |
+| **word** | 4 bytes read as a 32-bit number, least significant byte first; a block has 8 words, numbered 0..7; word $w$ is bytes $4w$ to $4w + 3$ |
+| **state** | the 16 words, 64 bytes, that the ChaCha20 block function works on (section 2) |
+| **keystream block** | the 64 bytes that one run of the ChaCha20 block function gives; a block of data uses its first 32 |
+| $K$ | the 32 bytes that every key of a file is made from: the four keys of the key file, or 32 bytes of Argon2 output for a phrase |
+| $K_{tw}$, $K_{mac}$ | the tweak key and the MAC key of a file, 32 bytes each |
+| $\lambda$ | the mask of the length byte of the padding, 1 byte |
+| **nonce** | 12 random bytes in the header, the same for every block of a file |
+| $T_i$ | the tweak of block $i$, 32 bytes: the ChaCha20 key of that block |
+| **instance** | the ChaCha20 block function under $T_i$ with counter $i \bmod 2^{32}$: what encrypts exactly one block |
+
+Glyphs used in the byte maps:
+
+```
+m   plaintext byte              T   tweak byte      (the ChaCha20 key of this block only)
+k   keystream byte              #   a byte that depends on the one followed
+c   ciphertext byte             .   a byte that does not
+```
+
+## 1. Where block $i$ sits in the file
+
+### 1.1 The container
+
+```
+offset  0      4      8        24       36
+        ┌──────┬──────┬────────┬────────┬────────┬────────┬───┬──────────┬────────────────┐
+        │ G C  │ logm │  salt  │ nonce  │  c_0   │  c_1   │ … │ c_(n-1)  │      tag       │
+        │01 00 │ t p v│  16 B  │  12 B  │  32 B  │  32 B  │   │   32 B   │      32 B      │
+        └──────┴──────┴────────┴────────┴────────┴────────┴───┴──────────┴────────────────┘
+                        │          │
+                        │          └── goes into the ChaCha20 state of every block (section 2)
+                        └── goes into every key (section 1.3)
+```
+
+Two header fields reach into the cipher: the **salt** is part of every HMAC message that makes a key of the file, and through the tweak key it is in every tweak; the **nonce** is words 13 to 15 of the ChaCha20 state of every block. No block depends on another block: block $i$ needs only $m_i$, $T_i$, $i$ and the nonce. Salt and nonce are drawn at random inside the sealing routine for every file; an all-zero salt or nonce is error 14.
+
+| Offset | Bytes | Field | Content |
+|---|---|---|---|
+| 0 | 4 | magic | `47 43 01 00`: `G`, `C`, 1, 0 |
+| 4 | 4 | KDF bytes | the log2 of the Argon2 memory in KiB, the passes `t`, the lanes `p`, the variant `v` (0 is Argon2id, 1 is Argon2i) |
+| 8 | 16 | salt | random |
+| 24 | 12 | nonce | random; the same for every block of the file |
+| 36 | 32 for each block | $c_0 \dots c_{n-1}$ | the ciphertext blocks, $n \ge 1$ |
+| after the last block | 32 | tag | HMAC-SHA-256 under the MAC key over every byte before it |
+
+The header is 36 bytes. A message of $b$ bytes has $n = \lfloor b/32 \rfloor + 1$ blocks, so its container is $36 + 32n + 32$ bytes:
+
+| Message | Blocks $n$ | Container |
+|---|---|---|
+| 0 to 31 bytes | 1 | 36 + 32 + 32 = 100 bytes, the smallest |
+| 152 bytes (the message in `test/format-1.0.0/hello.bin`) | 5 | 36 + 160 + 32 = 228 bytes |
+| 1 MiB = 1048576 bytes | 32769 | 36 + 1048608 + 32 = 1048676 bytes |
+
+The four KDF bytes say what a phrase goes through:
+
+| Keys from | Bytes 4 to 7 | Meaning |
+|---|---|---|
+| a phrase | `15 06 04 01` | Argon2i, 2^21 KiB = 2 GiB, 6 passes, 4 lanes |
+| a phrase, with the word `argon2id` | `15 01 04 00` | Argon2id, 2 GiB, 1 pass, 4 lanes |
+| a key file | `15 01 04 00` | no KDF runs; the bytes are covered by the tag like the rest of the header |
+
+Decryption accepts only these two sets; any other KDF bytes are error 13 before Argon2 runs.
+
+### 1.2 The e-mail form
+
+`act=em` writes the same container as text. The container and one end marker, the byte `FF`, are written three bytes to four characters, with a line break after every 60 characters; the tag lines name the format. This is `test/format-1.0.0/hello-phrase.gcha`, a container of 228 bytes (5 blocks):
+
+```
+                                                                    an empty line
+*BEGIN GroovyChaCha 1.0.0 message, valid char: 306                  N = 306 characters follow
+                                                                    an empty line
+FoA101I6106g629JapXZGhuK2vkDw8JfLCv:uTwY4X64ApyN3UWBH98OtxgN        60 characters = 45 bytes on a line
+7LLNIhEwxJGSAvWB7ma1iLGWQuUD:t8:pLMHP1mEbx2Id7PuV1QKxetvpDre
+  …                                                                 three more lines of 60
+mhcFzk                                                              the last 6: 4 bytes
+                                                                    an empty line
+*END GroovyChaCha 1.0.0 message, CRC: -1241924087                   a CRC-32 over the 229 bytes, as a signed number
+                                                                    an empty line
+```
+
+```
+three bytes          aaaaaaaa bbbbbbbb cccccccc            most significant bit first
+four characters      aaaaaa aabbbb bbbbcc cccccc           each a number 0..63
+
+number                0 … 11           12 … 37     38 … 63
+character             0 … 9  :  ;      A … Z       a … z
+```
+
+For a container of $n$ bytes the count is $N = \lceil 4(n+1)/3 \rceil$: 306 for the 228 bytes above, 135 for the smallest container of 100 bytes. The first characters `FoA1` are the magic: `47 43 01` written as four numbers of six bits, 17, 52, 12, 1. The CRC catches damage in transmission; the tag is the authentication. Everything from here on is about the binary container.
+
+### 1.3 From the key file or the phrase to the keys
+
+Both ways in end in the same 32 bytes $K$. A key file holds them as four lines of 16 hexadecimal digits. A phrase is brought into its canonical form and goes through Argon2 with the salt of the header, Argon2i by default and Argon2id with the word `argon2id`, and the 32 bytes of its output are $K$. From $K$ on there is one path: HMAC-SHA-256 under $K$ of a label and the salt gives the tweak key, the MAC key and the mask of the length byte, and HMAC-SHA-256 under the tweak key gives the tweaks. There is no cipher key of the file: the tweak of a block is its ChaCha20 key.
+
+```mermaid
+flowchart TD
+    kf["key file<br/>4 lines of 16 hex digits"]
+    ph["phrase<br/>canonical form,<br/>20 to 1000 code points"]
+    salt["salt<br/>16 B, random, in the header"]
+    nonce["nonce<br/>12 B, random, in the header"]
+    a2["Argon2i<br/>2 GiB, 6 passes, 4 lanes<br/>with the word argon2id:<br/>Argon2id<br/>2 GiB, 1 pass, 4 lanes"]
+    K["K<br/>32 B"]
+    kf -- "32 bytes" --> K
+    ph --> a2
+    salt --> a2
+    a2 -- "32 bytes" --> K
+
+    subgraph underK["HMAC-SHA-256 under K: 3 calls"]
+        direction TB
+        m2["GroovyChaCha 1.0.0 tweak ‖ salt"]
+        m3["GroovyChaCha 1.0.0 mac ‖ salt"]
+        m4["GroovyChaCha 1.0.0 pad ‖ salt"]
+    end
+    K --> m2
+    K --> m3
+    K --> m4
+    salt -.-> m2
+    salt -.-> m3
+    salt -.-> m4
+
+    m2 -- "32 bytes" --> tk["K_tw<br/>tweak key"]
+    m3 -- "32 bytes" --> mac["K_mac<br/>MAC key"]
+    m4 -- "first byte" --> lm["λ<br/>mask of the length byte"]
+
+    subgraph underT["HMAC-SHA-256 under K_tw"]
+        direction TB
+        tm["GroovyChaCha 1.0.0 block ‖ i<br/>i = block number, 8 bytes,<br/>most significant first<br/>one call per block"]
+    end
+    tk --> tm
+    tm -- "32 bytes" --> D["T_i<br/>tweak of block i"]
+
+    msg["message"] --> padn["padding<br/>section 1.4"]
+    lm --> padn
+    padn --> mode["ChaCha20 under T_i,<br/>counter i, nonce<br/>sections 3 and 4"]
+    D --> mode
+    nonce --> mode
+    mode --> body["c_0 … c_(n-1)"]
+    body --> tag["tag<br/>HMAC under K_mac<br/>of header ‖ c_0 … c_(n-1)"]
+    mac --> tag
+    body --> cont["container<br/>header ‖ c_0 … c_(n-1) ‖ tag"]
+    tag --> cont
+
+    classDef once fill:#e0f2fe,stroke:#0369a1
+    classDef per fill:#fef3c7,stroke:#b45309
+    classDef src fill:#e5e7eb,stroke:#374151
+    class kf,ph,salt,nonce,msg src
+    class a2,K,m2,m3,m4,tk,mac,lm,padn,tag,cont once
+    class tm,D,mode,body per
+```
+
+Grey is what comes in, blue is done once per file, amber for every block. The four kinds of HMAC message, byte for byte:
+
+```
+under K                                                bytes      what is kept of the 32 bytes of output
+
+ ┌────────────────────────────┬──────────┐
+ │ "GroovyChaCha 1.0.0 tweak" │ salt     │                40      all 32: K_tw
+ │ 24 bytes                   │ 16 bytes │
+ └────────────────────────────┴──────────┘
+ ┌──────────────────────────┬──────────┐
+ │ "GroovyChaCha 1.0.0 mac" │ salt     │                  38      all 32: K_mac
+ │ 22 bytes                 │ 16 bytes │
+ └──────────────────────────┴──────────┘
+ ┌──────────────────────────┬──────────┐
+ │ "GroovyChaCha 1.0.0 pad" │ salt     │                  38      the first byte: λ
+ │ 22 bytes                 │ 16 bytes │
+ └──────────────────────────┴──────────┘
+
+under K_tw
+
+ ┌────────────────────────────┬─────────────────────┐
+ │ "GroovyChaCha 1.0.0 block" │ block number i      │     32      all 32: T_i (section 3)
+ │ 24 bytes                   │ 8 bytes, big-endian │
+ └────────────────────────────┴─────────────────────┘
+```
+
+The labels differ in the word after the name of the format, so the keys are outputs of one function under $K$ at different inputs, and every bit of $K$ and of the salt goes into every one of them. Every message is shorter than 56 bytes, so with the padding of SHA-256 it fills one block of 64 bytes, and every HMAC call here is two compressions once the key pads are absorbed. Why the function is HMAC-SHA-256, and the phrase and Argon2, are the subject of [ANALYSIS.md](ANALYSIS.md).
+
+### 1.4 The padding of the last block
+
+The message is filled up to whole blocks before the first block is encrypted, with 1 to 32 bytes, so the last block holds 0 to 31 bytes of the message. The fill is random. The last byte says how many bytes of the last block are data:
+
+```
+the last block before encryption, with cnt bytes of data (0 ≤ cnt ≤ 31)
+
+byte      0 ………………………… cnt-1  cnt …………………………… 30       31
+         ┌──────────────────┬────────────────────┬─────────────┐
+         │ data             │ random fill        │ length byte │
+         │ cnt bytes        │ 31 - cnt bytes     │ 1 byte      │
+         └──────────────────┴────────────────────┴─────────────┘
+                             ╰ padding: 32 - cnt bytes, 1 to 32 ╯
+
+the length byte    bit     7   6   5   4   3   2   1   0
+                         ┌───┬───┬───┬───────────────────┐
+                         │ r │ r │ r │        cnt        │      r: a random bit;  cnt: 0 to 31 in five bits
+                         └───┴───┴───┴───────────────────┘
+                   ⊕       λ, 8 bits: the first byte of HMAC under K with the label " pad" (section 1.3)
+```
+
+| Message | Blocks | `cnt` | Padding |
+|---|---|---|---|
+| 0 bytes | 1 | 0 | 32 bytes: a whole block |
+| 1 byte | 1 | 1 | 31 bytes |
+| 31 bytes | 1 | 31 | 1 byte: the length byte alone |
+| 32 bytes | 2 | 0 | 32 bytes: a whole block |
+| 152 bytes (the message in `test/format-1.0.0/hello.bin`) | 5 | 24 | 8 bytes |
+
+On decryption the tag is checked first; then the blocks are decrypted, the last byte is XORed with $\lambda$, its low five bits give `cnt`, and the 32 - `cnt` bytes of padding are wiped and cut off.
+
+## 2. The block: one ChaCha20 state
+
+A block of data is 32 bytes; the ChaCha20 block function of [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), section 2.3, works on a state of 16 words of 32 bits, 64 bytes, written as four rows of four. For block $i$ the state is filled like this:
+
+```
+the ChaCha20 state of block i (numbers are words 0..15)
+
+           column 0        column 1        column 2        column 3
+   row 0    0 61707865      1 3320646e      2 79622d32      3 6b206574       constants: "expand 32-byte k"
+   row 1    4 T_i 0..3      5 T_i 4..7      6 T_i 8..11     7 T_i 12..15     key: T_i, bytes 0..15
+   row 2    8 T_i 16..19    9 T_i 20..23   10 T_i 24..27   11 T_i 28..31     key: T_i, bytes 16..31
+   row 3   12 i mod 2^32   13 nonce 0..3   14 nonce 4..7   15 nonce 8..11    counter; nonce of the header
+```
+
+Every word is read from its four bytes least significant byte first (little-endian), whatever the byte order of the machine; the constants are the 16 bytes of the text `expand 32-byte k` read that way. Words 4 to 11 are the tweak $T_i$, the whole 32-byte output of one HMAC call. Word 12 is the counter, the block number $i$ modulo $2^{32}$. Words 13 to 15 are the 12 bytes of the nonce, the same for every block of the file.
+
+The block function gives 64 bytes, the keystream block, word 0 first, each word written little-endian. The block of data meets only its first half:
+
+```
+            byte  0   1   2  …  31 │ 32  33  …  63
+keystream block   k   k   k  …   k │  k   k  …   k      64 bytes: ChaCha20(T_i, i mod 2^32, nonce)
+                  │   │   │      │ │
+plaintext block   m   m   m  …   m │                    m_i, 32 bytes (padded)
+                  ⊕   ⊕   ⊕      ⊕ │                    bytes 32 … 63 are not used
+                  ─────────────────
+ciphertext block  c   c   c  …   c                      c_i, 32 bytes
+```
+
+The steps that act on the block and on the state:
+
+| Step | Touches | Moves bits? |
+|---|---|---|
+| `⊕ keystream` | every byte of the block, position for position | no |
+| `a += b` | one word, by another word, modulo $2^{32}$ | carries move up inside the word |
+| `d ^= a` | one word, by another word, bit for bit | no |
+| `d <<<= r` | one word, rotated by a fixed $r$ | yes, inside its word |
+| the final addition of the input state | every word, by the word at its place | carries move up inside the word |
+
+The XOR of the block never moves a byte; only the rounds of ChaCha20 do (section 6).
+
+## 3. The tweak $T_i$
+
+### 3.1 How 32 bytes make the tweak of one block
+
+One HMAC-SHA-256 call gives the 32 bytes of one tweak. The message is the label and the block number $i$; the first block is number 0.
+
+```
+HMAC message for block i                 (32 bytes)
+
+offset    0                            24                              32
+         ┌────────────────────────────┬───────────────────────────────┐
+         │ "GroovyChaCha 1.0.0 block" │ block number i                │
+         │ 24 bytes                   │ 8 bytes, big-endian           │
+         └────────────────────────────┴───────────────────────────────┘
+
+output   bytes    0 ……………………………………………………………………………………… 31
+                  T_i, the tweak of block i: the ChaCha20 key of block i
+```
+
+| Block $i$ | Last 8 bytes of the message | Tweak | Counter, word 12 |
+|---|---|---|---|
+| 0 | `00 00 00 00 00 00 00 00` | $T_0$, all 32 bytes of its output | 0 |
+| 1 | `00 00 00 00 00 00 00 01` | $T_1$ | 1 |
+| 259 | `00 00 00 00 00 00 01 03` | $T_{259}$ | 259 |
+| $2^{32} - 1$ | `00 00 00 00 ff ff ff ff` | $T_{2^{32}-1}$ | $2^{32} - 1$ |
+| $2^{32}$ | `00 00 00 01 00 00 00 00` | $T_{2^{32}}$ | 0 |
+
+The block number goes into the HMAC message whole, as 8 bytes; the counter of the state holds its low 32 bits, so it wraps after $2^{32}$ blocks (128 GiB), while every block keeps its own tweak.
+
+The HMAC key is the tweak key $K_{tw}$, 32 bytes. The salt is not in the message: it is in $K_{tw}$, which is made from $K$ and the salt (section 1.3). SHA-256 has a 64-byte block, so $K_{tw}$ is zero-padded, XORed with the two HMAC pad constants and absorbed once when the cipher is set up; each block starts from a copy of those two states. A 32-byte message plus the 9 bytes of padding and length fits one SHA-256 block, and so does the 32-byte inner digest, so one call is exactly two compressions.
+
+```mermaid
+flowchart LR
+    K["K_tw<br/>32 B, zero-padded to 64 B"]
+    K --> ip["K_tw ⊕ 0x36 × 64"] --> inner["SHA-256 state <i>inner</i><br/>computed once per file"]
+    K --> op["K_tw ⊕ 0x5c × 64"] --> outer["SHA-256 state <i>outer</i><br/>computed once per file"]
+    inner -. "copy" .-> a["absorb 32-byte message<br/>1 compression"]
+    a --> dg["32-byte inner digest"]
+    outer -. "copy" .-> b["absorb inner digest<br/>1 compression"]
+    dg --> b
+    b --> out["32 bytes<br/>T_i"]
+    classDef once fill:#e0f2fe,stroke:#0369a1
+    classDef per fill:#fef3c7,stroke:#b45309
+    class K,ip,op,inner,outer once
+    class a,dg,b,out per
+```
+
+Blue is done once per file, amber once per block. The cipher computes the tweaks of eight blocks, then runs the ChaCha20 block function for those eight blocks in one call (`crypt` in [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp)).
+
+### 3.2 Where the tweak bytes land: the key of the block
+
+The 32 bytes of $T_i$ are the key of the ChaCha20 block function for block $i$: words 4 to 11 of its state, four bytes to a word, little-endian (section 2). The tweak is not XORed onto the data; it reaches the data only through the keystream.
+
+```
+T_i       byte    0  1  2  3 │ 4  5  6  7 │ … │ 28 29 30 31
+                  ───────────┼────────────┼───┼────────────
+state     word         4     │     5      │ … │     11
+                  (byte 0 is the least significant byte of word 4)
+```
+
+Encryption, blocks 0 and 1, each with its own tweak:
+
+```mermaid
+flowchart LR
+    h0["HMAC under K_tw<br/>of block number 0"] --> t0["T_0<br/>32 B"]
+    h1["HMAC under K_tw<br/>of block number 1"] --> t1["T_1<br/>32 B"]
+    n["nonce"] --> g0
+    n --> g1
+    t0 --> g0["ChaCha20<br/>counter 0"]
+    t1 --> g1["ChaCha20<br/>counter 1"]
+    g0 -- "first 32 B" --> x0(("⊕"))
+    m0["m_0"] --> x0
+    x0 --> c0["c_0"]
+    g1 -- "first 32 B" --> x1(("⊕"))
+    m1["m_1"] --> x1
+    x1 --> c1["c_1"]
+    classDef core fill:#fecaca,stroke:#b91c1c
+    classDef tweak fill:#bfdbfe,stroke:#1d4ed8
+    classDef per fill:#fef3c7,stroke:#b45309
+    class g0,g1 core
+    class n,m0,m1,x0,x1,c0,c1 tweak
+    class h0,h1,t0,t1 per
+```
+
+Decryption of block $i$ needs $c_i$, $T_i$, $i$ and the nonce, and is the same operation:
+
+```
+encryption    c_i  =  m_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]
+decryption    m_i  =  c_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]
+```
+
+A block's own $T_i$ is used for that block alone; the salt in the tweak key makes the tweaks of a file depend on the salt of that file.
+
+<!-- OPEN (analysis): what the per-block key (the tweak as ChaCha20 key) gives an attacker or denies him, with the reference to ANALYSIS.md -->
+
+### 3.3 What is fixed per file and what changes per block
+
+```mermaid
+flowchart LR
+    subgraph file["computed once per file"]
+        direction TB
+        tk["K_tw, 32 B"]
+        mk["K_mac, 32 B"]
+        lm["λ, 1 B"]
+        nc["nonce, 12 B<br/>from the header"]
+        tk --> H["HMAC pad states<br/>2 compressions"]
+    end
+    subgraph blk["computed for every block i"]
+        direction TB
+        idx["block number i"] --> Tm["32-byte message"]
+        Tm --> T["T_i, 32 B<br/>1 HMAC call"]
+        idx --> ctr["counter i mod 2^32"]
+    end
+    H --> Tm
+    classDef once fill:#e0f2fe,stroke:#0369a1
+    classDef per fill:#fef3c7,stroke:#b45309
+    class tk,mk,lm,nc,H once
+    class idx,Tm,T,ctr per
+```
+
+| | Fixed for | Changes with |
+|---|---|---|
+| $K$ | the key file; with a phrase, the file | the salt, with a phrase |
+| $K_{tw}$, $K_{mac}$, $\lambda$ | the file | the salt |
+| the nonce | the file | drawn at random for every file |
+| $T_i$ | the block | the block number and the salt |
+| the counter | the block | the block number, modulo $2^{32}$ |
+
+## 4. One block through ChaCha20 with the tweak
+
+Colours: blue for the data and the XOR, red for the rounds of ChaCha20, grey for the inputs of the state.
+
+```mermaid
+flowchart TD
+    t1["T_i<br/>tweak, 32 B"]
+    ctr["counter<br/>i mod 2^32"]
+    nc["nonce<br/>12 B, from the header"]
+    cst["constants<br/>expand 32-byte k"]
+    st["state, 16 words<br/>constants ‖ T_i ‖ counter ‖ nonce"]
+
+    subgraph CC["ChaCha20 block function"]
+        R1["double round 1<br/>column round, diagonal round"]
+        R2["double round 2 … double round 10<br/>the same"]
+        AD["+ input state<br/>word by word"]
+        R1 --> R2 --> AD
+    end
+
+    ks["keystream block, 64 B"]
+    half["first 32 B"]
+    m["m_i<br/>plaintext block, 32 B"]
+    X1(("⊕"))
+    ci["c_i<br/>ciphertext block, 32 B"]
+
+    cst --> st
+    t1 --> st
+    ctr --> st
+    nc --> st
+    st --> R1
+    st -.-> AD
+    AD --> ks --> half --> X1
+    m --> X1
+    X1 --> ci
+
+    classDef core fill:#fecaca,stroke:#b91c1c
+    classDef data fill:#bfdbfe,stroke:#1d4ed8
+    classDef key fill:#e5e7eb,stroke:#374151
+    class R1,R2,AD core
+    class m,X1,ci data
+    class t1,ctr,nc,cst,st,ks,half key
+```
+
+Seen as a stack, from top to bottom:
+
+```
+           constants                           fixed, public
+           T_i            ──┐
+                            ├── the state       secret, this block only
+           i mod 2^32,    ──┘                   in the file: the position of the block
+           nonce                                in the file: the header
+        double round 1 … double round 10        20 rounds, 80 quarter rounds
+           + input state                        word by word
+           = keystream block, 64 B              secret; bytes 0 … 31 used
+           ⊕ m_i                                known to whoever knows the plaintext
+           = c_i                                visible
+```
+
+The XOR with the plaintext is the only step outside ChaCha20. Decryption is the same operation: the keystream is XORed onto $c_i$ and gives $m_i$. In the code the tweaks of up to eight blocks are computed, `chacha20_blocks` runs their block functions, and the first 32 bytes of each keystream block are XORed onto the data (`crypt` in [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp)).
+
+## 5. Following one plaintext byte
+
+Start with byte 0 of block $i$ and ask which bytes depend on it. The plaintext does not go into ChaCha20: the keystream of block $i$ is made from $T_i$, the counter and the nonce alone. A plaintext byte is XORed with the one keystream byte at its position, and that is all it meets.
+
+```
+            byte      0   1   2   3   4   …  31
+plaintext             #   .   .   .   .   …   .      the byte followed: byte 0 of m_i
+keystream             .   .   .   .   .   …   .      does not depend on m_i
+                      ───────────────────────────
+ciphertext            #   .   .   .   .   …   .      byte 0 of c_i only
+
+   bytes              1
+```
+
+There is no diffusion inside a block: byte $n$ of $c_i$ depends on byte $n$ of $m_i$ and byte $n$ of the keystream, and bit $q$ of it on bit $q$ of each. Starting from any other byte gives the same count, 1. Every keystream byte depends on every bit of $T_i$, of the counter and of the nonce through the 20 rounds (section 6).
+
+Across blocks there is no chain:
+
+```
+encryption: one changed byte of m_i
+
+block              i-1       i         i+1       i+2       …
+ciphertext         .         one byte  .         .         .      the same byte of c_i, the same bits flipped;
+                                                                  no other block changes
+
+decryption: one changed bit of c_i (the tag check rejects it before any block is decrypted: error 13)
+
+block              i-1       i         i+1       i+2       …
+plaintext          .         one bit   .         .         .      the same bit of m_i flipped; nothing else
+```
+
+A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag over the header and every block, checked before anything is decrypted, is what refuses a changed file. `test_primitives` checks that one changed key bit changes between 192 and 320 of the 512 bits of a keystream block.
+
+<!-- OPEN (analysis): what these facts mean for an attacker (no diffusion inside a block, malleability before the tag, the role of the tag), with the reference to ANALYSIS.md -->
+
+## 6. Inside the ChaCha20 box
+
+The red box of section 4 is the diagram below: the block function of [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), section 2.3. There is no key schedule: the key, $T_i$, goes into the state as it is. Two implementations give the same bytes. The portable code runs one block at a time on 16 words of 32 bits. Where the build has it (the CMake option `GROOVYCHACHA_SIMD`, on by default) and the CPU can run it, the vector code runs, chosen at run time: AVX2 on x86-64, eight blocks at once, one block in each 32-bit lane of a register, each lane with its own key and counter; NEON on arm64, four blocks at once. The cipher hands it the blocks eight at a time and runs the rest on the portable code. Both use only additions, XORs and fixed rotations: no branch and no memory address depends on the key or the data. The picture is the same; only the order of evaluation differs.
+
+```mermaid
+flowchart TD
+    subgraph setup["the state, for every block"]
+        direction TB
+        c["constants<br/>61707865 3320646e 79622d32 6b206574"] --> s["s: 16 words<br/>words 0..3 constants, 4..11 T_i,<br/>12 counter, 13..15 nonce"]
+        t["T_i &nbsp; 32 bytes"] --> s
+        n["counter, nonce"] --> s
+    end
+    subgraph word["per 32-byte block"]
+        direction TB
+        x["x = s"] --> d1["double round 1<br/>column round, diagonal round"]
+        d1 --> d2["double round 2"] --> dots["…"] --> d10["double round 10"]
+        d10 --> add["x + s, word by word,<br/>modulo 2^32"] --> y["keystream block<br/>16 words, little-endian, 64 bytes"]
+    end
+    s --> x
+    s --> add
+    classDef core fill:#fecaca,stroke:#b91c1c
+    classDef once fill:#e0f2fe,stroke:#0369a1
+    class x,d1,d2,dots,d10,add,y core
+    class c,s,t,n once
+```
+
+The quarter round works on four words $a$, $b$, $c$, $d$; all additions are modulo $2^{32}$, and `<<<` is a rotation to the left:
+
+```
+a += b;   d ^= a;   d <<<= 16;
+c += d;   b ^= c;   b <<<= 12;
+a += b;   d ^= a;   d <<<= 8;
+c += d;   b ^= c;   b <<<= 7;
+```
+
+A double round is a column round and a diagonal round, four quarter rounds each, on the state of section 2:
+
+```
+column round                                    diagonal round
+
+QR( x0, x4, x8,  x12 )     column 0             QR( x0, x5, x10, x15 )
+QR( x1, x5, x9,  x13 )     column 1             QR( x1, x6, x11, x12 )
+QR( x2, x6, x10, x14 )     column 2             QR( x2, x7, x8,  x13 )
+QR( x3, x7, x11, x15 )     column 3             QR( x3, x4, x9,  x14 )
+
+    0   1   2   3                                   0   1   2   3
+    4   5   6   7          a quarter round          4   5   6   7        a quarter round takes
+    8   9  10  11          takes one column         8   9  10  11        one word of each row,
+   12  13  14  15                                  12  13  14  15        one column further each row
+```
+
+Ten double rounds are 20 rounds, 80 quarter rounds. Then the input state $s$ is added to the result word by word, and the 16 words are written out least significant byte first: word 0 is bytes 0 to 3 of the keystream block, word 15 bytes 60 to 63. A block of data uses bytes 0 to 31, words 0 to 7. The code is `block` and `chacha20_quarter_round` in [src/chacha20.cpp](src/chacha20.cpp) and [src/chacha20.h](src/chacha20.h); `test_primitives` checks it against the quarter round, block function and encryption vectors of RFC 8439, on both implementations.
+
+<!-- OPEN (analysis): how the rounds spread a change of one state bit, and what is known about ChaCha20, with the reference to ANALYSIS.md -->
+
+## 7. Work per block and per file
+
+Counted from the code, for encryption and for decryption alike:
+
+```
+per 32-byte block
+  ChaCha20 block functions   ████            1      (20 rounds, 80 quarter rounds; 64 bytes out, 32 used)
+  SHA-256 compressions       ██████████      2.5    (2 for the tweak: one HMAC call, a 32-byte message;
+                                                     0.5 for the tag: 32 of the 64 bytes of a block of SHA-256)
+  32-byte XORs               ████            1      (the keystream onto the block)
+
+per file, before the first block
+  SHA-256 compressions under K         8    (2 for the key pads of K, 2 for each of K_tw, K_mac, λ)
+  SHA-256 compressions for K_tw        2    (the inner and the outer key pad, kept for every block)
+  with a phrase: Argon2               6 · 2^21 block compressions over 2 GiB with Argon2i,
+                                      2^21 with Argon2id
+
+per file, after the last block
+  SHA-256 compressions for the tag    2 for the key pads of K_mac, ⌈(45 + 32n)/64⌉ for header
+                                      and ciphertext, 1 for the outer hash
+```
+
+One bar cell is a quarter of an operation. The tweak message is the 24-byte label and the 8-byte block number, 32 bytes; with the 9 bytes of SHA-256 padding and length it fits one 64-byte block, so the inner hash is one compression and the outer hash, over the 32-byte inner digest, one more. A quarter round is 4 additions, 4 XORs and 4 rotations of 32-bit words, so one block function is 320 of each and 16 additions of the input state. A file of $n$ blocks takes $n$ ChaCha20 block functions and
+
+$$13 + 2n + \lceil (45 + 32n)/64\rceil$$
+
+compressions of SHA-256:
+
+| File | Blocks $n$ | ChaCha20 block functions | SHA-256 compressions |
+|---|---|---|---|
+| the smallest, 100 bytes | 1 | 1 | 17 |
+| `test/format-1.0.0/hello.bin`, 228 bytes | 5 | 5 | 27 |
+| 1 MiB of message | 32769 | 32769 | 81937 |
+
+The compressions per block tend to 2.5: SHA-256 does more of the work than ChaCha20 does.
+
+<!-- OPEN (analysis): what a guess of K against a file costs an attacker in SHA-256 compressions and ChaCha20 block functions, with the reference to ANALYSIS.md -->
+
+Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux, program 1.0.0, the build of the `ci` preset, best of three: 16 MiB take 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s, and 0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`); 1 MiB takes 0.036 s to encrypt and 0.038 s to decrypt. The HMAC-SHA-256 of every block, two compressions, sets the speed, so the vector code does not make the program faster. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.9 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
+
+---
+
+For why the construction is built like this, read [ANALYSIS.md](ANALYSIS.md). For the functions behind each box, `derive_keys`, `tweak`, `crypt`, `chacha20_blocks`, `pad32`, `unpad32`, `seal`, `unseal` and the `GroovyChaChaCipher` constructor, read [STRUCTURE.md](STRUCTURE.md), [src/keys.cpp](src/keys.cpp), [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), [src/chacha20.cpp](src/chacha20.cpp) and [src/container.cpp](src/container.cpp).
