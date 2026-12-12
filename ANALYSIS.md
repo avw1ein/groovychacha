@@ -1,6 +1,6 @@
 # Mathematical analysis of GroovyChaCha 1.0.0
 
-GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, a random salt and nonce for every file, and keys, tweaks and tag from HMAC-SHA-256 under a 256-bit key $K$; a phrase gives $K$ through Argon2. This document says what the format gives an attacker, what each attack on it costs, and why the hash function of the format is SHA-256 (section 5). Everything refers to the code in [src/](src/): the cipher is [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), ChaCha20 [src/chacha20.cpp](src/chacha20.cpp), the derivation of the keys [src/keys.cpp](src/keys.cpp), the container [src/container.cpp](src/container.cpp) and SHA-256 with HMAC [src/sha256.cpp](src/sha256.cpp). Items marked **(tested)** are checked by a test of the suite (section 12). Classical and quantum attackers are treated side by side: each attack is costed classically first and then in the quantum models of section 2. **An attack is costed in three things, work, data and memory, and only the first of them is a number of operations** (section 2.1). The document works out no cryptanalysis of its own: what it says of ChaCha20, of HMAC-SHA-256 and of Argon2 is what is published, with the source named, and the rest is counting from the sizes of the format. Claims about the cost of an attack are heuristic arguments about a construction that nobody else has reviewed.
+GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, a random salt and nonce for every file, and keys, tweaks and tag from HMAC-SHA-256 under a 256-bit key $K$; a phrase gives $K$ through Argon2. This document says what the format gives an attacker, what each attack on it costs, why the hash function of the format is SHA-256 (section 5), and what is known about ChaCha20 and what the format needs from it (section 10). Everything refers to the code in [src/](src/): the cipher is [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), ChaCha20 [src/chacha20.cpp](src/chacha20.cpp), the derivation of the keys [src/keys.cpp](src/keys.cpp), the container [src/container.cpp](src/container.cpp) and SHA-256 with HMAC [src/sha256.cpp](src/sha256.cpp). Items marked **(tested)** are checked by a test of the suite (section 13). Classical and quantum attackers are treated side by side: each attack is costed classically first and then in the quantum models of section 2. **An attack is costed in three things, work, data and memory, and only the first of them is a number of operations** (section 2.1). The document works out no cryptanalysis of its own: what it says of ChaCha20, of HMAC-SHA-256 and of Argon2 is what is published, with the source named, and the rest is counting from the sizes of the format. Claims about the cost of an attack are heuristic arguments about a construction that nobody else has reviewed.
 
 ## Contents
 
@@ -19,7 +19,7 @@ GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: one ChaCha20 
 6. [Attacks on HMAC-SHA-256](#6-attacks-on-hmac-sha-256)
 7. [The single ChaCha20 layer and the tweak](#7-the-single-chacha20-layer-and-the-tweak)
     - [7.1 What a file shows of ChaCha20](#71-what-a-file-shows-of-chacha20)
-    - [7.2 What is published about ChaCha20](#72-what-is-published-about-chacha20)
+    - [7.2 Why one key for every block leaves the published attacks without data](#72-why-one-key-for-every-block-leaves-the-published-attacks-without-data)
     - [7.3 What one layer does not give](#73-what-one-layer-does-not-give)
     - [7.4 A salt used twice](#74-a-salt-used-twice)
     - [7.5 Equal tweaks and equal inputs within one file](#75-equal-tweaks-and-equal-inputs-within-one-file)
@@ -29,13 +29,19 @@ GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: one ChaCha20 
     - [8.2 The per-block tweak](#82-the-per-block-tweak)
     - [8.3 Side channels: constant-time verification](#83-side-channels-constant-time-verification)
 9. [The phrase: Argon2i and Argon2id with 2 GiB](#9-the-phrase-argon2i-and-argon2id-with-2-gib)
-10. [Summary of the attacks: work, data and memory](#10-summary-of-the-attacks-work-data-and-memory)
-11. [What is not covered](#11-what-is-not-covered)
-12. [Where the figures come from](#12-where-the-figures-come-from)
-13. [References](#13-references)
-    - [13.1 Papers and books](#131-papers-and-books)
-    - [13.2 Standards and specifications](#132-standards-and-specifications)
-    - [13.3 Statements without a named source](#133-statements-without-a-named-source)
+10. [ChaCha20](#10-chacha20)
+    - [10.1 The cipher and this implementation](#101-the-cipher-and-this-implementation)
+    - [10.2 What is known about ChaCha20](#102-what-is-known-about-chacha20)
+    - [10.3 How each property meets this scheme](#103-how-each-property-meets-this-scheme)
+    - [10.4 What the scheme needs from ChaCha20](#104-what-the-scheme-needs-from-chacha20)
+    - [10.5 The state and the final addition](#105-the-state-and-the-final-addition)
+11. [Summary of the attacks: work, data and memory](#11-summary-of-the-attacks-work-data-and-memory)
+12. [What is not covered](#12-what-is-not-covered)
+13. [Where the figures come from](#13-where-the-figures-come-from)
+14. [References](#14-references)
+    - [14.1 Papers and books](#141-papers-and-books)
+    - [14.2 Standards and specifications](#142-standards-and-specifications)
+    - [14.3 Statements without a named source](#143-statements-without-a-named-source)
 
 ## 1. The scheme
 
@@ -96,7 +102,7 @@ Three settings are used throughout:
 
 ### 2.1 What an attack costs: work, data and memory
 
-**An attack has three costs, and more machines buy only two of them.** A level such as $2^{256}$ is a figure of work. Whether an attack can be mounted at all is decided as often by the other two, and this document gives all three for every attack (the table of section 10 has them side by side).
+**An attack has three costs, and more machines buy only two of them.** A level such as $2^{256}$ is a figure of work. Whether an attack can be mounted at all is decided as often by the other two, and this document gives all three for every attack (the table of section 11 has them side by side).
 
 | Cost | What it is | Who supplies it | What more machines give |
 |---|---|---|---|
@@ -108,7 +114,7 @@ Three settings are used throughout:
 
 **Every other attack in this document is limited by data.** The differential-linear attacks on reduced-round ChaCha and the collision attacks on HMAC compare many texts of one instance or of one MAC key. The format gives an instance half a keystream block and a MAC key one tag (sections 3, 6 and 7). In the deployed scheme the data of these attacks is not costly. **It does not exist, and no amount of work makes it.**
 
-**Data comes at the speed of the key holder's machine.** A year has $2^{24.9}$ seconds. The program encrypts 41 MB/s on one core (section 12), which is about $1.3$ million blocks of 32 bytes a second, or about $2^{45.2}$ blocks in a year:
+**Data comes at the speed of the key holder's machine.** A year has $2^{24.9}$ seconds. The program encrypts 41 MB/s on one core (section 13), which is about $1.3$ million blocks of 32 bytes a second, or about $2^{45.2}$ blocks in a year:
 
 | What is made | Rate | Whose machine |
 |---|---|---|
@@ -123,7 +129,7 @@ The attacker multiplies the first row by the machines he has, and nobody multipl
 **Where data has decided.**
 
 - *A keystream used twice.* Two texts XORed with the same keystream show the XOR of the two texts, whatever the length of the key: the work is one XOR, and the data, two texts under one key and one input, is everything. In this format that data needs two files of one key file with the same salt and the same nonce (section 7.4).
-- *Reduced-round ChaCha.* The published key recoveries on 7 of the 20 rounds of ChaCha take between $2^{248}$ and $2^{142}$ computations, and between $2^{27}$ and $2^{128}$ keystream blocks under one key, at inputs that the attacker chooses in pairs with a fixed difference (section 7.2). There the data is what decides: in this format a ChaCha20 key makes the first half of one keystream block, at one input that nobody chooses (section 7.1).
+- *Reduced-round ChaCha.* The published key recoveries on 7 of the 20 rounds of ChaCha take between $2^{248}$ and $2^{142}$ computations, and between $2^{27}$ and $2^{128}$ keystream blocks under one key, at inputs that the attacker chooses in pairs with a fixed difference (section 10.2). There the data is what decides: in this format a ChaCha20 key makes the first half of one keystream block, at one input that nobody chooses (sections 7.1 and 7.2).
 
 **A quantum computer lowers the work and not the data.**
 
@@ -147,19 +153,19 @@ $$c_i = m_i\oplus \mathrm{G}(T_i,\; i \bmod 2^{32},\; \nu),$$
 
 a one-time pad on $m_i$ whose pad is the first half of one ChaCha20 keystream block under a uniform key that is used for this block and never again. The nonce and the counter are public. All that a file gives an attacker with known plaintext is the list $\mathrm{G}(T_0, 0, \nu), \mathrm{G}(T_1, 1, \nu), \dots$ for independent uniform keys $T_i$ that he does not see. Choosing the plaintext changes nothing: the keystream does not depend on the plaintext, and every encryption draws a fresh salt and nonce. There is no decryption oracle, since the tag is checked first.
 
-**2. What that asks of ChaCha20.** Confidentiality holds as long as $\mathrm{G}(T, j, \nu)$ for a uniform secret $T$ and known $j$ and $\nu$ cannot be told from a uniform string of 256 bits: ChaCha20 as a generator of 256 bits from a uniform 256-bit seed, used once for every seed. With $n$ blocks, an attacker's advantage is at most that against the PRF plus $n$ times that against the generator. This is less than the standard use of ChaCha20 asks of it, where one key makes any number of whole keystream blocks at inputs that follow each other, and where the analysis assumes that ChaCha20 under one key is a PRF of nonce and counter ([Procter](#ref-procter-2014)). Leaving out outputs cannot help an attacker: what he computes from half a block at one input he can compute from many whole blocks. Two extreme cases show the range:
+**2. What that asks of ChaCha20.** Confidentiality holds as long as $\mathrm{G}(T, j, \nu)$ for a uniform secret $T$ and known $j$ and $\nu$ cannot be told from a uniform string of 256 bits: ChaCha20 as a generator of 256 bits from a uniform 256-bit seed, used once for every seed. For a file of $n$ blocks, an attacker's advantage is at most that against HMAC-SHA-256 under $K$ with three queries, plus that against HMAC-SHA-256 under the tweak key with $n$ queries, plus $n$ times that against the generator. This is less than the standard use of ChaCha20 asks of it, where one key makes any number of whole keystream blocks at inputs that follow each other, and where the analysis assumes that ChaCha20 under one key is a PRF of nonce and counter ([Procter](#ref-procter-2014)): the generator is that PRF asked once, with half of its answer left out. Leaving out outputs cannot help an attacker: what he computes from half a block at one input he can compute from many whole blocks (section 10.4). Two extreme cases show the range:
 
 - With a $\mathrm{G}$ that does not depend on its key, the pad is public and the scheme outputs $m_i$ in clear. The cipher is necessary.
-- With $\mathrm{G}(T, j, \nu) = T$, the scheme is $c_i = m_i\oplus T_i$ and perfectly secret in this model, although such a map is no cipher at all. A known plaintext block then shows $T_i$, an output of HMAC-SHA-256.
+- With $\mathrm{G}(T, j, \nu) = T$, the scheme is $c_i = m_i\oplus T_i$, a one-time pad whose pad is an output of the PRF, although such a map is no cipher at all. A known plaintext block then shows $T_i$, an output of HMAC-SHA-256.
 
-Under the PRF assumption ChaCha20 is therefore not the first thing an attacker has to break: it has to turn a uniform key into 256 bits that look uniform, and it keeps the tweaks out of sight (section 7.1). The confidentiality of the deployed scheme is carried by the tweak, that is by HMAC-SHA-256, as long as the generator holds.
+Under the PRF assumption ChaCha20 is therefore not the first thing an attacker has to break: it has to turn a uniform key into 256 bits that look uniform, and it keeps the tweaks out of sight (section 7.1). These are two requirements, and the second case shows that the first does not include the second (section 10.4). The confidentiality of the deployed scheme is carried by the tweak, that is by HMAC-SHA-256, as long as the generator holds.
 
 **3. Key search.** The only secret behind $K_{tw}$, $K_{mac}$, $\lambda$ and every $T_i$ is $K$, and under the PRF assumption no output helps to find another output or a part of $K$. So **there is no partial-key test**: no guess of fewer than 256 bits can be confirmed or refuted, which leaves brute force over $K$ at about $2^{256}$, or Grover over $K$ for a quantum attacker (section 4). The cheapest test of a guess does not run the cipher at all: derive the MAC key and check the tag. The keys below $K$ have 256 bits as well, and a search for one of them costs the same $2^{256}$ and gives less: the tweak key opens one file, and the key of one block opens nothing that the search did not start from (sections 4 and 7.1).
 
 **What the argument rests on.**
 
 - **The PRF assumption.** The generic attacks on HMAC-SHA-256 are a search over its 256-bit key and collisions in its 256-bit chaining state, which need about $2^{128}$ queries under one key. A file of $n$ blocks makes three queries under $K$, $n$ under its tweak key and one under its MAC key. Section 6 lists the published attacks on HMAC-SHA-256 and what each of them needs.
-- **The generator.** That 20 rounds of ChaCha give 256 bits that cannot be told from uniform, for a uniform key and one known input. Section 7.2 lists what is published about ChaCha20: the attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key.
+- **The generator.** That 20 rounds of ChaCha give 256 bits that cannot be told from uniform, for a uniform key and one known input. Section 10 says what is published about ChaCha20: the attacks reach 7.5 of its 20 rounds, and each of them compares keystream blocks of one key at inputs that differ by a chosen difference (section 7.2).
 - **One use per tweak.** The tweak depends on the salt and on the block index. The salt has 128 bits, so two files made with one key file share a salt with probability $2^{-128}$ per pair, and about $2^{64}$ files are needed before one such pair is expected. What a shared salt gives is in section 7.4. Within one file two blocks have the same tweak with probability $2^{-256}$ per pair (section 7.5).
 - **One layer.** Behind the tweak stands one ChaCha20 layer and nothing else. If a salt were ever used twice, the blocks concerned would be protected by ChaCha20 under one key and two nonces (section 7.4).
 
@@ -186,12 +192,22 @@ Where the quantum bound of the whole scheme lies:
 | The tweak key of a file | $2^{128}$ iterations | a 256-bit key; a guess is tested on one known plaintext block, with 4 SHA-256 compressions for $T_0$ and one ChaCha20 block function. It opens that one file |
 | The ChaCha20 key of one block | $2^{128}$ iterations | a 256-bit key; a guess is tested on the known plaintext of that block, and the key opens no other block (section 7.1) |
 | MAC key | $2^{128}$ iterations | a 256-bit key, an output of HMAC under $K$ |
-| Tag forgery | $2^{128}$ iterations | 256-bit tag; the classical forgery attacks and what they need are in section 6 |
+| Tag forgery | $2^{128}$ iterations | by way of the MAC key: Grover on its 256 bits, with the tag of the file as the test. A guessed tag has no test that a quantum computer runs: the key holder's program judges it, one classical file at a time, $2^{256}$ tries. The classical forgery attacks and what they need are in section 6 |
 | **Whole scheme, key file** | **about $2^{128}$** | every key of the format has 256 bits |
 
 - This is a cost model of the keys and the tag, not a proof. The MAC key comes from the same secret as the tweaks, so the parts are not independent, and nobody else has reviewed the construction.
 - In phrase mode the limit is the entropy of the phrase, halved by Grover (section 9).
 - **Unicity.** The tag of a file gives 256 bits of constraint against the 256 bits of $K$, so beside the right $K$ about one wrong $K$ is expected to pass the tag of one file. Every known plaintext block gives 256 bits more, and so does the tag of a second file made with the same key file. One file with one known block decides $K$.
+
+**Many keys at once.** A search machine that is given many keys, each used at the same input, finds one of them at about the cost of the search for one key divided by their number. The saving rests on one function for all the keys: keys that are used at inputs that do not overlap cannot be searched together ([Bernstein](#ref-bernstein-2005-brute), sections 2 and 4). In this format the test of every key has an input of its own, so $N$ targets share little of a guess, and a search for the first of $N$ keys costs about what the search for one costs:
+
+| Targets | What keeps them apart | What a guess shares between them | Work for the first of them |
+|---|---|---|---|
+| $K$ of $N$ key files, with one smallest file of each | the salt, which is in every message under $K$ | the two key pads of HMAC under the guess: 2 of the 9 compressions | $2^{256}\cdot(7 + 2/N)$ compressions, against $2^{256}\cdot 9$ for one key file |
+| The tweak keys of $N$ files, with a known first block of each | the nonce, which is in the input of ChaCha20 | the 4 compressions for $T_0$, whose message is the same in every file | $2^{256}$ block functions and $2^{256}\cdot 4/N$ compressions, against $2^{256}$ block functions and $2^{256}\cdot 4$ compressions for one file |
+| The ChaCha20 keys of $N$ known blocks | the counter within a file, the nonce between files | nothing, up to $2^{32}$ blocks of a file (section 7.5) | $2^{256}$ block functions, as for one block |
+
+$N$ files of one key file are one target: they have one $K$, and a guess is tested on any one of them.
 
 ## 5. The choice of x: why HMAC-SHA-256
 
@@ -317,51 +333,35 @@ Known plaintext gives, for every block, the first 32 bytes of one keystream bloc
 
 $$z_i = m_i\oplus c_i = \mathrm{G}(T_i,\; i \bmod 2^{32},\; \nu),$$
 
-for a key $T_i$ that the attacker does not know, at a nonce and a counter that he knows. That is all. In the terms of [RFC 8439](#ref-rfc-8439), section 2.3, the state of 16 words holds four constants, the eight words of the key, the counter and the three words of the nonce; the block function runs 20 rounds on it and adds the input state to the result. The 32 bytes are the words 0 to 7 of that sum: the first four words of the state after the rounds with the public constants added, and the next four with the first half of $T_i$ added. The words 8 to 15 are never used and are wiped ([src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp)). The consequences, each with its three costs:
+for a key $T_i$ that the attacker does not know, at a nonce and a counter that he knows. That is all. In the terms of [RFC 8439](#ref-rfc-8439), section 2.3, the state of 16 words holds four constants, the eight words of the key, the counter and the three words of the nonce; the block function runs 20 rounds on it and adds the input state to the result. The 32 bytes are the words 0 to 7 of that sum: the first four words of the state after the rounds with the public constants added, and the next four with the first half of $T_i$ added. The words 8 to 15 are never used and are wiped ([src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp)); section 10.5 has the state word by word. The consequences, each with its three costs:
 
-- **One instance, one input, half a block.** Every $T_i$ is the key of one block function call, so an attacker has at most 256 bits of keystream of an instance, at one input. He has no second input under the same key, in this file or in any other, because the salt enters the tweak key. The published attacks on reduced-round ChaCha compare many whole keystream blocks under one key (section 7.2).
+- **One instance, one input, half a block.** Every $T_i$ is the key of one block function call, so an attacker has at most 256 bits of keystream of an instance, at one input. He has no second input under the same key, in this file or in any other, because the salt enters the tweak key. The published attacks on reduced-round ChaCha compare whole keystream blocks under one key at pairs of inputs (section 7.2).
 - **The key of a block can be searched, and the search opens nothing.** A guess of $T_i$ is tested by one block function against the known $z_i$. **Work**: $2^{256}$ block functions; $2^{128}$ Grover iterations. **Data**: the plaintext of the block. **Memory**: negligible. With the whole plaintext of the block known, the search finds $T_i$ and, since 256 bits of keystream stand against 256 bits of key, about one further key that fits. $T_i$ is the key of no other block, and as an output of a PRF it says nothing about another tweak. With $b$ bits of the block known, about $2^{256-b}$ keys fit, and they narrow the rest of the block only as far as a random function from 256 bits to 256 bits fails to reach every value: such a function takes a fraction $1 - 1/e$ of the values, so the search excludes about a fraction $1/e$ of the candidates for the unknown part.
-- **Many blocks do not make that search cheaper.** A block function call tests one guess against the blocks that have its nonce and its counter. Within a file the counter is the block number, so that is one block, or $\lceil n/2^{32}\rceil$ blocks in a file of more than $2^{32}$ blocks, 128 GiB; across files the nonces differ. With one input for all $N$ blocks, one call would test a guess against all of them, and the key of some block would be found after about $2^{256}/N$ calls.
+- **Many blocks do not make that search cheaper.** A block function call tests one guess against the blocks that have its nonce and its counter. Within a file the counter is the block number, so that is one block, or $\lceil n/2^{32}\rceil$ blocks in a file of more than $2^{32}$ blocks, 128 GiB; across files the nonces differ. With one input for all $N$ blocks, one call would test a guess against all of them, and the key of some block would be found after about $2^{256}/N$ calls: the search for many keys at once of section 4.
 - **The tweak key of a file can be searched with a known block.** A guess of $K_{tw}$ gives $T_0$ in 4 SHA-256 compressions and is tested by one block function against a known $z_0$. **Work**: $2^{256}$ guesses; $2^{128}$ Grover iterations. **Data**: one known block. **Memory**: negligible. It gives the tweaks of that one file. This is the search for a 256-bit key again, the level of the search for $K$, which opens every file.
-- **The tweaks stay hidden.** To learn $T_i$ without a search the attacker would have to compute the key of ChaCha20 from half a keystream block. So no output of HMAC-SHA-256 under $K$ or under the tweak key reaches him: he sees only what ChaCha20 makes of them. Compare the simplest construction, HMAC output XORed onto the data, which gives a byte of HMAC output for every known byte of plaintext. Under the PRF assumption this adds nothing; it matters only if HMAC-SHA-256 has a property that needs known outputs to be used, and none is known (section 6).
+- **The tweaks stay hidden.** To learn $T_i$ without a search the attacker would have to compute the key of ChaCha20 from half a keystream block, which under the standard assumption on ChaCha20 costs no less than the search (section 10.4). So no output of HMAC-SHA-256 under $K$ or under the tweak key reaches him: he sees only what ChaCha20 makes of them. Compare the simplest construction, HMAC output XORed onto the data, which gives a byte of HMAC output for every known byte of plaintext. Under the PRF assumption this adds nothing; it matters only if HMAC-SHA-256 has a property that needs known outputs to be used, and none is known (section 6).
 
-### 7.2 What is published about ChaCha20
+### 7.2 Why one key for every block leaves the published attacks without data
 
-Sections 3 to 6 treat ChaCha20 as a generator without a shortcut. This section says what is known about the real cipher and how it meets the scheme. The figures are those of the papers named; how far each is checked against its paper is said below the table.
+Every published attack on ChaCha with fewer rounds is differential-linear (section 10.2). It compares keystream blocks under the **same** key at two inputs that differ by a difference in the counter and nonce words that the attacker chose, and it counts a bias over many such pairs; a key recovery also computes rounds backwards from each whole keystream block under a guess of part of the key ([Xu et al.](#ref-xu-2024), section 2.4). The format gives none of these things:
 
-**The cipher and this implementation.** ChaCha is a family of stream ciphers of [Bernstein](#ref-bernstein-2008), a variant of his Salsa20 with more diffusion in every round, with 8, 12 or 20 rounds. ChaCha20 as [RFC 8439](#ref-rfc-8439) specifies it has a 256-bit key, a 32-bit block counter and a 96-bit nonce, and gives 64 bytes of keystream for every value of the counter. The state is 16 words of 32 bits. A quarter round updates four words with four additions modulo $2^{32}$, four XORs and four rotations by 16, 12, 8 and 7 bits, and changes every one of its words twice; a round is four quarter rounds, on the columns of the state and on its diagonals in turn. After 20 rounds the input state is added to the result. There is no key schedule and no table. [src/chacha20.cpp](src/chacha20.cpp) is this cipher and nothing else: no round, constant or word order is changed, so the published analysis applies as it stands. The portable code and the vector code ([src/chacha20_x86.cpp](src/chacha20_x86.cpp) with AVX2, [src/chacha20_arm.cpp](src/chacha20_arm.cpp) with NEON; the CMake option `GROOVYCHACHA_SIMD`) are checked against the quarter round, the block function and the encryption of RFC 8439 (sections 2.1.1, 2.3.2 and 2.4.2) and the vectors of its appendices A.1 and A.2, and against each other on random keys, nonces and counters **(tested)**.
-
-**Published attacks.** All of them are on versions with fewer rounds, with a 256-bit key:
-
-| Rounds of 20 | Work | Data | Source |
-|---|---|---|---|
-| 7 | $2^{248}$ | $2^{27}$ | [Aumasson, Fischer, Khazaei, Meier and Rechberger](#ref-aumasson-2008), FSE 2008: the first attack, with probabilistic neutral bits |
-| 7 | $2^{230.86}$ | $2^{48.83}$ | [Beierle, Leander and Todo](#ref-beierle-2020), CRYPTO 2020 |
-| 7 | $2^{189.7}$ | $2^{102.63}$ | [Xu, Xu, Tan and Qi](#ref-xu-2024), ToSC 2024(2) |
-| 7 | $2^{148.2}$, or $2^{154.2}$ | $2^{127.7}$, or $2^{102.9}$ | [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a), EUROCRYPT 2025 |
-| 7 | $2^{142.08}$ | not in the abstract | [Wang, Ding, Li, Wang, Wan and Hu](#ref-wang-2026), IEEE Internet of Things Journal 2026 |
-| 7.25 | $2^{223.9}$ | $2^{100.8}$ | [Xu et al.](#ref-xu-2024) |
-| 7.5 | $2^{255.2}$ | $2^{32.6}$ | [Dey](#ref-dey-2024), IEEE Transactions on Information Theory 2024 |
-| 7.5 | $2^{250.2}$ | $2^{127.1}$ | [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a), EUROCRYPT 2025 |
-| 7.5 | $2^{242.02}$ | not in the abstract | [Wang et al.](#ref-wang-2026). [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025b), ASIACRYPT 2025, give a further attack on 7.5 rounds, whose figures are not in its abstract |
-
-- **How they work.** They are differential-linear key recoveries. The attacker has the key holder make keystream blocks under one key at pairs of inputs that differ by a chosen difference in the counter and nonce words, takes the input state from each whole keystream block, computes some rounds backwards under a guess of part of the key, and counts a bias ([Xu et al.](#ref-xu-2024), section 2.4). The data column is the number of keystream blocks of one key.
-- **How far they reach.** No attack on more than 7.5 of the 20 rounds is known here, and no attack on the 20 rounds that costs less than the key search: $2^{256}$ block functions, or $2^{128}$ Grover iterations ([Grover](#ref-grover-1996)). The analysis is in progress: the figures for 7 rounds fell from $2^{248}$ to $2^{142}$ between 2008 and 2026, with the number of rounds at 7 to 7.5.
-- **How the figures are checked.** [Xu et al.](#ref-xu-2024) is read in full; its Table 1 gives the figures of [Aumasson et al.](#ref-aumasson-2008) and of [Beierle et al.](#ref-beierle-2020), and its own. The figures of [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a) and of [Dey](#ref-dey-2024) are those of the table of results in the slides of a talk by Todo on that paper (SKCAM 2025), with the abstract of the paper. [Wang et al.](#ref-wang-2026) and [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025b) are known from their abstracts. [Bernstein](#ref-bernstein-2008) and RFC 8439 are read in full.
-- **The standard use.** ChaCha20 with Poly1305 is specified for IETF protocols in [RFC 8439](#ref-rfc-8439), an informational RFC of the Crypto Forum Research Group, and ChaCha is one of the ciphers of TLS, SSH, Noise and WireGuard ([Xu et al.](#ref-xu-2024), introduction). Its security as an authenticated cipher is reduced to the assumption that ChaCha20 is a PRF ([Procter](#ref-procter-2014)); [Degabriele, Govinden, Günther and Paterson](#ref-degabriele-2021) name a flaw in that analysis and prove a bound for many users. Both are known here from their abstracts. RFC 8439 limits one key and nonce to $2^{32}$ blocks, 256 GB, which is the range of the counter.
-- **Software side channels.** ChaCha20 uses additions, XORs and rotations by fixed amounts only: no table, and no branch or memory address that depends on the key or the data (section 8.3).
-
-**How each property meets this scheme.**
-
-| ChaCha20 property | In the deployed scheme |
+| What the attacks use | What the format gives |
 |---|---|
-| 256-bit key | every block has its own; a search for it costs $2^{256}$ and opens nothing else (section 7.1) |
-| 20 rounds, 7.5 of them reached by attacks | the attacks need $2^{27}$ to $2^{128}$ whole keystream blocks of one key at chosen pairs of inputs; a key of the format makes half a block at one input |
-| 32-bit counter | the block number modulo $2^{32}$; it wraps after 128 GiB, under keys that differ (section 7.5) |
-| 96-bit nonce | random for every file; it separates the keystreams of two files that share a salt (section 7.4) |
-| 64 bytes of keystream per call | 32 are used; the other 32 never leave the program |
-| Grover on the key, $2^{128}$ | needs known keystream of the key; it gives the key of one block (section 7.1), or of two blocks behind a salt used twice (section 7.4) |
-| No table lookups | nothing to guard against in software (section 8.3) |
+| Two keystream blocks of one key | one: $T_i$ is the key of one block function call, in this file and in every other, because the salt enters the tweak key |
+| A chosen difference between two inputs | no choice: the counter is the block number, and the nonce is drawn inside `seal` |
+| Many such pairs, $2^{27}$ to $2^{128}$ blocks of one key for a key recovery | none |
+| Whole keystream blocks, to compute backwards from | the words 0 to 7 of the 16; the words 8 to 15 never leave the program (section 10.5) |
+| For an attack with related keys, keys in a relation that the attacker knows | keys that are independent outputs of a PRF |
+
+There is no pair to analyse, in this file or in any other. The same holds in Q2: a superposition query to the encryption draws a fresh salt and nonce, so it reaches keys that are never used again (section 7.6). A search for many keys at once finds little to share either, because the test of every key of the format has an input of its own (section 4).
+
+This depends on the salt and the nonce being fresh for every encryption, which [src/container.cpp](src/container.cpp) enforces: both are drawn inside `seal`, and no interface accepts them from a caller (section 1). Behind a salt used twice two blocks of one key exist, at two nonces whose difference nobody chose (section 7.4).
+
+| Attack on ChaCha20 through the format | Work | Data | Memory |
+|---|---|---|---|
+| Differential-linear key recovery or distinguisher, 7 to 7.5 of the 20 rounds | — | pairs of whole keystream blocks of one key at a chosen input difference; the format gives half a block per key, at one input | — |
+| Search for one of $N$ keys at once | — | $N$ keys used at one input; the test of every key of the format has an input of its own, up to $2^{32}$ blocks of a file (sections 4 and 7.5) | — |
+| Key search on one block (section 7.1) | $2^{256}$ block functions; $2^{128}$ Grover iterations | the plaintext of that block | negligible |
 
 ### 7.3 What one layer does not give
 
@@ -385,7 +385,7 @@ If it happened, the two files would share every key and every tweak, and their n
 $$c_i = m_i\oplus \mathrm{G}(T_i, i, \nu),\qquad c_i' = m_i'\oplus \mathrm{G}(T_i, i, \nu').$$
 
 - **What protects them.** ChaCha20 with one key and distinct nonces, which is its standard use: the two keystreams are unrelated as long as ChaCha20 under a uniform key is a PRF of nonce and counter. That assumption replaces the generator of section 3 for those blocks.
-- **What an attacker has.** Two half keystream blocks of every key $T_i$, at two nonces whose difference nobody chose. The attacks of section 7.2 reach 7.5 of the 20 rounds with at least $2^{27}$ whole blocks of one key at chosen differences.
+- **What an attacker has.** Two half keystream blocks of every key $T_i$, at two nonces whose difference nobody chose. The attacks of section 10.2 reach 7.5 of the 20 rounds with at least $2^{27}$ whole blocks of one key at chosen differences.
 - **Key search.** A known block of one file now gives the key of the block at the same position of the other: $2^{256}$ block functions, **$2^{128}$ Grover iterations**, for every block apart, with the two files as data and negligible memory. The search for the tweak key (section 7.1) opens both files at the same level.
 - **The tag.** The two files share the MAC key, so two tags under one key exist.
 
@@ -464,7 +464,7 @@ The tweak of a block is the ChaCha20 key of that block, $T_i$, a PRF output of t
 - **Argon2.** Argon2 ([RFC 9106](#ref-rfc-9106), version 0x13) over the canonical phrase and the 16-byte salt gives the 32 bytes $K$; from $K$ on everything is as with a key file. The implementation is the project's own, with BLAKE2b, and passes the vectors of RFC 9106 for both variants and vectors of the reference implementation **(tested)**.
 - **Parameters.** $m = 2^{21}$ KiB (2 GiB) and $p = 4$ lanes for both variants. Argon2i, the default, has $t = 6$ passes (header bytes `15 06 04 01`); Argon2id has $t = 1$ pass (`15 01 04 00`), the first recommendation of [RFC 9106](#ref-rfc-9106), section 4. The lanes are computed one after another.
 - **The two variants.** A phrase goes through Argon2i unless the word `argon2id` or `GROOVYCHACHA_ARGON2ID=1` asks for Argon2id when encrypting; `argon2i` and `GROOVYCHACHA_ARGON2I=1` name the default. A word goes before a variable, and with both variables set Argon2i is used. The variant is byte 7 of the header and an input of Argon2's initial hash, so the two variants give different keys for the same phrase and salt, and the tag covers the byte. Decryption reads the variant from the header. **Why six passes:** [RFC 9106](#ref-rfc-9106), section 7.2, gives the best known time-memory attacks on Argon2i, a reduction of the time-area product by a factor of 3 for 3 passes at 1 GiB, growing by about 0.5 with every doubling of memory, and says that the passes must exceed the binary logarithm of the memory minus 26 to prevent them completely. With memory counted in bytes ($2^{31}$) that is more than 5, so $t = 6$; the RFC does not state the unit, so this is the reading that is safe either way. For Argon2id with one pass the best known attack, the low-storage attack on its first half together with the ranking attack on its second half, reduces the time-area product by a factor of about 2.1 (the same section of the RFC). Argon2i is the default because it addresses its memory independently of the phrase, which a machine that shares its processor with code that its owner does not trust needs (below).
-- **Work per guess.** $t\cdot m$ block compressions, $6\cdot 2^{21}$ with Argon2i and $2^{21}$ with Argon2id, each two BLAKE2b-style rounds over 1 KiB, plus a few BLAKE2b hashes and the 9 SHA-256 compressions of the tag check. A run of the program with a phrase takes about 7.7 s with Argon2i and about 1.9 s with Argon2id (section 12). **Memory per guess: 2 GiB.** **Data: one file.** All output bytes come from the same memory-hard computation, so a test through the structure of the plaintext saves nothing.
+- **Work per guess.** $t\cdot m$ block compressions, $6\cdot 2^{21}$ with Argon2i and $2^{21}$ with Argon2id, each two BLAKE2b-style rounds over 1 KiB, plus a few BLAKE2b hashes and the 9 SHA-256 compressions of the tag check. A run of the program with a phrase takes about 7.7 s with Argon2i and about 1.9 s with Argon2id (section 13). **Memory per guess: 2 GiB.** **Data: one file.** All output bytes come from the same memory-hard computation, so a test through the structure of the plaintext saves nothing.
 - **Memory-hardness.** An attacker who keeps less than the full 2 GiB must recompute the missing blocks; for Argon2i the six passes are what stands against the known trade-offs. A GPU or ASIC must give every parallel guess its own 2 GiB and its own memory bandwidth, which removes most of the advantage over a CPU that a cheap hash-based KDF would give. **Here memory is a cost that the attacker pays for every guess in parallel: $2^{30}$ guesses at once need $2^{61}$ bytes of RAM.**
 - **Strength.** The number of guesses times that cost. The 20 code points of the minimum are set for random input: 20 printable ASCII characters carry about 131 bits, and 39 carry 256 (6.57 bits each), as do about 20 Diceware words. English text carries about 1 to 1.5 bits per character, so a 20-character sentence gives only $2^{20}$ to $2^{30}$ guesses, and 171 to 256 characters of it are needed for 256 bits. The level of section 4 applies to random keys, and a key file reaches it directly.
 - **Quantum.** Grover halves the entropy: $H$ bits of phrase entropy give about $2^{H/2}$ iterations, each a reversible Argon2 over 2 GiB of memory. That makes each iteration expensive; no published cost of it is known here. To reach $2^{128}$ quantum security from a phrase takes 256 bits of entropy: about 39 random printable characters, or 171 to 256 characters of English text. Any 256-bit key made from a phrase has the same limit. In this mode the phrase, not the 256-bit key, is the limit for every attacker.
@@ -473,31 +473,131 @@ The tweak of a block is the ChaCha20 key of that block, $T_i$, a PRF output of t
 - **Resource check.** Before the 2 GiB are allocated, the program compares the requirement with `MemAvailable` from `/proc/meminfo` and with the address-space and data limits of the process (on Windows: the free physical memory, the free commit limit and the memory limit of a job object), and stops with error 7 if either is too small; without this, Linux would overcommit the allocation and kill the process when the pages are touched. The check reads only public data and runs before any key material is derived **(tested)**.
 - **Header limits.** The KDF bytes are read before the tag can be checked. When a file is read they must be one of the two sets that encryption writes; anything else is error 13 before the phrase is used ([src/keys.cpp](src/keys.cpp), `kdf_written`). A file therefore cannot make the phrase of whoever opens it go through a small table or fewer passes, where a guess is cheap. Changing the bytes changes the keys, so a modified header also fails authentication. A container made with a key file carries the bytes of Argon2id (`15 01 04 00`); nothing reads them, and the tag covers them.
 
-## 10. Summary of the attacks: work, data and memory
+## 10. ChaCha20
 
-The level of the scheme with a key file is the first row. **Every row below it that costs less work needs data that the format does not make**: many keystream blocks of one ChaCha20 key, $2^{128}$ blocks of one file, $2^{128}$ tags under one MAC key, two files with one salt, or a superposition oracle.
+Sections 3 to 9 treat ChaCha20 as a generator without a shortcut. This section says what is known about the real cipher, how each known property meets the scheme, and what the scheme needs from it. The figures are those of the works named; how far each is checked against its work is said in section 10.2. What is said of the state in section 10.5 follows the text of [RFC 8439](#ref-rfc-8439) and of [Bernstein](#ref-bernstein-2008).
+
+### 10.1 The cipher and this implementation
+
+ChaCha is a family of stream ciphers of [Bernstein](#ref-bernstein-2008) (2008) with 8, 12 or 20 rounds. It is a variant of his Salsa20, changed to give more diffusion in every round with the same number of operations. ChaCha20 as [RFC 8439](#ref-rfc-8439) specifies it has a 256-bit key, a 32-bit block counter and a 96-bit nonce, and gives 64 bytes of keystream for every value of the counter; Bernstein's cipher has a counter and a nonce of 64 bits each in the same four words. The state is 16 words of 32 bits (section 10.5). A quarter round updates four words with four additions modulo $2^{32}$, four XORs and four rotations by 16, 12, 8 and 7 bits. It changes every one of its words twice and lets every word that goes in affect every word that comes out; with no carries, a change of one bit that goes in changes 12.5 bits that come out on average ([Bernstein](#ref-bernstein-2008), section 2.2). A round is four quarter rounds, 16 additions, 16 XORs and 16 rotations, on the columns of the state and on its diagonals in turn. After 20 rounds the input state is added to the result. There is no key schedule, no S-box and no table.
+
+[src/chacha20.cpp](src/chacha20.cpp) is this cipher and nothing else: no round, constant or word order is changed, so the published analysis applies as it stands. Its portable code is the block function of RFC 8439 on one block. Where the CPU has the instructions and the build has the code for them ([src/chacha20_x86.cpp](src/chacha20_x86.cpp) with AVX2 on x86-64, [src/chacha20_arm.cpp](src/chacha20_arm.cpp) with NEON on arm64; the CMake option `GROOVYCHACHA_SIMD`), the vector code is used instead, chosen at run time. Both are checked against the quarter round, the block function and the encryption of RFC 8439 (sections 2.1.1, 2.3.2 and 2.4.2) and the vectors of its appendices A.1 and A.2, and against each other on random keys, nonces and counters **(tested)**.
+
+### 10.2 What is known about ChaCha20
+
+| Property or attack | Work | Data | Memory |
+|---|---|---|---|
+| Exhaustive key search | $2^{256}$ block functions | one known keystream block | one state of 64 bytes |
+| Key recovery on 7 of the 20 rounds, differential-linear (the table below) | from $2^{248}$ down to $2^{142.08}$ | $2^{27}$ to $2^{128}$ keystream blocks of one key, at pairs of inputs with a chosen difference | below the table |
+| Key recovery on 7.25 of the 20 rounds, differential-linear | down to $2^{212.43}$ | about $2^{101}$ of the same | below the table |
+| Key recovery on 7.5 of the 20 rounds, differential-linear | from $2^{255.2}$ down to $2^{242.02}$ | $2^{32.6}$ to $2^{128}$ of the same | below the table |
+| Distinguishers on 7 and 7.5 of the 20 rounds, differential-linear ([Li, Ding, Wang, Wan and Wang](#ref-li-2025-mixderive)) | $2^{162.28}$ and $2^{247.08}$; the abstract gives one figure for each | keystream blocks at pairs of inputs with a chosen difference | not in the abstract |
+| Rotational analysis of the rounds as a permutation of 512 bits ([Barbero, Bellini and Makarim](#ref-barbero-2023)) | no attack on the cipher: in this respect the permutation does not behave as a random one for up to 17 rounds; for 17 rounds the authors put the probability of what they call a parallel rotational collision below $2^{-488}$, where a random permutation has $2^{-511}$ | inputs to the permutation in all 16 words | — |
+| Related keys ([Barbero, Bazzanella and Bellini](#ref-barbero-2022)) | no attack: a rotational-XOR pair passes the first quarter round with probability about $2^{-251.8}$, above the $2^{-256}$ of a random permutation | keystream under keys in a relation that the analyst sets | — |
+| Grover's algorithm ([Grover](#ref-grover-1996)) | about $2^{128}$ iterations | one known keystream block | a circuit for the block function |
+
+The key recoveries, all on versions with fewer rounds and a 256-bit key:
+
+| Rounds of 20 | Work | Data | Source |
+|---|---|---|---|
+| 7 | $2^{248}$ | $2^{27}$ | [Aumasson, Fischer, Khazaei, Meier and Rechberger](#ref-aumasson-2008), FSE 2008: the first attack, with probabilistic neutral bits |
+| 7 | $2^{230.86}$ | $2^{48.83}$ | [Beierle, Leander and Todo](#ref-beierle-2020), CRYPTO 2020 |
+| 7 | $2^{189.7}$ | $2^{102.63}$ | [Xu, Xu, Tan and Qi](#ref-xu-2024), ToSC 2024(2) |
+| 7 | $2^{178.12}$ | $2^{101.09}$ | [Sharma, Dey, Sarkar and Maitra](#ref-sharma-2024), INDOCRYPT 2024 |
+| 7 | $2^{148.2}$, or $2^{154.2}$ | $2^{127.7}$, or $2^{102.9}$ | [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a), EUROCRYPT 2025: bit puncturing in the place of probabilistic neutral bits |
+| 7 | $2^{142.08}$, or $2^{152.3}$ | $2^{127.99}$, or $2^{100.91}$ | [Wang, Ding, Li, Wang, Wan and Hu](#ref-wang-2026), IEEE Internet of Things Journal 2026 |
+| 7.25 | $2^{223.9}$ | $2^{100.8}$ | [Xu et al.](#ref-xu-2024) |
+| 7.25 | $2^{212.43}$ | $2^{100.56}$ | [Sharma et al.](#ref-sharma-2024) |
+| 7.5 | $2^{255.2}$ | $2^{32.6}$ | [Dey](#ref-dey-2024), IEEE Transactions on Information Theory 2024: the first attack on 7.5 rounds |
+| 7.5 | $2^{253.23}$ | $2^{34.47}$ | [Sharma et al.](#ref-sharma-2024) |
+| 7.5 | $2^{250.2}$ | $2^{127.1}$ | [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a), EUROCRYPT 2025 |
+| 7.5 | $2^{243.6}$ | $2^{127.1}$ | [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025b), ASIACRYPT 2025 |
+| 7.5 | $2^{242.02}$, or $2^{245.76}$ | $2^{125.04}$, or $2^{127.99}$ | [Wang et al.](#ref-wang-2026) |
+
+- **How they work.** They are differential-linear. The attacker has the key holder make keystream blocks under one key at pairs of inputs that differ by a chosen difference in the counter and nonce words, takes the input state from each whole keystream block, computes some rounds backwards under a guess of part of the key, and counts a bias ([Xu et al.](#ref-xu-2024), section 2.4). The data column is the number of keystream blocks of one key, and one key has $2^{128}$ inputs. A distinguisher counts a bias over such pairs without the guess of the key.
+- **How far they reach.** No attack on more than 7.5 of the 20 rounds is known here, and no attack on the 20 rounds that costs less than the key search: $2^{256}$ block functions, or $2^{128}$ Grover iterations. The analysis is in progress: the figures for 7 rounds fell from $2^{248}$ to $2^{142}$ between 2008 and 2026, with the number of rounds at 7 to 7.5. [Aumasson](#ref-aumasson-2019) argues that ChaCha, like other primitives, does more rounds than its level needs.
+- **Memory.** Table I of [Wang et al.](#ref-wang-2026) has a column for the memory and gives a figure for few attacks; of those listed here for one, $2^{217}$ for the attack of [Dey](#ref-dey-2024) on 7.5 rounds.
+- **The claim of the designer.** [Bernstein](#ref-bernstein-2005-security) (section 2) states the security of Salsa20 as a conjecture: no machine tells the map from the input to the keystream block, under a uniform key, from a uniform random function at substantially less than the cost of a key search. A key search works with one query, and further queries are conjectured not to help. Of ChaCha he says that it follows the same design principles and speculates that it needs no more rounds than Salsa20 ([Bernstein](#ref-bernstein-2008), section 1.2). Neither statement is a proof.
+- **Classes of keys.** No class of keys of the 20 rounds with special properties is known here. [Bernstein](#ref-bernstein-2005-security) (section 8) argues for Salsa20 that a class of keys that is easier to find, or of keys that act alike, would contradict the conjecture, and makes no claim about related keys.
+- **The standard use.** ChaCha20 with Poly1305 is specified for IETF protocols in [RFC 8439](#ref-rfc-8439), an informational RFC of the Crypto Forum Research Group, and ChaCha is one of the ciphers of TLS, SSH, Noise and WireGuard ([Xu et al.](#ref-xu-2024), introduction). Its security as an authenticated cipher is reduced to the assumption that ChaCha20 is a PRF ([Procter](#ref-procter-2014)); [Degabriele, Govinden, Günther and Paterson](#ref-degabriele-2021) name a flaw in that analysis and prove a bound for many users. RFC 8439 limits one key and nonce to $2^{32}$ blocks, 256 GiB, which is the range of the counter.
+- **Software side channels.** ChaCha20 uses additions, XORs and rotations by fixed amounts only: no table, and no branch or memory address that depends on the key or the data (section 8.3).
+- **How the figures are checked.** [Xu et al.](#ref-xu-2024) is read in full; its Table 1 gives the figures of [Aumasson et al.](#ref-aumasson-2008) and of [Beierle et al.](#ref-beierle-2020), and its own. The figures of [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025a) and of [Dey](#ref-dey-2024) are those of Table 1 of the former paper, in its version in the ePrint archive, read in that table and in what its sections 6 and 7 say of the data. The figures of [Wang et al.](#ref-wang-2026), of [Sharma et al.](#ref-sharma-2024) and of [Flórez-Gutiérrez and Todo](#ref-florez-todo-2025b) are those of Table I of Wang et al., in its version in the ePrint archive, which names the last of them as the attack of ASIACRYPT 2025 that its own improves by a factor of $2^{1.58}$. [Li et al.](#ref-li-2025-mixderive), [Barbero, Bellini and Makarim](#ref-barbero-2023), [Barbero, Bazzanella and Bellini](#ref-barbero-2022), [Aumasson](#ref-aumasson-2019), [Procter](#ref-procter-2014) and [Degabriele et al.](#ref-degabriele-2021) are known from their abstracts. [Bernstein, 2008](#ref-bernstein-2008) and RFC 8439 are read in full; of [Bernstein, 2005](#ref-bernstein-2005-security) the sections 2, 4 and 8, of [Bernstein, 2005](#ref-bernstein-2005-brute) the sections 2 and 4, of [Bernstein, 2011](#ref-bernstein-2011) the definition of HSalsa20 and Theorem 3.3, and of [Arciszewski](#ref-xchacha) section 2.2.
+
+No attack on the 20 rounds is known that gains on a key search, and none on more than 7.5 of them. **Every attack in the tables works from keystream blocks of one key at two or more inputs, with a difference between the inputs that the attacker chose.**
+
+### 10.3 How each property meets this scheme
+
+| ChaCha20 property | In the deployed scheme |
+|---|---|
+| 256-bit key | every block has its own; a search for it costs $2^{256}$ and opens nothing else (section 7.1) |
+| 20 rounds, 7.5 of them reached by key recoveries and distinguishers | they need pairs of whole keystream blocks of one key at a chosen input difference, $2^{27}$ to $2^{128}$ blocks for a key recovery; a key of the format makes half a block at one input (section 7.2) |
+| Rotational properties of the rounds | concern the permutation with all 16 words free; the cipher sets four of them to its constants, and the format the other twelve to an output of a PRF, the block number and a random nonce (section 10.5) |
+| Related keys | every ChaCha20 key is an independent output of a PRF; no two keys of the format stand in a relation that anyone knows or sets (section 10.5) |
+| Search for many keys at once | needs keys that are used at one input; the test of every key of the format has an input of its own (section 4) |
+| 32-bit counter | the block number modulo $2^{32}$; it wraps after 128 GiB, under keys that differ (section 7.5) |
+| 96-bit nonce | random for every file; it separates the keystreams of two files that share a salt (section 7.4) |
+| 64 bytes of keystream per call | 32 are used; the other 32 never leave the program (section 10.5) |
+| The final addition | of the eight words that are used, four have a public constant added and four a word of the key (section 10.5) |
+| Grover on the key, $2^{128}$ | needs known keystream of the key; it gives the key of one block (section 7.1), or of two blocks behind a salt used twice (section 7.4) |
+| No table lookups | nothing to guard against in software (section 8.3) |
+
+### 10.4 What the scheme needs from ChaCha20
+
+- **In the deployed scheme**, two things of $\mathrm{G}(T, j, \nu)$, the first 32 bytes of one keystream block under a uniform key at one public input:
+    - *That they look uniform* (section 3). This is the PRF of the standard use ([Procter](#ref-procter-2014)), and the map of Bernstein's conjecture (section 10.2), asked once and with half of its answer left out. Leaving out half is a computation that anyone can do on a keystream block and that turns a uniform block into a uniform half, so whoever tells the half from uniform tells the block from uniform. [Bernstein](#ref-bernstein-2011) (Theorem 3.3) proves by this argument that HSalsa20, whose output is eight words of the state of Salsa20 after the rounds, is as hard to tell from uniform as Salsa20.
+    - *That they do not give the key away*, which keeps the tweaks hidden (section 7.1). The first requirement does not include this one: a map that returns its key looks uniform at a uniform key (section 3). The standard assumption does include it. About one further key fits the half block of a key (section 7.1), so a key that someone computes from the half block is the right one about as often as not, and the right one gives the other half of the block. Whoever computes it at less than the cost of the search therefore tells a whole keystream block from a uniform one at that cost.
+- **Behind a salt used twice**, ChaCha20 as a PRF of the nonce at two nonces under one key, which is its standard use, and its full strength against a key search: $2^{256}$ work, $2^{128}$ Grover iterations (section 7.4). There is no further layer. Behind a salt and a nonce used twice nothing that a cipher gives helps.
+- **What ChaCha20 gives.** A key as long as $K$ and as one output of HMAC-SHA-256 (section 5), so that the one line of defence behind the tweak stands at the level of the scheme; a state with room for the key, the block number and a nonce at once (section 8.2); 12.5 rounds beyond the published attacks; code of additions, XORs and rotations, which keeps its timing independent of the key on a CPU without special instructions (section 8.3); and a specification with test vectors that the format uses as it stands.
+
+### 10.5 The state and the final addition
+
+[RFC 8439](#ref-rfc-8439) (section 2.3) fills the state of 16 words for every block. There is no key schedule: the eight words of the key are copied into the state as they are.
+
+| Words | Hold | In the standard use | In this format | In the keystream block |
+|---|---|---|---|---|
+| 0 to 3 | the constants, the ASCII text `expand 32-byte k` | fixed | fixed | the state after the rounds plus a public value: **used**, bytes 0 to 15 of $z_i$ |
+| 4 to 7 | the first half of the key | one key for the blocks of many messages | the first half of $T_i$, for one block | the state after the rounds plus a secret: **used**, bytes 16 to 31 of $z_i$ |
+| 8 to 11 | the second half of the key | the same | the second half of $T_i$ | plus a secret: never leaves the program |
+| 12 | the block counter | runs from block to block | the block number modulo $2^{32}$ | plus a public value: never leaves the program |
+| 13 to 15 | the nonce | set by the sender, new for every message | random for every file | plus a public value: never leaves the program |
+
+What is known to follow from this layout:
+
+- **The rounds run backwards.** The 20 rounds transform the state invertibly, and the block is the sum of the result and the input state ([Bernstein](#ref-bernstein-2008), section 3.2). Without that sum a keystream block would be the state after the rounds, and the rounds run backwards from it to the input state, which holds the key. [Bernstein](#ref-bernstein-2011) says this of Salsa20, which is built the same way: the additions of the key words are critical for security, since the rounds are trivially invertible.
+- **What a known block shows of the state after the rounds.** The words 0 to 3 exactly, since the constants are public; the words 4 to 7 up to the first half of the key; the words 8 to 15 not at all. Running the rounds backwards takes all 16 words.
+- **Words of the state after the rounds serve as output elsewhere.** HChaCha20, the first step of XChaCha20, returns the words 0 to 3 and 12 to 15 of the state after the 20 rounds as a key of 256 bits, without the final addition ([Arciszewski](#ref-xchacha), section 2.2). Those are the words to which the addition adds a public value, so that anyone computes them from a keystream block; [Bernstein](#ref-bernstein-2011) builds the proof of XSalsa20 on that choice of words. The bytes 0 to 15 of $z_i$ are of that kind.
+- **The constants.** The rounds apply the same quarter round to every column and to every diagonal, so a state whose columns are moved round gives a result whose columns are moved round; and apart from the carries the operations are compatible with a rotation of every word. [Bernstein](#ref-bernstein-2005-security) (section 4) describes a shift structure and a rotation structure of this kind in Salsa20 and gives the constants as what removes them: four fixed words that differ from each other, from their rotations and from each other's rotations, so that no two states of the cipher are a shift or a rotation of each other, and the attacker controls less of the state. ChaCha keeps these constants and puts them in its first row ([Bernstein](#ref-bernstein-2008), section 3.2). The rotational analysis of section 10.2 is of the rounds with all 16 words free.
+- **The inputs.** Counter and nonce are the 128 bits that an attacker of the standard use controls, and ChaCha keeps them together in the last row ([Bernstein](#ref-bernstein-2008), section 3.2). The published attacks put their differences there (section 10.2). In this format nobody sets them, and no key meets two of them.
+- **Related keys.** With no key schedule, a difference between two keys enters the state as a difference between two inputs does. [Bernstein](#ref-bernstein-2005-security) (section 8) makes no claim for keys in a known relation, on the ground that the standard protocols give an attacker none. The keys of this format are independent outputs of a PRF, so none of them stands in a relation that an attacker knows.
+- **The counter.** With 32 bits it limits one key and nonce to $2^{32}$ blocks ([RFC 8439](#ref-rfc-8439)). The format uses one value of it for every key (section 7.5).
+
+## 11. Summary of the attacks: work, data and memory
+
+The level of the scheme with a key file is the first row. **Every row below it that costs less work needs data that the format does not make**: two or more keystream blocks of one ChaCha20 key at chosen inputs, $2^{128}$ blocks of one file, $2^{128}$ tags under one MAC key, two files with one salt, or a superposition oracle.
 
 | Attack | Work | Data | Memory | Section |
 |---|---|---|---|---|
 | Search for $K$, key file | $2^{256}$ guesses of 9 SHA-256 compressions | one file | a few hundred bytes | 4, 5.6 |
 | The same with Grover (Q1) | $2^{128}$ iterations | one file | a circuit for HMAC-SHA-256 | 4 |
 | Search for a phrase | (guesses of the phrase) $\times$ ($6\cdot 2^{21}$ or $2^{21}$ Argon2 block compressions) | one file | **2 GiB for every guess in parallel** | 9 |
-| Search for the tweak key of a file | $2^{256}$ guesses of 4 SHA-256 compressions and one ChaCha20 block function; $2^{128}$ Grover iterations | one known block; it opens that file | negligible | 7.1 |
+| Search for the tweak key of a file | $2^{256}$ guesses of 4 SHA-256 compressions and one ChaCha20 block function; $2^{128}$ Grover iterations | one known block; it opens that file | negligible | 4, 7.1 |
 | Search for the ChaCha20 key of one block | $2^{256}$ block functions; $2^{128}$ Grover iterations | the plaintext of that block; it opens no other block | negligible | 7.1 |
-| Guessing a tag | $2^{256}$ tries | every try judged by the key holder's program | none | 6 |
+| Guessing a tag | $2^{256}$ tries, with a quantum computer as well | every try judged by the key holder's program | none | 4, 6 |
 | Generic forgeries and state recovery on HMAC-SHA-256 | $2^{128}$ to $2^{192}$ | **about $2^{128}$ tags under one MAC key**, on chosen messages; the format gives one tag per MAC key, on a message nobody chooses | up to the data, $2^{133}$ bytes | 6 |
-| Differential-linear key recovery on ChaCha, 7 to 7.5 of the 20 rounds | $2^{142}$ to $2^{255}$ | **$2^{27}$ to $2^{128}$ whole keystream blocks of one key at chosen pairs of inputs; the format gives half a block per key, at one input** | — | 7.2 |
+| Differential-linear key recovery on ChaCha, 7 to 7.5 of the 20 rounds | $2^{142}$ to $2^{255}$ | **$2^{27}$ to $2^{128}$ whole keystream blocks of one key at chosen pairs of inputs; the format gives half a block per key, at one input** | a figure for few of them; $2^{217}$ for one on 7.5 rounds | 7.2, 10.2 |
+| Differential-linear distinguishers on ChaCha, 7 and 7.5 of the 20 rounds | $2^{162}$ and $2^{247}$ | **keystream blocks of one key at chosen pairs of inputs; the format gives half a block per key, at one input** | — | 7.2, 10.2 |
+| Search for one of $N$ keys at once | the search for one key, divided by $N$ | **$N$ keys used at one input; the test of every key of the format has an input of its own** | — | 4 |
 | Equal tweaks within a file | a sort | **about $2^{128}$ blocks of one file, $2^{133}$ bytes**; even then the counters differ | the blocks | 7.5 |
 | A salt used twice: ChaCha20 under one key and two nonces | $2^{256}$; $2^{128}$ Grover iterations, for every block apart | **two files of one key file with the same 128-bit salt: an even chance near $2^{64}$ files** | negligible | 7.4 |
 | A salt and a nonce used twice: the same keystream | one XOR | **two files of one key file with the same salt and nonce: $2^{-224}$ per pair** | none | 7.4 |
 | Period finding (Q2) | — | **a keyed function with a secret XORed onto a chosen input; the format has none** | — | 7.6 |
 | HMAC under superposition queries (Q2) | — | **about $2^{85}$ quantum queries to the keyed function** | quantum memory | 6 |
 
-## 11. What is not covered
+## 12. What is not covered
 
 - **No proof and no review.** The figures are cost models and heuristic arguments. Under the PRF assumption and the assumption on the generator, the argument of section 3 is close to a reduction, but it is not written out in full and nobody else has checked it. A standard construction such as ChaCha20-Poly1305 or AES-256-GCM gives a reviewed level.
 - **The PRF assumption.** The scheme rests on HMAC-SHA-256 under a 32-byte key being a pseudorandom function. Section 6 lists what is known against it.
-- **ChaCha20.** The scheme rests on 20 rounds of ChaCha giving 256 bits that cannot be told from uniform for a uniform key. Section 7.2 lists what is published; this document adds no cryptanalysis of ChaCha20 to it, and the literature on reduced rounds is still moving.
+- **ChaCha20.** The scheme rests on 20 rounds of ChaCha giving 256 bits that cannot be told from uniform for a uniform key. Section 10 says what is published; this document adds no cryptanalysis of ChaCha20 to it, and the literature on reduced rounds is still moving. That the key cannot be computed from half a keystream block is an assumption as well (section 10.4).
 - **One layer.** Behind the tweak there is ChaCha20 and nothing else (section 7.3). The format enforces a fresh salt and nonce; a fault in another implementation of the format that reused both would leave two texts under one keystream.
 - **Integrity rests on the tag alone.** The cipher does not diffuse, so a changed ciphertext that passed the tag would be a changed plaintext of the attacker's choice where he knows the plaintext (section 7.3).
 - **Superposition queries.** What section 7.6 says about them is an argument about the shape of the scheme, not a proof.
@@ -508,9 +608,9 @@ The level of the scheme with a key file is the first row. **Every row below it t
 - **More than about $2^{64}$ files under one key file.** Beyond that a repeated salt is expected (section 7.4). No realistic use comes near it.
 - **Files of more than $2^{32}$ blocks.** The counter wraps there (section 7.5); the program accepts such a file.
 
-## 12. Where the figures come from
+## 13. Where the figures come from
 
-**Derived.** The levels $2^{256}$ and $2^{128}$, the data figures $2^{128}$ blocks and $2^{128}$ tags, the probabilities of a repeated salt, of a repeated salt and nonce and of equal tags, the $2^{45.2}$ blocks a year and the 9 compressions of a guess follow from the sizes of the format, the code and the measured speed, by the arguments of the sections named. The figures for the attacks on HMAC are those of the papers cited, with $l = n = 256$ for HMAC-SHA-256. The figures for the attacks on reduced-round ChaCha are those of the papers cited in section 7.2, which says for each how it is checked.
+**Derived.** The levels $2^{256}$ and $2^{128}$, the data figures $2^{128}$ blocks and $2^{128}$ tags, the probabilities of a repeated salt, of a repeated salt and nonce and of equal tags, the $2^{45.2}$ blocks a year, the 9 compressions of a guess and what a guess shares between many targets follow from the sizes of the format, the code and the measured speed, by the arguments of the sections named. The figures for the attacks on HMAC are those of the papers cited, with $l = n = 256$ for HMAC-SHA-256. The figures for the attacks on reduced-round ChaCha are those of the papers cited in section 10.2, which says for each how it is checked.
 
 **Counted from the code.** The compressions of SHA-256 and the ChaCha20 calls of a file follow from [src/keys.cpp](src/keys.cpp), [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), [src/container.cpp](src/container.cpp) and [src/sha256.cpp](src/sha256.cpp). A file of $n$ blocks takes, to encrypt or to decrypt, $n$ ChaCha20 block functions and
 
@@ -552,24 +652,30 @@ compressions of SHA-256: 8 for the keys, 2 for the key pads of the tweak key, 2 
 
 One HMAC-SHA-256 call for every 32-byte block, two SHA-256 compressions, sets the speed of the program, which is why the vector code of ChaCha20 does not make the program faster. The $2^{45.2}$ blocks a year of section 2.1 are 41 MB/s in blocks of 32 bytes.
 
-## 13. References
+## 14. References
 
-The works that this document cites, with the sections that cite them. How far a statement taken from a work is checked against it is said in the section that cites it. The entries for the works on ChaCha20 are those of bibliographic records (Crossref), of the IACR ePrint archive, of the RFC Editor and of the author's page for Bernstein, looked up for this document. The entries for the other works are those of bibliographic records (Crossref, the publisher's page for Li, Liu, Wang, Dong and Sun), of the IACR ePrint archive and of the RFC Editor.
+The works that this document cites, with the sections that cite them. How far a statement taken from a work is checked against it is said in the section that cites it. The entries for the works on ChaCha20 are those of bibliographic records (Crossref), of the IACR ePrint archive, of the RFC Editor, of the IETF Datatracker for the Internet-Draft and of the author's pages for Bernstein, looked up for this document. The entries for the other works are those of bibliographic records (Crossref, the publisher's page for Li, Liu, Wang, Dong and Sun), of the IACR ePrint archive and of the RFC Editor.
 
-### 13.1 Papers and books
+### 14.1 Papers and books
 
 - <a id="ref-anand-2016"></a>Anand, Targhi, Tabia and Unruh. *Post-Quantum Security of the CBC, CFB, OFB, CTR, and XTS Modes of Operation.* PQCrypto 2016, pp. 44-63. [doi:10.1007/978-3-319-29360-8_4](https://doi.org/10.1007/978-3-319-29360-8_4). Section 7.6.
-- <a id="ref-aumasson-2008"></a>Aumasson, Fischer, Khazaei, Meier and Rechberger. *New Features of Latin Dances: Analysis of Salsa, ChaCha, and Rumba.* Fast Software Encryption 2008, pp. 470-488. [doi:10.1007/978-3-540-71039-4_30](https://doi.org/10.1007/978-3-540-71039-4_30). ePrint 2007/472. Sections 7.2 and 10.
-- <a id="ref-beierle-2020"></a>Beierle, Leander and Todo. *Improved Differential-Linear Attacks with Applications to ARX Ciphers.* CRYPTO 2020, pp. 329-358. [doi:10.1007/978-3-030-56877-1_12](https://doi.org/10.1007/978-3-030-56877-1_12). ePrint 2020/775. Section 7.2.
+- <a id="ref-aumasson-2019"></a>Aumasson. *Too Much Crypto.* IACR ePrint 2019/1492. Section 10.2.
+- <a id="ref-aumasson-2008"></a>Aumasson, Fischer, Khazaei, Meier and Rechberger. *New Features of Latin Dances: Analysis of Salsa, ChaCha, and Rumba.* Fast Software Encryption 2008, pp. 470-488. [doi:10.1007/978-3-540-71039-4_30](https://doi.org/10.1007/978-3-540-71039-4_30). ePrint 2007/472. Section 10.2.
+- <a id="ref-barbero-2022"></a>Barbero, Bazzanella and Bellini. *Rotational Cryptanalysis on ChaCha Stream Cipher.* Symmetry 14(6), 2022, article 1087. [doi:10.3390/sym14061087](https://doi.org/10.3390/sym14061087). Section 10.2.
+- <a id="ref-barbero-2023"></a>Barbero, Bellini and Makarim. *Rotational analysis of ChaCha permutation.* Advances in Mathematics of Communications 17(6), 2023, pp. 1422-1439. [doi:10.3934/amc.2021057](https://doi.org/10.3934/amc.2021057). ePrint 2020/1049. Section 10.2.
+- <a id="ref-beierle-2020"></a>Beierle, Leander and Todo. *Improved Differential-Linear Attacks with Applications to ARX Ciphers.* CRYPTO 2020, pp. 329-358. [doi:10.1007/978-3-030-56877-1_12](https://doi.org/10.1007/978-3-030-56877-1_12). ePrint 2020/775. Section 10.2.
 - <a id="ref-bellare-2006"></a>Bellare. *New Proofs for NMAC and HMAC: Security Without Collision-Resistance.* CRYPTO 2006, pp. 602-619. [doi:10.1007/11818175_36](https://doi.org/10.1007/11818175_36). ePrint 2006/043. Section 6.
-- <a id="ref-bernstein-2008"></a>Bernstein. *ChaCha, a variant of Salsa20.* 2008-01-28, document ID 4027b5256e17b9796842e6d0f68b0b5e. [cr.yp.to/chacha/chacha-20080128.pdf](https://cr.yp.to/chacha/chacha-20080128.pdf). Section 7.2.
-- <a id="ref-degabriele-2021"></a>Degabriele, Govinden, Günther and Paterson. *The Security of ChaCha20-Poly1305 in the Multi-User Setting.* ACM CCS 2021, pp. 1981-2003. [doi:10.1145/3460120.3484814](https://doi.org/10.1145/3460120.3484814). ePrint 2023/085. Section 7.2.
-- <a id="ref-dey-2024"></a>Dey. *Advancing the Idea of Probabilistic Neutral Bits: First Key Recovery Attack on 7.5 Round ChaCha.* IEEE Transactions on Information Theory 70(8), 2024, pp. 6091-6106. [doi:10.1109/TIT.2024.3389874](https://doi.org/10.1109/TIT.2024.3389874). Section 7.2.
+- <a id="ref-bernstein-2008"></a>Bernstein. *ChaCha, a variant of Salsa20.* 2008-01-28, document ID 4027b5256e17b9796842e6d0f68b0b5e. [cr.yp.to/chacha/chacha-20080128.pdf](https://cr.yp.to/chacha/chacha-20080128.pdf). Section 10.
+- <a id="ref-bernstein-2011"></a>Bernstein. *Extending the Salsa20 nonce.* 2011-02-04, document ID c4b172305ff16e1429a48d9434d50e8a. [cr.yp.to/snuffle/xsalsa-20110204.pdf](https://cr.yp.to/snuffle/xsalsa-20110204.pdf). Sections 10.2, 10.4 and 10.5.
+- <a id="ref-bernstein-2005-security"></a>Bernstein. *Salsa20 security.* 2005-04-27. [cr.yp.to/snuffle/security.pdf](https://cr.yp.to/snuffle/security.pdf). Sections 10.2 and 10.5.
+- <a id="ref-bernstein-2005-brute"></a>Bernstein. *Understanding brute force.* 2005-04-25, document ID 73e92f5b71793b498288efe81fe55dee. [cr.yp.to/snuffle/bruteforce-20050425.pdf](https://cr.yp.to/snuffle/bruteforce-20050425.pdf). Sections 4 and 10.2.
+- <a id="ref-degabriele-2021"></a>Degabriele, Govinden, Günther and Paterson. *The Security of ChaCha20-Poly1305 in the Multi-User Setting.* ACM CCS 2021, pp. 1981-2003. [doi:10.1145/3460120.3484814](https://doi.org/10.1145/3460120.3484814). ePrint 2023/085. Section 10.2.
+- <a id="ref-dey-2024"></a>Dey. *Advancing the Idea of Probabilistic Neutral Bits: First Key Recovery Attack on 7.5 Round ChaCha.* IEEE Transactions on Information Theory 70(8), 2024, pp. 6091-6106. [doi:10.1109/TIT.2024.3389874](https://doi.org/10.1109/TIT.2024.3389874). Section 10.2.
 - <a id="ref-dinur-leurent-2014"></a>Dinur and Leurent. *Improved Generic Attacks against Hash-Based MACs and HAIFA.* CRYPTO 2014, pp. 149-168. [doi:10.1007/978-3-662-44371-2_9](https://doi.org/10.1007/978-3-662-44371-2_9). ePrint 2014/441. Section 6.
-- <a id="ref-florez-todo-2025b"></a>Flórez-Gutiérrez and Todo. *Divide-and-Conquer Trail Enumeration Puncturing: Application to Salsa and ChaCha.* ASIACRYPT 2025, pp. 35-65. [doi:10.1007/978-981-95-5018-0_2](https://doi.org/10.1007/978-981-95-5018-0_2). Section 7.2.
-- <a id="ref-florez-todo-2025a"></a>Flórez-Gutiérrez and Todo. *Improved Cryptanalysis of ChaCha: Beating PNBs with Bit Puncturing.* EUROCRYPT 2025, pp. 427-457. [doi:10.1007/978-3-031-91107-1_15](https://doi.org/10.1007/978-3-031-91107-1_15). ePrint 2025/437. Section 7.2.
+- <a id="ref-florez-todo-2025b"></a>Flórez-Gutiérrez and Todo. *Divide-and-Conquer Trail Enumeration Puncturing: Application to Salsa and ChaCha.* ASIACRYPT 2025, pp. 35-65. [doi:10.1007/978-981-95-5018-0_2](https://doi.org/10.1007/978-981-95-5018-0_2). Section 10.2.
+- <a id="ref-florez-todo-2025a"></a>Flórez-Gutiérrez and Todo. *Improved Cryptanalysis of ChaCha: Beating PNBs with Bit Puncturing.* EUROCRYPT 2025, pp. 427-457. [doi:10.1007/978-3-031-91107-1_15](https://doi.org/10.1007/978-3-031-91107-1_15). ePrint 2025/437. Section 10.2.
 - <a id="ref-gazi-pietrzak-rybar-2014"></a>Gaži, Pietrzak and Rybár. *The Exact PRF-Security of NMAC and HMAC.* CRYPTO 2014, pp. 113-130. [doi:10.1007/978-3-662-44371-2_7](https://doi.org/10.1007/978-3-662-44371-2_7). ePrint 2014/578. Section 6.
-- <a id="ref-grover-1996"></a>Grover. *A fast quantum mechanical algorithm for database search.* STOC '96, pp. 212-219. [doi:10.1145/237814.237866](https://doi.org/10.1145/237814.237866). Sections 2 and 7.2.
+- <a id="ref-grover-1996"></a>Grover. *A fast quantum mechanical algorithm for database search.* STOC '96, pp. 212-219. [doi:10.1145/237814.237866](https://doi.org/10.1145/237814.237866). Sections 2 and 10.2.
 - <a id="ref-guo-2014"></a>Guo, Peyrin, Sasaki and Wang. *Updates on Generic Attacks against HMAC and NMAC.* CRYPTO 2014, pp. 131-148. [doi:10.1007/978-3-662-44371-2_8](https://doi.org/10.1007/978-3-662-44371-2_8). Section 6.
 - <a id="ref-hosoyamada-iwata-2021"></a>Hosoyamada and Iwata. *On Tight Quantum Security of HMAC and NMAC in the Quantum Random Oracle Model.* CRYPTO 2021, pp. 585-615. [doi:10.1007/978-3-030-84242-0_21](https://doi.org/10.1007/978-3-030-84242-0_21). ePrint 2021/774. Section 6.
 - <a id="ref-hosoyamada-sasaki-2021"></a>Hosoyamada and Sasaki. *Quantum Collision Attacks on Reduced SHA-256 and SHA-512.* CRYPTO 2021, pp. 616-646. [doi:10.1007/978-3-030-84242-0_22](https://doi.org/10.1007/978-3-030-84242-0_22). ePrint 2021/292. Section 6.
@@ -581,30 +687,35 @@ The works that this document cites, with the sections that cite them. How far a 
 - <a id="ref-knuth-1998"></a>Knuth. *The Art of Computer Programming, Volume 3: Sorting and Searching.* Second edition, Addison-Wesley 1998. Algorithm 5.2.2M (merge exchange). Section 9.
 - <a id="ref-lecomte-2026"></a>Lecomte, Maillard, Moran, Renault and Smith. *Soft Analytical Side-Channel Attacks on SHA-2 and HMAC.* IACR Transactions on Cryptographic Hardware and Embedded Systems 2026(3), pp. 1205-1227. [doi:10.46586/tches.v2026.i3.1205-1227](https://doi.org/10.46586/tches.v2026.i3.1205-1227). ePrint 2026/2071. Section 6.
 - <a id="ref-leurent-peyrin-wang-2013"></a>Leurent, Peyrin and Wang. *New Generic Attacks against Hash-Based MACs.* ASIACRYPT 2013, pp. 1-20. [doi:10.1007/978-3-642-42045-0_1](https://doi.org/10.1007/978-3-642-42045-0_1). ePrint 2014/406. Section 6.
+- <a id="ref-li-2025-mixderive"></a>Li, Ding, Wang, Wan and Wang. *Mixderive: A New Framework of Deriving Linear Approximations and Improved Differential-Linear Distinguishers for ChaCha.* ISPEC 2025, pp. 127-144. [doi:10.1007/978-981-95-9284-5_8](https://doi.org/10.1007/978-981-95-9284-5_8). ePrint 2025/1670, which names the first four authors. Section 10.2.
 - <a id="ref-li-liu-wang-2024"></a>Li, Liu and Wang. *New Records in Collision Attacks on SHA-2.* EUROCRYPT 2024, pp. 158-186. [doi:10.1007/978-3-031-58716-0_6](https://doi.org/10.1007/978-3-031-58716-0_6). ePrint 2024/349. Section 6.
 - <a id="ref-li-2024-31"></a>Li, Liu, Wang, Dong and Sun. *The First Practical Collision for 31-Step SHA-256.* ASIACRYPT 2024. [doi:10.1007/978-981-96-0941-3_8](https://doi.org/10.1007/978-981-96-0941-3_8). Section 6.
 - <a id="ref-peyrin-sasaki-wang-2012"></a>Peyrin, Sasaki and Wang. *Generic Related-Key Attacks for HMAC.* ASIACRYPT 2012, pp. 580-597. [doi:10.1007/978-3-642-34961-4_35](https://doi.org/10.1007/978-3-642-34961-4_35). ePrint 2012/684. Section 6.
 - <a id="ref-preneel-van-oorschot-1995"></a>Preneel and van Oorschot. *MDx-MAC and Building Fast MACs from Hash Functions.* CRYPTO '95, pp. 1-14. [doi:10.1007/3-540-44750-4_1](https://doi.org/10.1007/3-540-44750-4_1). Sections 5.4 and 6.
-- <a id="ref-procter-2014"></a>Procter. *A Security Analysis of the Composition of ChaCha20 and Poly1305.* IACR ePrint 2014/613. Sections 3, 7.2 and 7.4.
+- <a id="ref-procter-2014"></a>Procter. *A Security Analysis of the Composition of ChaCha20 and Poly1305.* IACR ePrint 2014/613. Sections 3, 10.2 and 10.4.
+- <a id="ref-sharma-2024"></a>Sharma, Dey, Sarkar and Maitra. *On Improved Cryptanalytic Results Against ChaCha for Reduced Rounds ≥ 7.* INDOCRYPT 2024, pp. 29-52. [doi:10.1007/978-3-031-80311-6_2](https://doi.org/10.1007/978-3-031-80311-6_2). Section 10.2.
 - <a id="ref-shor-1997"></a>Shor. *Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer.* SIAM Journal on Computing 26(5), 1997, pp. 1484-1509. [doi:10.1137/S0097539795293172](https://doi.org/10.1137/S0097539795293172). Section 2.
 - <a id="ref-simon-1997"></a>Simon. *On the Power of Quantum Computation.* SIAM Journal on Computing 26(5), 1997, pp. 1474-1483. [doi:10.1137/S0097539796298637](https://doi.org/10.1137/S0097539796298637). Sections 2 and 7.6.
 - <a id="ref-song-yun-2017"></a>Song and Yun. *Quantum Security of NMAC and Related Constructions.* CRYPTO 2017, pp. 283-309. [doi:10.1007/978-3-319-63715-0_10](https://doi.org/10.1007/978-3-319-63715-0_10). Section 6.
-- <a id="ref-wang-2026"></a>Wang, Ding, Li, Wang, Wan and Hu. *Enhanced Differential-Linear Cryptanalysis of ChaCha Based on Bit Puncturing.* IEEE Internet of Things Journal 13(16), 2026, pp. 38091-38103. [doi:10.1109/JIOT.2026.3704689](https://doi.org/10.1109/JIOT.2026.3704689). ePrint 2026/1837. Section 7.2.
-- <a id="ref-xu-2024"></a>Xu, Xu, Tan and Qi. *Differential-Linear Cryptanalysis of Reduced Round ChaCha.* IACR Transactions on Symmetric Cryptology 2024(2), pp. 166-189. [doi:10.46586/tosc.v2024.i2.166-189](https://doi.org/10.46586/tosc.v2024.i2.166-189). Sections 7.2 and 10.
+- <a id="ref-wang-2026"></a>Wang, Ding, Li, Wang, Wan and Hu. *Enhanced Differential-Linear Cryptanalysis of ChaCha Based on Bit Puncturing.* IEEE Internet of Things Journal 13(16), 2026, pp. 38091-38103. [doi:10.1109/JIOT.2026.3704689](https://doi.org/10.1109/JIOT.2026.3704689). ePrint 2026/1837. Section 10.2.
+- <a id="ref-xu-2024"></a>Xu, Xu, Tan and Qi. *Differential-Linear Cryptanalysis of Reduced Round ChaCha.* IACR Transactions on Symmetric Cryptology 2024(2), pp. 166-189. [doi:10.46586/tosc.v2024.i2.166-189](https://doi.org/10.46586/tosc.v2024.i2.166-189). Sections 7.2 and 10.2.
 
-### 13.2 Standards and specifications
+### 14.2 Standards and specifications
 
+- <a id="ref-xchacha"></a>draft-irtf-cfrg-xchacha-03. Arciszewski. *XChaCha: eXtended-nonce ChaCha and AEAD_XChaCha20_Poly1305.* Internet-Draft of the Crypto Forum Research Group, 2020; not an RFC. [datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/03/](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/03/). Sections 10.2 and 10.5.
 - <a id="ref-fips-180-4"></a>FIPS PUB 180-4. *Secure Hash Standard (SHS).* National Institute of Standards and Technology, 2015. [doi:10.6028/NIST.FIPS.180-4](https://doi.org/10.6028/NIST.FIPS.180-4). SHA-256. Sections 1, 5.6 and 6.
 - <a id="ref-nist-pqc"></a>NIST. *Submission Requirements and Evaluation Criteria for the Post-Quantum Cryptography Standardization Process.* 2016. The security categories. Sections 4 and 5.2.
 - <a id="ref-rfc-2104"></a>RFC 2104. Krawczyk, Bellare and Canetti. *HMAC: Keyed-Hashing for Message Authentication.* 1997. Sections 1, 5.3 and 5.6.
 - <a id="ref-rfc-4231"></a>RFC 4231. Nystrom. *Identifiers and Test Vectors for HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, and HMAC-SHA-512.* 2005. Sections 5.5, 5.6 and 6.
-- <a id="ref-rfc-8439"></a>RFC 8439. Nir and Langley. *ChaCha20 and Poly1305 for IETF Protocols.* 2018. Sections 1, 3, 7.1, 7.2 and 8.2.
+- <a id="ref-rfc-8439"></a>RFC 8439. Nir and Langley. *ChaCha20 and Poly1305 for IETF Protocols.* 2018. Sections 1, 3, 7.1 and 10.
 - <a id="ref-rfc-9106"></a>RFC 9106. Biryukov, Dinu, Khovratovich and Josefsson. *Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications.* 2021. Section 9.
 - <a id="ref-unicode"></a>The Unicode Standard, Version 18.0.0, with Unicode Standard Annex #15, *Unicode Normalization Forms.* The Unicode Consortium. Section 9.
 
-### 13.3 Statements without a named source
+### 14.3 Statements without a named source
 
 - <a id="ref-welch"></a>**Welch's t-test** (section 8.3). The statistic is that of Welch, *The Generalization of 'Student's' Problem when Several Different Population Variances are Involved*, Biometrika 34(1-2), 1947, pp. 28-35, [doi:10.1093/biomet/34.1-2.28](https://doi.org/10.1093/biomet/34.1-2.28). The timing test ([test/ct_timing.cpp](test/ct_timing.cpp)) follows the method of dudect: Reparaz, Balasch and Verbauwhede, *Dude, is my code constant time?*, DATE 2017, pp. 1697-1702, [doi:10.23919/DATE.2017.7927267](https://doi.org/10.23919/DATE.2017.7927267). Both are known here by their bibliographic records. The limit of $|t| = 10$ is the one set in the test program.
 - **The fraction $1 - 1/e$** (section 7.1) is the fraction of the values that a random function from a set to itself takes; that the first 256 bits of a ChaCha20 keystream block, as a function of the key, behave so is an assumption, not a result of a paper.
-- **One block function call, one block** (sections 7.1 and 7.5). That a guess of a key is tested by one call against the blocks that share its nonce and counter, and against no others, is a count over the inputs of the block function and not a result of a paper.
+- **One block function call, one block** (sections 4, 7.1 and 7.5). That keys used at inputs that do not overlap cannot be searched together is [Bernstein](#ref-bernstein-2005-brute)'s. That a guess of a key of this format is tested by one call against the blocks that share its nonce and counter, and against no others, and what a guess of $K$ or of a tweak key shares between files, are counts over the inputs of the block function and of HMAC and not results of a paper.
+- **The columns of the state moved round** (section 10.5). That the 20 rounds of ChaCha give the result with its columns moved round for a state with its columns moved round follows from the list of the quarter rounds in RFC 8439, section 2.3, and is not a result of a paper; Bernstein's statement is of the diagonal of Salsa20.
+- **A key from half a block** (section 10.4). That a key computed from the first half of a keystream block gives the second half about as often as not follows from the count of the keys that fit (section 7.1); it is an argument of this document and not a result of a paper.
 - **The bits of English text** (section 9). The 1 to 1.5 bits per character are a common estimate and are not checked against a source here.
