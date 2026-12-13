@@ -1,4 +1,4 @@
-# GroovyChaCha 1.0.0 in pictures: one block
+# GroovyChaCha 1.0.1 in pictures: one block
 
 GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: blocks of 32 bytes, each XORed with the first half of one ChaCha20 keystream block under its own key, the tweak of the block. The format is frozen: a change to it needs a new format name and magic.
 

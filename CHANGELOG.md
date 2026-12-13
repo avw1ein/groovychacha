@@ -10,7 +10,9 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
-The file format is GroovyChaCha 1.0.0.
+## [1.0.1] - 2026-12-13
+
+The file format GroovyChaCha 1.0.0 is unchanged.
 
 ### Changed
 
