@@ -132,11 +132,18 @@ void hook(int sig, void (*handler)(int), struct sigaction &old, bool &hooked)
 const int OUTPUT_SIGNALS[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGXFSZ, SIGXCPU };
 const int OUTPUT_SIGNAL_COUNT = sizeof OUTPUT_SIGNALS / sizeof OUTPUT_SIGNALS[0];
 
-// The temporary file of an output that is being written. After a decryption it holds plaintext, so a
-// signal that ends the process must not leave it behind.
+// The file of an output that is being written. After a decryption it holds plaintext, so a run that
+// ends before the output is complete must not leave it behind. The file has no name while it is
+// written (O_TMPFILE): whatever ends the process then, SIGKILL included, the system frees the file.
+// close_file gives the complete file its temporary name, and commit_output the name of the target
+// right after. Where the file system has no such files, or /proc is not there to name the file with,
+// the file carries the temporary name from the start, and a signal that ends the process removes it.
 struct PendingOutput {
   std::string temp;  // not changed while armed is set: the handler reads it
   volatile sig_atomic_t armed;
+  volatile sig_atomic_t named;  // temp is the name of this file: the handler removes it
+  bool unnamed;                 // unnamed_fd is a file that waits for its name
+  int unnamed_fd;
   struct sigaction old[OUTPUT_SIGNAL_COUNT];
   bool hooked[OUTPUT_SIGNAL_COUNT];
 };
@@ -145,7 +152,7 @@ PendingOutput pending_output;
 // Removes the temporary file, then the signal takes its default action. Async-signal-safe calls only.
 void on_output_end(int sig)
 {
-  if (pending_output.armed) unlink(pending_output.temp.c_str());
+  if (pending_output.armed && pending_output.named) unlink(pending_output.temp.c_str());
   struct sigaction dfl;
   sigemptyset(&dfl.sa_mask);
   dfl.sa_flags = 0;
@@ -154,9 +161,10 @@ void on_output_end(int sig)
   raise(sig);  // pending until this handler returns, then terminates the process
 }
 
-void guard_output(const std::string &temp_name)
+void guard_output(const std::string &temp_name, bool named)
 {
   pending_output.temp = temp_name;
+  pending_output.named = named;
   pending_output.armed = 1;
   for (int i = 0; i < OUTPUT_SIGNAL_COUNT; i++) hook(OUTPUT_SIGNALS[i], on_output_end, pending_output.old[i], pending_output.hooked[i]);
 }
@@ -166,6 +174,8 @@ void unguard_output()
 {
   if (!pending_output.armed) return;
   pending_output.armed = 0;
+  pending_output.named = 0;
+  pending_output.unnamed = false;
   for (int i = 0; i < OUTPUT_SIGNAL_COUNT; i++)
     if (pending_output.hooked[i]) sigaction(OUTPUT_SIGNALS[i], &pending_output.old[i], nullptr);
 }
@@ -178,6 +188,37 @@ bool direct_target(const struct stat &st)
 {
   if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode)) return true;
   return S_ISFIFO(st.st_mode) && (st.st_uid == geteuid() || st.st_uid == 0);
+}
+
+// The name under which /proc has a descriptor of this process.
+std::string proc_fd(int fd)
+{
+  return "/proc/self/fd/" + std::to_string(fd);
+}
+
+// A file without a name in dir, and in temp_name the name that close_file gives it. -1 where that
+// cannot be: a file system without such files, no /proc to name the file with, no random bytes.
+int open_unnamed(const std::string &dir, std::string &temp_name)
+{
+#ifdef O_TMPFILE
+  static const char ALNUM[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  uint8_t r[6];
+  if (!os_random(r, sizeof r)) return -1;
+  int fd = open(dir.empty() ? "/" : dir.c_str(), O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+  if (fd < 0) return -1;
+  struct stat st;
+  if (fchmod(fd, 0600) != 0 || lstat(proc_fd(fd).c_str(), &st) != 0) {
+    close(fd);
+    return -1;
+  }
+  temp_name = dir + "/.groovychacha.tmp.";
+  for (uint8_t b : r) temp_name += ALNUM[b % 62];
+  return fd;
+#else
+  (void)dir;
+  (void)temp_name;
+  return -1;
+#endif
 }
 
 }  // namespace
@@ -204,10 +245,17 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
 
   const size_t slash = name.rfind('/');
   const std::string dir = slash == std::string::npos ? "." : name.substr(0, slash);
+  int fd = open_unnamed(dir, temp_name);
+  if (fd >= 0) {
+    pending_output.unnamed_fd = fd;
+    pending_output.unnamed = true;
+    guard_output(temp_name, false);
+    return fd;
+  }
   temp_name = dir + "/.groovychacha.tmp.XXXXXX";
   std::vector<char> pattern(temp_name.begin(), temp_name.end());
   pattern.push_back('\0');
-  int fd = mkstemp(pattern.data());
+  fd = mkstemp(pattern.data());
   if (fd < 0) { temp_name.clear(); return NO_FILE; }
   temp_name.assign(pattern.data());
   if (fchmod(fd, 0600) != 0) {
@@ -217,7 +265,7 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
     return NO_FILE;
   }
   fcntl(fd, F_SETFD, FD_CLOEXEC);
-  guard_output(temp_name);
+  guard_output(temp_name, true);
   return fd;
 }
 
@@ -230,7 +278,8 @@ bool commit_output(const std::string &temp_name, const std::string &target)
 
 void remove_output(const std::string &temp_name)
 {
-  if (!temp_name.empty()) unlink(temp_name.c_str());
+  // A file that never got its name goes with its descriptor, and the name may be someone else's file.
+  if (!temp_name.empty() && pending_output.named) unlink(temp_name.c_str());
   unguard_output();
 }
 
@@ -240,6 +289,7 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n)
     ssize_t k = write((int)f, p + off, n - off);
     if (k < 0) {
       if (errno == EINTR) continue;
+      if (pending_output.unnamed && pending_output.unnamed_fd == (int)f) pending_output.unnamed = false;  // incomplete: it gets no name
       return false;
     }
     off += (size_t)k;
@@ -249,7 +299,18 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n)
 
 bool close_file(FileHandle f)
 {
-  return close((int)f) == 0;
+  bool ok = true;
+  if (pending_output.unnamed && pending_output.unnamed_fd == (int)f) {
+    // The complete output gets its temporary name. linkat never replaces a file, so a name that is
+    // taken fails here. The second form needs no /proc, and Linux 6.10 or CAP_DAC_READ_SEARCH.
+    pending_output.unnamed = false;
+    pending_output.named = 1;  // before the name is there: a signal in between must remove it
+    const char *temp = pending_output.temp.c_str();
+    ok = linkat(AT_FDCWD, proc_fd((int)f).c_str(), AT_FDCWD, temp, AT_SYMLINK_FOLLOW) == 0 ||
+         linkat((int)f, "", AT_FDCWD, temp, AT_EMPTY_PATH) == 0;
+    if (!ok) pending_output.named = 0;
+  }
+  return close((int)f) == 0 && ok;
 }
 
 bool same_file(const std::string &a, const std::string &b)

@@ -10,6 +10,20 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+The file format is GroovyChaCha 1.0.0.
+
+### Changed
+
+- **Linux: the output has no name while it is written.** The file is made without a name in the
+  directory of the output (`O_TMPFILE`), gets the name `.groovychacha.tmp.XXXXXX` when it is complete and
+  replaces the output right after, so a run that is ended while it writes, by `kill -9` as well, leaves no
+  file with plaintext behind. On a file system without such files, or without `/proc`, the temporary file
+  has its name from the start and a signal that ends the run removes it. A test kills the program at the
+  moment it starts to write.
+- **`tools/gen_sbom.sh`** leaves a user name and a token in the URL of the remote out of the SBOM.
+- **`tools/fetch_ucd.sh`** gives a downloaded file its name only when its SHA-256 is right.
+- **`tools/check_local.sh`** runs from a checkout whose path has spaces or other characters of the shell.
+
 ## [1.0.0] - 2026-12-12
 
 The first release, and file format GroovyChaCha 1.0.0.

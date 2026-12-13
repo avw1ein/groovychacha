@@ -747,6 +747,18 @@ void output_replacement()
     RunResult r = sd(act("d", T("rep.bigenc"), T("rep.bigout"), R("sample.key")), limit);
     need(r.code > 128, "a write past the limit on the size of a file did not end the program with a signal (exit code " + str(r.code) + "): " + r.err);
     need(!file_exists(T("rep.bigout")), "a run that a signal ended left an output file");
+
+    // What no handler sees must leave no plaintext either: the output has no name until it is complete.
+    // The program is killed at the moment it starts to write the 3 MiB.
+    if (can_kill_at_write() && has_unnamed_files(tmp)) {
+      RunOptions kill;
+      kill.kill_at_write_kb = 1024;
+      r = sd(act("d", T("rep.bigenc"), T("rep.killed"), R("sample.key")), kill);
+      need(r.code > 128, "the program was not killed when it started to write (exit code " + str(r.code) + "): " + r.err);
+      need(!file_exists(T("rep.killed")), "a run that was killed left an output file");
+    } else {
+      skipped("a kill while the output is written (no seccomp filter, or no file without a name in the test directory)");
+    }
   } else {
     skipped("a signal while the output is written (the size of a file cannot be limited on this OS)");
   }

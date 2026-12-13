@@ -149,8 +149,11 @@ Named, because the test machines cannot show them (details in [TESTING.md](TESTI
 ## Verifying a download
 
 Every release carries `SHA256SUMS`, a CycloneDX SBOM for each binary, and two attestations for each
-binary, made by the release workflow on the GitHub runner that built it: its build provenance (which
-workflow, commit and runner made it) and its SBOM. With the GitHub CLI (2.49 or newer):
+binary, made by the release workflow in a job of its own, from the binary that the build job built and
+tested: its build provenance (which workflow and commit made it, on a runner hosted by GitHub) and its
+SBOM. `SHA256SUMS` lies in the release next to the binaries: it shows that a download is undamaged, and
+whoever can replace a binary there can replace the sums with it. That a binary is the one the workflow
+built from the tagged commit is what the attestations show. With the GitHub CLI (2.49 or newer):
 
 ```sh
 sha256sum -c SHA256SUMS

@@ -29,7 +29,8 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 VERSION=$(sed -n 's/^#define PACKAGE_VERSION "\(.*\)"/\1/p' src/version.h)
 FORMAT=$(sed -n 's/^#define FORMAT_NAME "GroovyChaCha \(.*\)"/\1/p' src/version.h)
 UNICODE=$(sed -n 's/^#define UNICODE_VERSION "\(.*\)"/\1/p' src/unicode_tables.h)
-REPO=$(git config --get remote.origin.url 2>/dev/null | sed 's#\.git$##; s#^git@github.com:#https://github.com/#' || true)
+# A remote may carry a user name and a token before the host: they stay out of the SBOM.
+REPO=$(git config --get remote.origin.url 2>/dev/null | sed 's#\.git$##; s#^git@github.com:#https://github.com/#; s#^\([a-z+]*://\)[^/@]*@#\1#' || true)
 COMMIT=$(git rev-parse HEAD 2>/dev/null || true)
 DIRTY=false
 if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then DIRTY=true; fi

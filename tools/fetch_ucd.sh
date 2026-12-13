@@ -15,9 +15,12 @@ DIR=${1:?usage: tools/fetch_ucd.sh DIRECTORY}
 VERSION=18.0.0
 
 mkdir -p "$DIR"
+# A file gets its name only after its sum is right, so the directory never holds an unchecked one.
+trap 'rm -f "$DIR"/*.part' EXIT
 while read -r sum name; do
-  curl -fsS --retry 3 -o "$DIR/$name" "https://www.unicode.org/Public/$VERSION/ucd/$name"
-  echo "$sum  $DIR/$name" | sha256sum -c -
+  curl -fsS --retry 3 -o "$DIR/$name.part" "https://www.unicode.org/Public/$VERSION/ucd/$name"
+  echo "$sum  $DIR/$name.part" | sha256sum -c -
+  mv "$DIR/$name.part" "$DIR/$name"
 done <<SUMS
 0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950 UnicodeData.txt
 98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd DerivedNormalizationProps.txt

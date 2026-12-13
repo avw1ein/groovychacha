@@ -34,8 +34,9 @@ int64_t read_input(FileHandle f, uint8_t *p, size_t n);
 FileHandle open_output(const std::string &name);
 // Creates an output in the same directory for replacement. temp_name is empty for a direct
 // target such as a FIFO or /dev/null; on POSIX a FIFO must belong to the caller or to root. The
-// caller must remove or commit the temporary file; if the process is ended before that (a signal,
-// Ctrl+C), the temporary file is removed with it.
+// caller must close the file and then remove or commit the temporary file; if the process is ended
+// before that (a signal, Ctrl+C), the temporary file is removed with it. On Linux the file has no
+// name until close_file.
 FileHandle open_output(const std::string &name, std::string &temp_name);
 // Replaces target atomically with temp_name. false if the replacement failed.
 bool commit_output(const std::string &temp_name, const std::string &target);

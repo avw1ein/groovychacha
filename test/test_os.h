@@ -47,6 +47,7 @@ struct RunOptions {
   std::vector<std::string> env;     // "NAME=value", added to the environment
   long address_space_limit_kb = 0;  // 0: none; honoured only where can_limit_address_space()
   long file_size_limit_kb = 0;      // 0: none; honoured only where can_limit_file_size()
+  long kill_at_write_kb = 0;        // 0: never; honoured only where can_kill_at_write()
 };
 struct RunResult {
   bool started = false;  // false: the program could not be started
@@ -61,6 +62,13 @@ bool can_limit_address_space();
 // True where run_program can limit the size of a file that the program writes (RLIMIT_FSIZE on POSIX):
 // the write that goes past the limit ends the program with a signal.
 bool can_limit_file_size();
+
+// True where run_program can end the program at the moment it starts a write of kill_at_write_kb or
+// more, the way SIGKILL ends it: no handler runs (a seccomp filter on Linux; QEMU user mode has none).
+bool can_kill_at_write();
+// True where a file in this directory can be written before it has a name (O_TMPFILE on Linux, with
+// /proc to give it one afterwards).
+bool has_unnamed_files(const std::string &dir);
 
 // A FIFO with this name that everyone may write to, with its reading end opened, so that a writer does
 // not wait and what it writes stays until read_fifo. -1 where the file system has no FIFO (Windows).
