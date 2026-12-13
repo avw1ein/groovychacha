@@ -706,7 +706,7 @@ CMake asks the compiler which architecture it targets (`__x86_64__` or `_M_X64`,
 **The cross build and QEMU.** [cmake/aarch64-linux-gnu.cmake](cmake/aarch64-linux-gnu.cmake) uses the cross compiler of the distribution (Debian and Ubuntu: `g++-aarch64-linux-gnu`, which brings its C library in `/usr/aarch64-linux-gnu`) and sets `qemu-aarch64 -L /usr/aarch64-linux-gnu` as the emulator through which CTest starts the test programs. The programs that `test_e2e` starts in turn (`groovychacha`, `groovychacha_scan`, the shell of a control) go through the kernel's `binfmt_misc` entry for arm64 (`qemu-user-binfmt`), which finds the C library through `QEMU_LD_PREFIX`, set by the test preset `arm64`. Under QEMU user mode:
 - the address-space limit of a child is not enforced, so `test_e2e` runs with `--no-address-limit` and "error 7 with too little memory" is skipped;
 - the preloaded residue scanner is shown a shell of the build machine as its control, so it is left out of a cross build, and only the scan binary scans;
-- Valgrind does not run, so `ct_valgrind` is not built, and timings mean nothing, so `ct_timing` is not run: on arm64 both need a native arm64 machine;
+- Valgrind does not run, so `ct_valgrind` is not built, and timings mean nothing, so `ct_timing` is not run: on arm64 both need a native arm64 machine, such as the arm64 runners of `constant-time.yml`;
 - `memfd_secret` is not available, and `test_primitives` says that `secret_map` is skipped;
 - what the CPU reports through `HWCAP` is what QEMU emulates, so DIT and the NEON code run as the emulated CPU has them, not as a real one does.
 

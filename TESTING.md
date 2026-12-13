@@ -459,8 +459,9 @@ binaries it publishes. Windows code has runner results only. What to look at:
   the CPU has it, but no test on Linux reads the bit back, and under QEMU the answer is that of the emulated
   CPU (on Windows arm64 the hardening check reads it back, section 1);
 - arm64 under emulation: the NEON code on a real arm64 CPU, the time of anything, Valgrind on arm64,
-  the preloaded residue scan, error 7 under an address-space limit and `memfd_secret`. A native arm64 machine
-  with the preset `ci` and the timing build is where they run;
+  the preloaded residue scan, error 7 under an address-space limit and `memfd_secret`. They run on a native arm64
+  machine: the arm64 runners of `build.yml` and `constant-time.yml`, or one with the preset `ci` and the
+  timing build;
 - what other compilers and other versions make of the masks of the phrase normaliser and of the code of
   ChaCha20: Valgrind and the branch report see what g++ and clang++ of the local machine and of the Linux runners
   make of them; what MSVC makes of them is seen by the timing test on the Windows runners only;

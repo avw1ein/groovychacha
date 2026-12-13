@@ -124,10 +124,11 @@ only, and this project has made no cryptanalysis of ChaCha20 of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):
 
-- the program on a native arm64 machine: the arm64 build is cross-built on x86-64 and its tests run
-  under QEMU user mode only. There Valgrind does not run and a timing test means nothing, so the
-  constant-time checks with Valgrind and the timing test on arm64 need a native arm64 machine; the
-  disassembly report covers arm64;
+- the program on arm64 CPUs other than those of GitHub's arm64 runners: there the tests run
+  natively (`build.yml`), and so do the constant-time checks with Valgrind, the disassembly report
+  and the timing test (`constant-time.yml`, when the code they check changes). Locally the arm64
+  build is cross-built on x86-64 and its tests run under QEMU user mode, where Valgrind does not run
+  and a timing test means nothing; the disassembly report covers arm64 there too;
 - on arm64: that the data-independent timing mode (DIT) is switched on by a CPU that has it, that
   BTI is enforced where the file carries the marker (QEMU enforces it, as an arm64 CPU with BTI
   does; whether the kernel maps the program `PROT_BTI` is not observed). The marker is in the file
