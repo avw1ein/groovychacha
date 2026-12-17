@@ -419,7 +419,7 @@ binaries it publishes. Windows and macOS code has runner results only. What to l
 | `s390x` under QEMU | `secret_map`, the comparison of the portable and the vector ChaCha20 (the build has the portable ChaCha20 only); only `primitives` and `interop` run |
 | `mingw-x86_64` | nothing runs: the Windows code is compiled and linked, and its hardening is read |
 | Windows runners (MSVC, MinGW) | `secret_map` (Windows has no such mapping), a FIFO as output (no FIFO in the file system), a signal while the output is written (the size of a file cannot be limited) and a kill at that moment (no filter that ends the program there); the symbolic link cases run (the runners allow them), and PowerShell and `cmd.exe` are there; on a machine without them those cases are skipped. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
-| macOS runners (`ci`, `universal`, sanitizers) | `secret_map` (macOS has no such mapping), error 7 with too little memory (`setrlimit` refuses a limit on the address space below what is mapped already, so no child can be limited), a kill while the output is written (no seccomp filter, and no file without a name); the same file in another case runs on the case-insensitive file system of the runners. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
+| macOS runners (`ci`, `universal`; the sanitizer build has those of sanitizers as well) | `secret_map` (macOS has no such mapping), error 7 with too little memory (`setrlimit` refuses a limit on the address space below what is mapped already, so no child can be limited), a kill while the output is written (no seccomp filter, and no file without a name); the same file in another case runs on the case-insensitive file system of the runners. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
 | Linux runners of `build.yml` and the release | those of `ci`, native (and of static for the static builds); the release runners have no Valgrind, so `ct_valgrind` is not built there |
 
 - **The `info:` lines of `primitives`.** How fast the ChaCha20 keystream goes into memory (MB/s, the portable
@@ -438,6 +438,13 @@ binaries it publishes. Windows and macOS code has runner results only. What to l
 - **Results under QEMU.** A pass of the `arm64` preset shows that the arm64 code computes the right bytes and
   that the program behaves on arm64 as on x86-64. It shows nothing about the time of anything on a real arm64
   CPU, and the NEON code runs as QEMU emulates it (section 8).
+- **Measured on the macOS runners** (`build` and `constant-time` on commit 193d5e8): `available_memory()`
+  reports 1.7 to 2.9 GiB on `macos-26` (arm64), read while other tests of the build run beside it, and
+  about 8 GiB on `macos-15-intel`; the phrase tests pass on both. The interop step takes 31.8 s on arm64 and
+  18.5 s on Intel for a file made with Argon2i, and 1.9 to 4.8 s, and once 11.2 s, for one with Argon2id;
+  these are virtual machines that other jobs share, so the times move from run to run. `ct_timing` at
+  scale 10 gives a largest |t| of 1.94 on arm64 and 2.18 on Intel outside the control, which is detected
+  at |t| = 245 on arm64 and 5071 on Intel.
 - **The timing test.** Read the |t| of every line, not only the verdict: a |t| that grows from scale 1 to
   scale 10 is a leak; one that jumps between runs is a busy machine.
 - **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, program 1.0.0, the build of
