@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# Hardening flags (STRUCTURE.md section 12): GCC and Clang on Linux x86-64 and arm64, MSVC on Windows
-# x86-64 and arm64, and MinGW-w64 for the compile check of the Windows code. Every GCC and Clang flag
+# Hardening flags (STRUCTURE.md section 12): GCC and Clang on Linux x86-64 and arm64, Apple clang on
+# macOS arm64 and x86-64, MSVC on Windows x86-64 and arm64, and MinGW-w64 for the compile check of the Windows code. Every GCC and Clang flag
 # is tried first and left out where the compiler does not know it. test/ has a check that the
 # result is in the binary (cmake/check_hardening.cmake).
 
@@ -81,6 +81,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Lin
   check_pie_supported(LANGUAGES CXX)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND APPLE)
+  # Mach-O executables are position independent and their stack cannot be executed by default; the
+  # signature with the hardened runtime is in CMakeLists.txt. Apple's C library knows fortify level 2.
+  if(NOT GROOVYCHACHA_SANITIZE)
+    add_compile_options("$<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE>" "$<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>")
+  endif()
 elseif(MINGW)
   add_link_options(-Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va)
 elseif(MSVC)

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Andy van Wezel
 //
-// The platform layer for Linux. See platform.h.
+// The platform layer for Linux and macOS. See platform.h. What differs on macOS is marked __APPLE__.
 
+#ifdef __APPLE__
+#define __STDC_WANT_LIB_EXT1__ 1  // for memset_s
+#endif
 
 #include "platform.h"
 
@@ -26,10 +29,16 @@
 #include <cpuid.h>
 #endif
 
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <sys/ptrace.h>
+#include <sys/sysctl.h>
+#else
 #include <linux/capability.h>
 #include <sys/auxv.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#endif
 
 namespace {
 
@@ -39,8 +48,14 @@ namespace {
 void enable_dit()
 {
 #if defined(__aarch64__)
+#ifdef __APPLE__
+  int has = 0;
+  size_t len = sizeof has;
+  if (sysctlbyname("hw.optional.arm.FEAT_DIT", &has, &len, nullptr, 0) != 0 || !has) return;
+#else
   const unsigned long HWCAP_DIT_BIT = 1ul << 24;
   if (!(getauxval(AT_HWCAP) & HWCAP_DIT_BIT)) return;
+#endif
   __asm__ __volatile__(".inst 0xd503415f");  // msr dit, #1; spelled as a number: older assemblers do not know the name
 #endif
 }
@@ -66,11 +81,23 @@ bool cpu_has_avx2()
 void secure_zero(void *p, size_t n)
 {
   if (!n) return;
+#ifdef __APPLE__
+  memset_s(p, n, 0, n);
+#else
   explicit_bzero(p, n);
+#endif
 }
 
 bool os_random(uint8_t *p, size_t n)
 {
+#ifdef __APPLE__
+  while (n > 0) {
+    size_t k = n < 256 ? n : 256;  // getentropy takes at most 256 bytes
+    if (getentropy(p, k) != 0) return false;
+    p += k;
+    n -= k;
+  }
+#else
   while (n > 0) {
     ssize_t k = getrandom(p, n, 0);
     if (k < 0) {
@@ -80,6 +107,7 @@ bool os_random(uint8_t *p, size_t n)
     p += k;
     n -= (size_t)k;
   }
+#endif
   return true;
 }
 
@@ -133,8 +161,8 @@ const int OUTPUT_SIGNALS[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGXFSZ, SIGXCP
 const int OUTPUT_SIGNAL_COUNT = sizeof OUTPUT_SIGNALS / sizeof OUTPUT_SIGNALS[0];
 
 // The file of an output that is being written. After a decryption it holds plaintext, so a run that
-// ends before the output is complete must not leave it behind. The file has no name while it is
-// written (O_TMPFILE): whatever ends the process then, SIGKILL included, the system frees the file.
+// ends before the output is complete must not leave it behind. On Linux the file has no name while it
+// is written (O_TMPFILE): whatever ends the process then, SIGKILL included, the system frees the file.
 // close_file gives the complete file its temporary name, and commit_output the name of the target
 // right after. Where the file system has no such files, or /proc is not there to name the file with,
 // the file carries the temporary name from the start, and a signal that ends the process removes it.
@@ -190,11 +218,13 @@ bool direct_target(const struct stat &st)
   return S_ISFIFO(st.st_mode) && (st.st_uid == geteuid() || st.st_uid == 0);
 }
 
+#ifdef O_TMPFILE
 // The name under which /proc has a descriptor of this process.
 std::string proc_fd(int fd)
 {
   return "/proc/self/fd/" + std::to_string(fd);
 }
+#endif
 
 // A file without a name in dir, and in temp_name the name that close_file gives it. -1 where that
 // cannot be: a file system without such files, no /proc to name the file with, no random bytes.
@@ -300,6 +330,7 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n)
 bool close_file(FileHandle f)
 {
   bool ok = true;
+#ifdef O_TMPFILE
   if (pending_output.unnamed && pending_output.unnamed_fd == (int)f) {
     // The complete output gets its temporary name. linkat never replaces a file, so a name that is
     // taken fails here. The second form needs no /proc, and Linux 6.10 or CAP_DAC_READ_SEARCH.
@@ -310,6 +341,7 @@ bool close_file(FileHandle f)
          linkat((int)f, "", AT_FDCWD, temp, AT_EMPTY_PATH) == 0;
     if (!ok) pending_output.named = 0;
   }
+#endif
   return close((int)f) == 0 && ok;
 }
 
@@ -322,6 +354,15 @@ bool same_file(const std::string &a, const std::string &b)
 uint64_t available_memory()
 {
   uint64_t avail = UINT64_MAX;
+#ifdef __APPLE__
+  // Free pages and the ones the system can reclaim at once.
+  vm_statistics64_data_t vm;
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  vm_size_t page = 0;
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS &&
+      host_page_size(mach_host_self(), &page) == KERN_SUCCESS)
+    avail = ((uint64_t)vm.free_count + vm.inactive_count + vm.purgeable_count) * page;
+#else
   if (FILE *f = fopen("/proc/meminfo", "r")) {
     char line[128];
     while (fgets(line, sizeof line, f)) {
@@ -368,6 +409,7 @@ uint64_t available_memory()
       }
     }
   }
+#endif
   struct rlimit rl;
   for (auto res : { RLIMIT_AS, RLIMIT_DATA })
     if (getrlimit(res, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < avail) avail = rl.rlim_cur;
@@ -379,7 +421,13 @@ void harden_process()
   enable_dit();
   const rlimit nocore = { 0, 0 };
   setrlimit(RLIMIT_CORE, &nocore);
+#ifdef __APPLE__
+  // No debugger can attach afterwards, and a process that is being debugged already exits (ENOTSUP).
+  // Not a boundary: root can still read the process.
+  ptrace(PT_DENY_ATTACH, 0, nullptr, 0);
+#else
   prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
 }
 
 void exit_process(int code)
@@ -412,6 +460,7 @@ void *map_pages(size_t n)
   return p;
 }
 
+#ifdef __linux__
 #ifndef SYS_memfd_secret
 #define SYS_memfd_secret 447
 #endif
@@ -456,6 +505,7 @@ bool touch_pages(void *p, size_t len, size_t page)
   sigaction(SIGBUS, &old, nullptr);
   return ok;
 }
+#endif
 
 // Faults in `window` bytes of stack below this frame, then locks them together with the page that
 // holds this frame; the caller's frame, which holds the long-lived secrets, is above it.

@@ -1480,7 +1480,7 @@ int main()
     uint64_t avail = available_memory();
     printf("info: available_memory() reports %llu MiB\n", (unsigned long long)(avail >> 20));
     if (avail == 0) { puts("FAIL: available_memory reports nothing"); fails++; }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (avail == UINT64_MAX) { puts("FAIL: available_memory does not know"); fails++; }
 #endif
     if (avail != UINT64_MAX && avail > ((uint64_t)1 << 50)) { puts("FAIL: available_memory is beyond any machine"); fails++; }

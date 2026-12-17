@@ -10,6 +10,29 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Added
+
+- **macOS on arm64 and x86-64.** The platform layer has a macOS branch (`__APPLE__` in
+  `platform_posix.cpp`): `memset_s` for wiping, `getentropy` for random bytes, the free, inactive and
+  purgeable pages for the memory check of a phrase, `PT_DENY_ATTACH` against a debugger, and DIT on Apple
+  silicon where `sysctl` says the CPU has it. The output carries its temporary name from the start, as
+  macOS has no files without a name. The program needs macOS 11 or later.
+- **A signed macOS program.** The build signs the program with the hardened runtime and without
+  entitlements, ad hoc unless `GROOVYCHACHA_CODESIGN_IDENTITY` names a certificate
+  (`GROOVYCHACHA_CODESIGN=OFF` leaves it unsigned); it is compiled with `-fstack-protector-strong` and
+  `_FORTIFY_SOURCE=2`. The `hardening` test reads the Mach-O file: every architecture a PIE with the
+  stack protector, the architectures asked for, a valid signature with the hardened runtime and no
+  `get-task-allow`.
+- **The preset `universal`**: one file for arm64 and x86-64 (deployment target 11.0), with the AVX2 code
+  for the x86-64 half and the NEON code for the arm64 half.
+- **A release binary for macOS**, `groovychacha-X.Y.Z-macos-universal`, signed ad hoc with the hardened
+  runtime and not notarized, with its SBOM and attestations; `tools/gen_sbom.sh` describes a Mach-O file
+  and its libraries.
+- **Workflows on macOS:** `build.yml` builds and tests the presets `ci` and `universal` on `macos-26`
+  (arm64) and `macos-15-intel`, runs the sanitizers on `macos-26` and opens the files of every build on
+  both Macs; `constant-time.yml` runs the timing test on both; `release.yml` builds the universal binary on
+  `macos-26` and opens the files of every release binary with it on both Macs.
+
 ## [1.0.1] - 2026-12-13
 
 The file format GroovyChaCha 1.0.0 is unchanged.
@@ -92,4 +115,4 @@ The first release, and file format GroovyChaCha 1.0.0.
   published, and each comes with `SHA256SUMS`, an SBOM and attestations of its build provenance and its SBOM
   (`gh attestation verify`; SECURITY.md, "Verifying a download").
 
-There is no macOS binary and no macOS runner: GitHub's macOS runners are too slow and too scarce.
+There is no macOS binary and no macOS runner.

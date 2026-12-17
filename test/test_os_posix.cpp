@@ -9,23 +9,28 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <cstddef>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#else
+#include <cstddef>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
 
 std::string temp_file_name()
 {
@@ -57,6 +62,25 @@ void restore_stderr(intptr_t saved)
 
 long locked_kb()
 {
+#ifdef __APPLE__
+  // The entries of the address space that mlock has wired.
+  mach_vm_address_t at = 0;
+  natural_t depth = 0;
+  mach_vm_size_t wired = 0;
+  for (;;) {
+    vm_region_submap_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    mach_vm_size_t size = 0;
+    if (mach_vm_region_recurse(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS) break;
+    if (info.is_submap) {
+      depth++;
+      continue;
+    }
+    if (info.user_wired_count > 0) wired += size;
+    at += size;
+  }
+  return (long)(wired / 1024);
+#else
   FILE *f = fopen("/proc/self/status", "r");
   long kb = -1;
   char line[128];
@@ -64,6 +88,7 @@ long locked_kb()
     if (sscanf(line, "VmLck: %ld kB", &kb) == 1) break;
   if (f) fclose(f);
   return kb;
+#endif
 }
 
 long memlock_limit_kb()
@@ -136,7 +161,11 @@ bool make_symlink(const std::string &target, const std::string &link)
 
 bool can_limit_address_space()
 {
+#ifdef __linux__
   return true;
+#else
+  return false;  // macOS: setrlimit refuses (EINVAL) a RLIMIT_AS or RLIMIT_DATA below what is mapped already, and nothing else limits a child
+#endif
 }
 
 bool can_limit_file_size() { return true; }
@@ -174,6 +203,7 @@ bool give_to_other_user(const std::string &name)
   return stat(name.c_str(), &st) == 0 && st.st_uid == other;
 }
 
+#ifdef __linux__
 namespace {
 
 // From now on a write of `bytes` or more ends this process before it writes anything, and no handler
@@ -226,6 +256,10 @@ bool has_unnamed_files(const std::string &dir)
   return false;
 #endif
 }
+#else
+bool can_kill_at_write() { return false; }
+bool has_unnamed_files(const std::string &) { return false; }
+#endif
 
 RunResult run_program(const std::string &exe, const std::vector<std::string> &args, const RunOptions &opt)
 {
@@ -250,15 +284,19 @@ RunResult run_program(const std::string &exe, const std::vector<std::string> &ar
       size_t eq = e.find('=');
       if (eq != std::string::npos) setenv(e.substr(0, eq).c_str(), e.substr(eq + 1).c_str(), 1);
     }
+#ifdef __linux__
     if (opt.address_space_limit_kb > 0) {
       rlimit rl = { (rlim_t)opt.address_space_limit_kb * 1024, (rlim_t)opt.address_space_limit_kb * 1024 };
       setrlimit(RLIMIT_AS, &rl);
     }
+#endif
     if (opt.file_size_limit_kb > 0) {
       rlimit rl = { (rlim_t)opt.file_size_limit_kb * 1024, (rlim_t)opt.file_size_limit_kb * 1024 };
       setrlimit(RLIMIT_FSIZE, &rl);
     }
+#ifdef __linux__
     if (opt.kill_at_write_kb > 0 && !kill_at_write((unsigned long)opt.kill_at_write_kb * 1024)) _exit(127);
+#endif
     execv(exe.c_str(), argv.data());
     _exit(127);
   }
@@ -412,10 +450,15 @@ int check_hardening(std::string &detail)
     detail = "core dumps are not switched off (RLIMIT_CORE)";
     return 1;
   }
+#ifdef __APPLE__
+  detail = "RLIMIT_CORE is 0; whether PT_DENY_ATTACH is set cannot be read back";
+  return 0;
+#else
   if (prctl(PR_GET_DUMPABLE) != 0) {
     detail = "the process is still dumpable (PR_SET_DUMPABLE)";
     return 1;
   }
   detail = "RLIMIT_CORE is 0 and the process is not dumpable";
   return 0;
+#endif
 }

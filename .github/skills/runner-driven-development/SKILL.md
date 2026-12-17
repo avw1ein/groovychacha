@@ -1,22 +1,22 @@
 ---
 name: runner-driven-development
-description: Push to GitHub and start, watch and read runs of the GroovyChaCha workflows (build, constant-time, unicode, release) on their Linux and Windows runners (x86-64 and arm64). Use before any git push, any tag, any run of a workflow in .github/workflows (a push that starts build.yml, a release dry run or a release), when editing a workflow, when Windows code has to be verified, or when a run fails. Gives the split between the model that writes the code and the runner monitor (a subagent on a small model such as Claude Haiku that alone pushes, starts and watches runs and reports the result), the cost rules, the brief, the rules and commands of the monitor, and which documents to update.
+description: Push to GitHub and start, watch and read runs of the GroovyChaCha workflows (build, constant-time, unicode, release) on their Linux, macOS and Windows runners (x86-64 and arm64). Use before any git push, any tag, any run of a workflow in .github/workflows (a push that starts build.yml, a release dry run or a release), when editing a workflow, when macOS or Windows code has to be verified, or when a run fails. Gives the split between the model that writes the code and the runner monitor (a subagent on a small model such as Claude Haiku that alone pushes, starts and watches runs and reports the result), the cost rules, the brief, the rules and commands of the monitor, and which documents to update.
 ---
 
 # Working with the runners
 
-GroovyChaCha has four workflows, on Linux and Windows runners of both architectures, with pinned labels:
+GroovyChaCha has four workflows, on Linux, macOS and Windows runners of both architectures, with pinned labels:
 
 | Workflow | Starts on | Jobs | Runners |
 |---|---|---|---|
-| [build.yml](../../workflows/build.yml) | every push and pull request; by hand | 15: Linux gcc and clang, arm64, static (2), portable ChaCha20, sanitizers, Windows MSVC (x86-64, arm64), MinGW, interop (5 runners, 5 x 5 builds) | `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025-vs2026`, `windows-11-arm` |
-| [constant-time.yml](../../workflows/constant-time.yml) | a push or pull request that changes the code it checks; by hand | 16: Valgrind (2 architectures x 2 compilers x 3 levels), timing (4) | the same four |
+| [build.yml](../../workflows/build.yml) | every push and pull request; by hand | 22: Linux gcc and clang, arm64, static (2), portable ChaCha20, sanitizers (Linux, macOS arm64), macOS (arm64 and Intel, each `ci` and `universal`), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds) | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [constant-time.yml](../../workflows/constant-time.yml) | a push or pull request that changes the code it checks; by hand | 18: Valgrind (2 architectures x 2 compilers x 3 levels, Linux), timing (6) | the same six |
 | [unicode.yml](../../workflows/unicode.yml) | a push or pull request that changes the text code or its tables; by hand | 1 | `ubuntu-24.04` |
-| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | build (4), interop (4), attest (4), publish | `ubuntu-22.04`, `ubuntu-22.04-arm`, `windows-2025-vs2026`, `windows-11-arm` |
+| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | build (5), interop (6: the universal macOS binary on both Macs), attest (5), publish | `ubuntu-22.04`, `ubuntu-22.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 
-There is no macOS runner: GitHub's macOS runners are too slow and too scarce. Windows code runs only on the
-Windows runners; on the local machine the preset `mingw-x86_64` compiles and links it, and that is all. Every
-other check runs on the local machine first: [TESTING.md](../../../TESTING.md) section 1 has the list,
+macOS code runs and compiles only on the macOS runners: the local machine has no macOS SDK. Windows code
+runs only on the Windows runners; on the local machine the preset `mingw-x86_64` compiles and links it, and
+that is all. Every other check runs on the local machine first: [TESTING.md](../../../TESTING.md) section 1 has the list,
 `tools/check_local.sh` runs it in parallel, and it passes before anything goes to a runner. The release
 itself is the make-release skill ([../make-release/SKILL.md](../make-release/SKILL.md)).
 
@@ -45,16 +45,20 @@ the same rule. Keep the two in step.
 - A push or a run happens only when the owner has asked for it: a push of a branch or of `main` (which
   starts `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files), a dry run of
   the release workflow, or a release.
-- One push for one batch. Every push costs the 15 jobs of `build.yml`, six of them on Windows, and up to
-  16 more of `constant-time.yml`: the local check list (`tools/check_local.sh`) passes first, and code, tests
+- One push for one batch. Every push costs the 22 jobs of `build.yml`, seven of them on macOS and six on
+  Windows, and up to 18 more of `constant-time.yml`: the local check list (`tools/check_local.sh`) passes first, and code, tests
   and documents go in the same push. A second push is for a failure the report shows, not for a tidy-up.
-- Windows code that cannot be run locally goes up in a branch `port/<topic>` first, one change of the
-  platform layer at a time, compiled with the preset `mingw-x86_64` before the push.
+- Windows and macOS code that cannot be run locally goes up in a branch `port/<topic>` first, one change of
+  the platform layer at a time; Windows code is compiled with the preset `mingw-x86_64` before the push.
+  macOS code (`__APPLE__`) is first compiled on a runner, so keep it small and copy what SillyDES has
+  proven where it fits.
 - One run for one commit. A dry run is started once; a run that a tag starts can appear minutes after the
   push, and a run started by hand in that time is a second run of the same jobs.
 - A whole run is repeated only for a result that depends on the CPU or on timing (the residue scan, the
   vector code of ChaCha20 on the runner's CPU, the timing test).
-- Every hand-off has a time budget, and the monitor stops at it and reports what it has.
+- Every hand-off has a time budget, and the monitor stops at it and reports what it has. The macOS runners
+  are slow and scarce, and every run of `build.yml`, `constant-time.yml` and the release has macOS jobs:
+  give such a hand-off 90 minutes.
 
 ## The loop
 
@@ -64,7 +68,7 @@ the same rule. Keep the two in step.
    branch, the commit, what to do and the lines of the logs that matter. Then stop waiting.
 3. **Read the report once and fix forward** with one commit for what it shows. A test that passes on the
    local machine and fails on a runner is read in the log of the runner (`ok:`, `info:`, `skipped:`).
-   Which run to read: a test of Linux or Windows in `build.yml`; files that do not open on another system in
+   Which run to read: a test of Linux, macOS or Windows in `build.yml`; files that do not open on another system in
    its job `interop` (or that of `release.yml` for the release binaries); a branch or address that depends
    on a secret, or a timing, in `constant-time.yml`; the Unicode tables in `unicode.yml`. The release
    runners have no Valgrind, so `ct_valgrind` is not built there (TESTING.md section 7).
@@ -101,7 +105,8 @@ Time budget: <60> minutes from now. Follow the rules of the monitor. Change no f
    of a workflow for one commit. Watch every expected run to its end, one after the other.
 3. Wait with the loop below: one shell call of at most nine minutes that prints only what changed. Make
    no other call while it runs.
-4. **Runners that do not come.** The arm64 runners (`ubuntu-*-arm`, `windows-11-arm`) can be short, and GitHub cancels a job that no runner
+4. **Runners that do not come.** The arm64 runners (`ubuntu-*-arm`, `windows-11-arm`, and above all the
+   macOS runners `macos-26` and `macos-15-intel`) can be short, and GitHub cancels a job that no runner
    took after fifteen to seventeen minutes ("The job was not acquired by Runner of type hosted even after
    multiple attempts"). Together the two cases restart one run at most twice:
    - **The run waits.** When the loop reports `IDLE` (the run has had no job in progress for ten
@@ -170,11 +175,12 @@ gh run download <id> --dir <directory outside the working tree>               # 
 - Actions are pinned to commit hashes, with the version in a comment.
 - The labels are pinned, never `*-latest` for a build: `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
   release builds (the static binaries carry the glibc of Ubuntu 22.04), `ubuntu-24.04` and
-  `ubuntu-24.04-arm` for `build.yml`, `constant-time.yml` and `unicode.yml`, `windows-2025-vs2026` and
-  `windows-11-arm` for Windows, `ubuntu-latest` for the jobs of `release.yml` that build nothing. Never a
-  macOS runner.
-- The Linux builds are those of the local check list (the presets, Ninja, `ctest --parallel`); the Windows
-  builds are MSVC (`cmake -S . -B build -DGROOVYCHACHA_WERROR=ON`, `--config Release`) and, in `build.yml`, MinGW
+  `ubuntu-24.04-arm` for `build.yml`, `constant-time.yml` and `unicode.yml`, `macos-26` (arm64) and
+  `macos-15-intel` for macOS (never `macos-latest`), `windows-2025-vs2026` and `windows-11-arm` for Windows,
+  `ubuntu-latest` for the jobs of `release.yml` that build nothing.
+- The Linux builds are those of the local check list (the presets, Ninja, `ctest --parallel`); the macOS
+  builds are the presets `ci` and `universal` with Apple clang (Ninja from Homebrew when the image lacks
+  it); the Windows builds are MSVC (`cmake -S . -B build -DGROOVYCHACHA_WERROR=ON`, `--config Release`) and, in `build.yml`, MinGW
   in MSYS2 UCRT64. No other workflow is added without the owner.
 - A change to `release.yml` is tried with its dry run before the next tag; a change to the others with the
   run that their next push starts.

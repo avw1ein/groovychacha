@@ -4,7 +4,7 @@
 #
 # Writes a CycloneDX 1.5 SBOM (JSON) for a built groovychacha binary to stdout: the binary with its
 # SHA-256, the shared libraries it really loads, the Unicode data that is compiled in, and the compiler
-# that built it. Runs in bash on Linux and on Windows (Git Bash).
+# that built it. Runs in bash on Linux, on macOS (its bash 3.2 too) and on Windows (Git Bash).
 #   Linux (ELF):   the libraries that the binary names (readelf), found where its compiler finds them,
 #                  with their distribution package, version and SHA-256 where dpkg or rpm knows them,
 #                  or the archives of the C and C++ runtime for a static binary. Both ask the binary and
@@ -12,8 +12,11 @@
 #                  x86-64) is described as it is.
 #   Windows (PE):  the C and C++ runtime of the compiler, which is linked in, as one component with the
 #                  version of the compiler; the rest belongs to the system.
+#   macOS (Mach-O): the libraries that the binary names (otool -L), with their version; they live in
+#                  the shared cache of the system, so there is no file to hash. A universal file is
+#                  macos-universal, a file of one architecture macos-arm64 or macos-x86_64.
 #
-#   tools/gen_sbom.sh ./groovychacha > groovychacha.cdx.json        (or: cmake --build <dir> --target sbom, Linux)
+#   tools/gen_sbom.sh ./groovychacha > groovychacha.cdx.json        (or: cmake --build <dir> --target sbom, Linux and macOS)
 #
 # SOURCE_DATE_EPOCH, if set, fixes the timestamp. SBOM_COMPILER_NAME and SBOM_COMPILER_VERSION name
 # the compiler where it cannot be asked (MSVC); otherwise it is asked with --version. SBOM_PLATFORM
@@ -24,7 +27,11 @@ cd "$(dirname "$0")/.."
 [ -x "$BIN" ] || { echo "gen_sbom: $BIN is not built; build it first" >&2; exit 1; }
 
 esc() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
-sha() { sha256sum "$1" | cut -d' ' -f1; }
+if command -v sha256sum >/dev/null 2>&1; then
+  sha() { sha256sum "$1" | cut -d' ' -f1; }
+else
+  sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+fi
 
 VERSION=$(sed -n 's/^#define PACKAGE_VERSION "\(.*\)"/\1/p' src/version.h)
 FORMAT=$(sed -n 's/^#define FORMAT_NAME "GroovyChaCha \(.*\)"/\1/p' src/version.h)
@@ -35,7 +42,7 @@ COMMIT=$(git rev-parse HEAD 2>/dev/null || true)
 DIRTY=false
 if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then DIRTY=true; fi
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
-  STAMP=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
+  STAMP=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
 else
   STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 fi
@@ -48,7 +55,16 @@ DISTRO_ID=${DISTRO_ID:-linux}
 DISTRO_VER=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr -d '"' || true)
 # The bytes at offset $2, $3 of them, as one little-endian number.
 le() { local v=0 i; local b=($(od -An -tu1 -j "$2" -N "$3" "$1")); for ((i = ${#b[@]} - 1; i >= 0; i--)); do v=$((v * 256 + b[i])); done; echo "$v"; }
-if [ "$(od -An -c -N2 "$BIN" | tr -d ' ')" = MZ ]; then
+MAGIC=$(od -An -tx1 -N4 "$BIN" | tr -d ' \n')
+if [ "$MAGIC" = cffaedfe ] || [ "$MAGIC" = cafebabe ]; then
+  KIND=macho
+  case "$(lipo -archs "$BIN" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')" in
+    "arm64 x86_64") PLATFORM=macos-universal ;;
+    arm64) PLATFORM=macos-arm64 ;;
+    x86_64) PLATFORM=macos-x86_64 ;;
+    *) echo "gen_sbom: $BIN is neither x86-64 nor arm64" >&2; exit 1 ;;
+  esac
+elif [ "$(od -An -c -N2 "$BIN" | tr -d ' ')" = MZ ]; then
   KIND=pe
   case "$(le "$BIN" $(( $(le "$BIN" 60 4) + 4 )) 2)" in
     34404) PLATFORM=windows-x86_64 ;;  # 0x8664
@@ -99,8 +115,8 @@ PROPS=""
 # Windows: the binary loads libraries of the system only; the runtime of the compiler is inside it
 # (MSVC: /MT, with the Universal C Runtime of the Windows SDK; MinGW: -static).
 LIBS=""
-if [ "$KIND" = pe ]; then
-  PROPS+='{ "name": "linking", "value": "static runtime" },'
+if [ "$KIND" = pe ] || [ "$KIND" = macho ]; then
+  [ "$KIND" = pe ] && PROPS+='{ "name": "linking", "value": "static runtime" },'
 elif ! readelf -lW "$BIN" | grep -q "INTERP"; then
   LIBDESC="Linked statically into the binary"
   LIBS=""
@@ -118,7 +134,7 @@ fi
 
 # One component per package (a package may own several loaded files); a file no package manager
 # knows becomes a component of its own.
-declare -A pkgmeta pkgfiles
+[ "$KIND" = elf ] && declare -A pkgmeta pkgfiles  # not in the bash 3.2 of macOS, which has no LIBS
 order=()
 for f in $LIBS; do
   name=$(basename "$f")
@@ -156,6 +172,31 @@ if [ "$KIND" = pe ]; then
   comp+=",
 $entry"
   deps+=", \"lib:compiler-runtime\""
+fi
+if [ "$KIND" = macho ]; then
+  # One component per library, from "<path> (compatibility version X, current version Y)". Library
+  # lines start with a tab; a universal file lists them once per architecture.
+  while IFS= read -r line; do
+    case "$line" in $'\t'*) ;; *) continue ;; esac
+    path=${line%% (*}
+    path=${path#"${path%%[![:space:]]*}"}
+    ver=${line##*current version }
+    ver=${ver%)}
+    [ -n "$path" ] || continue
+    ref="lib:$path"
+    case "$deps" in *"\"$(esc "$ref")\""*) continue ;; esac
+    entry="    {
+      \"bom-ref\": \"$(esc "$ref")\",
+      \"type\": \"library\",
+      \"name\": \"$(esc "$(basename "$path")")\",
+      \"version\": \"$(esc "$ver")\",
+      \"description\": \"Loaded dynamically at run time; part of macOS\",
+      \"properties\": [ { \"name\": \"path\", \"value\": \"$(esc "$path")\" } ]
+    }"
+    comp+=",
+$entry"
+    deps+=", \"$(esc "$ref")\""
+  done < <(otool -L "$BIN")
 fi
 for key in ${order[@]+"${order[@]}"}; do
   IFS='|' read -r kind pname pver parch <<<"$key"
@@ -204,7 +245,7 @@ cat <<EOF
       "type": "application",
       "name": "GroovyChaCha",
       "version": "$VERSION",
-      "description": "Command line file encryption for Linux and Windows on x86-64 and arm64: ChaCha20 on 256-bit blocks with a 256-bit tweak per block as the ChaCha20 key of the block, a 256-bit key, HMAC-SHA-256 authentication, Argon2i or Argon2id phrase derivation. ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2 and CRC-32 are implemented in this repository from their standards; no cryptographic library is linked.",
+      "description": "Command line file encryption for Linux, macOS and Windows on x86-64 and arm64: ChaCha20 on 256-bit blocks with a 256-bit tweak per block as the ChaCha20 key of the block, a 256-bit key, HMAC-SHA-256 authentication, Argon2i or Argon2id phrase derivation. ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2 and CRC-32 are implemented in this repository from their standards; no cryptographic library is linked.",
       "author": "Andy van Wezel",
       "licenses": [ { "license": { "id": "MIT" } } ],
       "purl": "pkg:github/avw1ein/groovychacha@$VERSION",

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# Builds and tests on every push and pull request, and by hand, on Linux and Windows runners of both
-# architectures, and checks that the files made by each build open with every other build. Nothing is
-# installed beyond Ninja on Linux (when the image lacks it) and MSYS2 for the MinGW job: the program
+# Builds and tests on every push and pull request, and by hand, on Linux, macOS and Windows runners of
+# both architectures, and checks that the files made by each build open with every other build. Nothing
+# is installed beyond Ninja on Linux and macOS (when the image lacks it) and MSYS2 for the MinGW job: the program
 # needs a C++ compiler, CMake and the system headers. The runner labels are pinned (TESTING.md
 # section 7); the local checks come first (TESTING.md section 1).
 
@@ -113,13 +113,60 @@ jobs:
   # AddressSanitizer and UndefinedBehaviorSanitizer. The end-to-end test runs without its residue scan
   # (a preloaded scanner does not go with the sanitizer's allocator) and without the memory limit.
   sanitize:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - if: runner.os == 'Linux'
+        run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+      - if: runner.os == 'macOS'
+        run: command -v ninja > /dev/null || brew install ninja
       - run: cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON
       - run: cmake --build build/sanitize
       - run: ctest --test-dir build/sanitize --output-on-failure -V --parallel 4
+
+  # macOS on both architectures with Apple clang: one architecture (ci) and the universal binary of the
+  # release (universal). A universal binary runs its own slice on each runner, so both slices are tested
+  # natively; the signature and the hardened runtime are checked by ctest (the test hardening).
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: macos-arm64, os: macos-26, preset: ci }
+          - { label: macos-arm64, os: macos-26, preset: universal }
+          - { label: macos-x64, os: macos-15-intel, preset: ci }
+          - { label: macos-x64, os: macos-15-intel, preset: universal }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || brew install ninja
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }} --parallel 4
+      - name: Architectures and signature
+        run: |
+          lipo -archs build/${{ matrix.preset }}/groovychacha
+          codesign -dvv build/${{ matrix.preset }}/groovychacha
+          codesign -d --entitlements - build/${{ matrix.preset }}/groovychacha
+      - name: Files for the other systems (interop)
+        if: matrix.preset == 'ci'
+        run: build/ci/test_e2e build/ci/groovychacha . --interop-make interop ${{ matrix.label }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'ci'
+        with:
+          name: interop-${{ matrix.label }}
+          path: interop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'ci'
+        with:
+          name: bin-${{ matrix.label }}
+          path: |
+            build/ci/groovychacha
+            build/ci/test_e2e
 
   # Windows with the Microsoft compiler, x86-64 and arm64: the build of the release.
   windows-msvc:
@@ -185,13 +232,15 @@ jobs:
   # phrase and a non-ASCII phrase (also typed another way), and on Windows also made through
   # PowerShell and cmd.exe (TESTING.md section 6).
   interop:
-    needs: [cmake, linux-arm64, windows-msvc, windows-mingw]
+    needs: [cmake, linux-arm64, macos, windows-msvc, windows-mingw]
     strategy:
       fail-fast: false
       matrix:
         include:
           - { label: linux-x64, os: ubuntu-24.04 }
           - { label: linux-arm64, os: ubuntu-24.04-arm }
+          - { label: macos-arm64, os: macos-26 }
+          - { label: macos-x64, os: macos-15-intel }
           - { label: windows-msvc, os: windows-2025-vs2026 }
           - { label: windows-mingw, os: windows-2025-vs2026 }
           - { label: windows-arm64, os: windows-11-arm }
@@ -215,4 +264,4 @@ jobs:
           [ -f "$exe.exe" ] && exe="$exe.exe"
           chmod +x bin/* 2>/dev/null || true
           ls interop
-          bin/test_e2e* "$exe" . --interop-check interop linux-x64,linux-arm64,windows-msvc,windows-mingw,windows-arm64
+          bin/test_e2e* "$exe" . --interop-check interop linux-x64,linux-arm64,macos-arm64,macos-x64,windows-msvc,windows-mingw,windows-arm64

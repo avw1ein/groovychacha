@@ -52,6 +52,11 @@
 #include <malloc.h>
 #include <windows.h>
 #define SCAN_ALLOCA _alloca
+#elif defined(__APPLE__)
+#include <alloca.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#define SCAN_ALLOCA alloca
 #else
 #include <alloca.h>
 #define SCAN_ALLOCA alloca
@@ -81,7 +86,7 @@ class Regions {
   bool next(uintptr_t *lo, uintptr_t *hi, char *desc, size_t desc_len);
 
  private:
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
   uintptr_t at;
 #else
   FILE *maps;
@@ -109,6 +114,31 @@ bool Regions::next(uintptr_t *lo, uintptr_t *hi, char *desc, size_t desc_len)
     if (end <= base) break;
   }
   return false;
+}
+
+#elif defined(__APPLE__)
+
+Regions::Regions() : at(0) {}
+Regions::~Regions() {}
+
+bool Regions::next(uintptr_t *lo, uintptr_t *hi, char *desc, size_t desc_len)
+{
+  for (;;) {
+    mach_vm_address_t addr = at;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    if (mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object) != KERN_SUCCESS)
+      return false;
+    at = (uintptr_t)(addr + size);
+    if ((info.protection & VM_PROT_READ) && (info.protection & VM_PROT_WRITE)) {
+      *lo = (uintptr_t)addr;
+      *hi = (uintptr_t)(addr + size);
+      snprintf(desc, desc_len, "%p-%p protection %x max %x", (void *)*lo, (void *)*hi, (unsigned)info.protection, (unsigned)info.max_protection);
+      return true;
+    }
+  }
 }
 
 #else

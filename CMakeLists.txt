@@ -9,12 +9,19 @@ project(GroovyChaCha LANGUAGES CXX)
 option(GROOVYCHACHA_BIG_ENDIAN_TEST "Test build for Linux on s390x, a big-endian CPU, under QEMU user mode (the preset s390x): the program, the unit tests and the interop test against a little-endian build only. Not a target of a release" OFF)
 set(GROOVYCHACHA_INTEROP_PEER "" CACHE PATH "With GROOVYCHACHA_BIG_ENDIAN_TEST: the build directory of a little-endian build (build/ci) whose program the interop test exchanges files with")
 
-# Linux or Windows, on x86-64 or arm64. The architecture is asked of the compiler, not of
+# Linux, macOS or Windows, on x86-64 or arm64. The architecture is asked of the compiler, not of
 # CMAKE_SYSTEM_PROCESSOR, which names the machine of the build; an arm64 build on x86-64 is a cross
-# build (the preset arm64).
+# build (the preset arm64). A universal macOS build (the preset universal) compiles every file for
+# both architectures, so it targets both.
 include(CheckCXXSourceCompiles)
-check_cxx_source_compiles("#if !defined(__x86_64__) && !defined(_M_X64)\n#error not x86-64\n#endif\nint main() { return 0; }" GROOVYCHACHA_TARGET_X86_64)
-check_cxx_source_compiles("#if !defined(__aarch64__) && !defined(_M_ARM64)\n#error not arm64\n#endif\nint main() { return 0; }" GROOVYCHACHA_TARGET_ARM64)
+list(LENGTH CMAKE_OSX_ARCHITECTURES groovychacha_osx_archs)
+if(APPLE AND groovychacha_osx_archs GREATER 1)
+  set(GROOVYCHACHA_TARGET_X86_64 ON)
+  set(GROOVYCHACHA_TARGET_ARM64 ON)
+else()
+  check_cxx_source_compiles("#if !defined(__x86_64__) && !defined(_M_X64)\n#error not x86-64\n#endif\nint main() { return 0; }" GROOVYCHACHA_TARGET_X86_64)
+  check_cxx_source_compiles("#if !defined(__aarch64__) && !defined(_M_ARM64)\n#error not arm64\n#endif\nint main() { return 0; }" GROOVYCHACHA_TARGET_ARM64)
+endif()
 if(GROOVYCHACHA_BIG_ENDIAN_TEST)
   check_cxx_source_compiles("#ifndef __s390x__\n#error not s390x\n#endif\nint main() { return 0; }" GROOVYCHACHA_TARGET_S390X)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT GROOVYCHACHA_TARGET_S390X)
@@ -23,8 +30,8 @@ if(GROOVYCHACHA_BIG_ENDIAN_TEST)
   if(NOT GROOVYCHACHA_INTEROP_PEER)
     message(FATAL_ERROR "GROOVYCHACHA_BIG_ENDIAN_TEST needs GROOVYCHACHA_INTEROP_PEER, the build directory of a little-endian build")
   endif()
-elseif(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) OR NOT (GROOVYCHACHA_TARGET_X86_64 OR GROOVYCHACHA_TARGET_ARM64))
-  message(FATAL_ERROR "GroovyChaCha builds for Linux and Windows on x86-64 and arm64 only")
+elseif(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR WIN32) OR NOT (GROOVYCHACHA_TARGET_X86_64 OR GROOVYCHACHA_TARGET_ARM64))
+  message(FATAL_ERROR "GroovyChaCha builds for Linux, macOS and Windows on x86-64 and arm64 only")
 endif()
 
 set(CMAKE_CXX_STANDARD 11)
@@ -42,12 +49,14 @@ set(GROOVYCHACHA_OPT_LEVEL "2" CACHE STRING "Optimisation level (-O<level>) of t
 option(GROOVYCHACHA_TIMING_TESTS "Add the statistical timing test ct_timing (takes seconds and is sensitive to a busy machine)" OFF)
 set(GROOVYCHACHA_TIMING_SCALE "1" CACHE STRING "Sample multiplier of ct_timing; 10 for a long run")
 option(GROOVYCHACHA_STATIC "Linux: link the program statically (a static PIE: no library of the system is needed at run time). The tests that need the dynamic loader (the preloaded residue scan) are left out" OFF)
+option(GROOVYCHACHA_CODESIGN "macOS: sign the program with the hardened runtime and without entitlements (STRUCTURE.md section 12)" ON)
+set(GROOVYCHACHA_CODESIGN_IDENTITY "-" CACHE STRING "macOS: the codesign identity; - is an ad hoc signature, a Developer ID name signs for distribution")
 option(GROOVYCHACHA_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC and Clang)" OFF)
 option(GROOVYCHACHA_SIMD "Build the vector code of ChaCha20 (AVX2 on x86-64, NEON on arm64), which the program uses where the CPU can run it; OFF builds the portable ChaCha20 only" ON)
 set(GROOVYCHACHA_REGENERATE_UNICODE "" CACHE PATH
     "Directory with the Unicode data files of the pinned version (tools/fetch_ucd.sh fills it); adds the targets regenerate_unicode and check_unicode and the test unicode_check")
 
-# GCC or Clang on Linux; MSVC on Windows (the release), and MinGW-w64 GCC for the compile check of the
+# GCC or Clang on Linux, Apple clang on macOS; MSVC on Windows (the release), and MinGW-w64 GCC for the compile check of the
 # Windows code on Linux (the preset mingw-x86_64). -O2 (not -O3), and no -DNDEBUG.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
   set(CMAKE_CXX_FLAGS_RELEASE "-O${GROOVYCHACHA_OPT_LEVEL}")
@@ -70,7 +79,7 @@ else()
   message(FATAL_ERROR "GroovyChaCha builds with GCC or Clang, or with MSVC on Windows")
 endif()
 if(GROOVYCHACHA_STATIC AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  message(FATAL_ERROR "GROOVYCHACHA_STATIC is for Linux (Windows builds link their runtime statically already)")
+  message(FATAL_ERROR "GROOVYCHACHA_STATIC is for Linux (Windows builds link their runtime statically already; macOS has no static executables)")
 endif()
 if(GROOVYCHACHA_BIG_ENDIAN_TEST)
   set(GROOVYCHACHA_SIMD OFF CACHE BOOL "" FORCE)
@@ -105,14 +114,19 @@ set(GROOVYCHACHA_CORE_SOURCES
 # The vector code of ChaCha20: one file per architecture. AVX2 is not in the x86-64 baseline, so its
 # compiler flag goes on that file only, so that no other code can come to hold an AVX2 instruction;
 # whether it is used is decided when the program runs (cpu_has_avx2 in the platform layer). NEON is in
-# the arm64 baseline. Microsoft's compiler takes the AVX2 intrinsics without a flag.
+# the arm64 baseline. Microsoft's compiler takes the AVX2 intrinsics without a flag. A universal macOS
+# build gets both files (each is empty for the architecture that is not its own) and the AVX2 flag for
+# the x86-64 half only.
 if(GROOVYCHACHA_SIMD)
   if(GROOVYCHACHA_TARGET_X86_64)
     list(APPEND GROOVYCHACHA_CORE_SOURCES src/chacha20_x86.cpp)
-    if(NOT MSVC)
+    if(APPLE)
+      set_source_files_properties(src/chacha20_x86.cpp PROPERTIES COMPILE_OPTIONS "-Xarch_x86_64;-mavx2")
+    elseif(NOT MSVC)
       set_source_files_properties(src/chacha20_x86.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
     endif()
-  elseif(GROOVYCHACHA_TARGET_ARM64)
+  endif()
+  if(GROOVYCHACHA_TARGET_ARM64)
     list(APPEND GROOVYCHACHA_CORE_SOURCES src/chacha20_arm.cpp)
   endif()
   set_source_files_properties(src/chacha20.cpp PROPERTIES COMPILE_DEFINITIONS GROOVYCHACHA_SIMD)
@@ -137,6 +151,23 @@ if(GROOVYCHACHA_STATIC)
     target_link_libraries(${target} PRIVATE -static-pie)
   endfunction()
   groovychacha_make_static(groovychacha)
+endif()
+if(APPLE AND GROOVYCHACHA_CODESIGN)
+  find_program(GROOVYCHACHA_CODESIGN_TOOL codesign)
+  if(NOT GROOVYCHACHA_CODESIGN_TOOL)
+    message(FATAL_ERROR "codesign not found (GROOVYCHACHA_CODESIGN=OFF builds without signing)")
+  endif()
+  # The hardened runtime is what refuses a debugger and injected code to a process that is not
+  # signed to allow it; no --entitlements, so no get-task-allow either. An ad hoc signature carries
+  # the flag as well; a real identity adds the secure timestamp that notarization asks for.
+  set(groovychacha_sign_args --force --options runtime --sign "${GROOVYCHACHA_CODESIGN_IDENTITY}")
+  if(NOT GROOVYCHACHA_CODESIGN_IDENTITY STREQUAL "-")
+    list(APPEND groovychacha_sign_args --timestamp)
+  endif()
+  add_custom_command(TARGET groovychacha POST_BUILD
+    COMMAND ${GROOVYCHACHA_CODESIGN_TOOL} ${groovychacha_sign_args} $<TARGET_FILE:groovychacha>
+    COMMENT "Signing groovychacha (hardened runtime)"
+    VERBATIM)
 endif()
 install(TARGETS groovychacha RUNTIME DESTINATION bin)
 install(FILES README.md LICENSE LICENSE.Unicode DESTINATION share/doc/groovychacha)
@@ -172,9 +203,9 @@ if(GROOVYCHACHA_REGENERATE_UNICODE)
 endif()
 
 # CycloneDX SBOM of the binary just built; it holds the binary's hash, so it is generated, not committed.
-# Linux; on Windows the release workflow calls tools/gen_sbom.sh itself.
+# Linux and macOS; on Windows the release workflow calls tools/gen_sbom.sh itself.
 find_program(GROOVYCHACHA_BASH bash)
-if(GROOVYCHACHA_BASH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GROOVYCHACHA_BIG_ENDIAN_TEST)
+if(GROOVYCHACHA_BASH AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND NOT GROOVYCHACHA_BIG_ENDIAN_TEST)
   add_custom_target(sbom
     COMMAND ${CMAKE_COMMAND} -DTOOL=${GROOVYCHACHA_BASH} -DCXX=${CMAKE_CXX_COMPILER}
             "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_sbom.sh$<SEMICOLON>$<TARGET_FILE:groovychacha>"
@@ -215,6 +246,7 @@ elseif(GROOVYCHACHA_BUILD_TESTS)
   if(GROOVYCHACHA_HARDEN)
     add_test(NAME hardening
       COMMAND ${CMAKE_COMMAND} -DBINARY=$<TARGET_FILE:groovychacha> -DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID} -DSTATIC=${GROOVYCHACHA_STATIC}
+              "-DARCHS=${CMAKE_OSX_ARCHITECTURES}" -DSIGNED=${GROOVYCHACHA_CODESIGN}
               -DBTI=${GROOVYCHACHA_BTI} -DREADELF=${CMAKE_READELF} -DOBJDUMP=${CMAKE_OBJDUMP}
               -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_hardening.cmake)
   endif()

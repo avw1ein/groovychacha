@@ -24,6 +24,15 @@
       }
     },
     {
+      "name": "universal",
+      "displayName": "macOS universal binary (arm64 and x86_64), as released; each slice runs its tests on a Mac of its architecture",
+      "inherits": "ci",
+      "cacheVariables": {
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
+      }
+    },
+    {
       "name": "debug",
       "displayName": "Debug",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -66,6 +75,10 @@
       "configurePreset": "ci"
     },
     {
+      "name": "universal",
+      "configurePreset": "universal"
+    },
+    {
       "name": "debug",
       "configurePreset": "debug"
     },
@@ -94,6 +107,14 @@
     {
       "name": "ci",
       "configurePreset": "ci",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      }
+    },
+    {
+      "name": "universal",
+      "configurePreset": "universal",
       "output": {
         "outputOnFailure": true,
         "verbosity": "verbose"

@@ -5,7 +5,7 @@
 #   valgrind: secrets marked as uninitialised for Memcheck; any branch or address that depends on
 #             them fails (x86-64 and arm64, gcc and clang, -O0, -O2 and -O3), and a control that
 #             leaks on purpose must be caught. The disassembly gate (ct_branches) runs with it.
-#   timing:   a statistical test (Welch's t) on Linux and Windows, x86-64 and arm64.
+#   timing:   a statistical test (Welch's t) on Linux, macOS and Windows, x86-64 and arm64.
 # What this proves and what not is in ANALYSIS.md. The same checks run locally first
 # (tools/check_local.sh, TESTING.md section 1).
 
@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025-vs2026, windows-11-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-2025-vs2026, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -30,7 +30,7 @@ The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attack
 
 GroovyChaCha gives you a way to protect your data, whether you keep it at home or send it throughout the world. The program provides two sorts of output, High-ASCII and Low-ASCII. You can use the first for security at home. The second one is aimed at e-mail.
 
-It runs on Linux and on Windows, each on x86-64 and arm64, and a file made on one of them opens on every other, with a key file or with a phrase typed in any language: the same phrase gives the same keys on every system. There is no macOS build. Section 1 shows how to get it or build it.
+It runs on Linux, macOS and Windows, each on x86-64 and arm64, and a file made on one of them opens on every other, with a key file or with a phrase typed in any language: the same phrase gives the same keys on every system. Section 1 shows how to get it or build it.
 
 The program reads and writes one file format, format 1.0.0. It is built on ChaCha20, the stream cipher of RFC 8439: one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, under a 256-bit key, and authenticated with HMAC-SHA-256. See section 2 for the reasoning behind these choices.
 
@@ -46,7 +46,7 @@ Features:
 - Key phrase (Argon2i, or Argon2id on request, 2 GiB of memory, salted) or key file.
 - One phrase gives the same keys on every system, however it is typed (Unicode NFKC).
 - Constant-time ChaCha20: only additions, XORs and fixed rotations, no key- or data-dependent memory access or branch. The same holds for the phrase on its way to the key derivation.
-- Linux and Windows on x86-64 and arm64, one file format: files made on one open on every other.
+- Linux, macOS and Windows on x86-64 and arm64, one file format: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
 - Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 41 MB/s (section 2.5).
@@ -55,11 +55,11 @@ Features:
 
 ## 1. Quick start
 
-GroovyChaCha has no dependencies. It needs only a C++11 compiler and CMake; it uses nothing beyond the C++ standard library and the system headers. It is for 64-bit Linux and Windows on x86-64 and arm64.
+GroovyChaCha has no dependencies. It needs only a C++11 compiler and CMake; it uses nothing beyond the C++ standard library and the system headers. It is for 64-bit Linux, macOS (11 or later) and Windows on x86-64 and arm64.
 
 ### Get the program
 
-**Download.** The [releases](https://github.com/avw1ein/groovychacha/releases) carry a binary for each system, `groovychacha-X.Y.Z-linux-x86_64`, `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-windows-x86_64.exe` and `groovychacha-X.Y.Z-windows-arm64.exe`, with `SHA256SUMS`, an SBOM and two attestations for each. The Linux binaries are static: they run on any 64-bit Linux, whatever its C library; make one executable (`chmod +x`) and copy it to a directory in your `PATH` as `groovychacha`. The Windows binaries run on Windows 10 and 11 and carry their C++ runtime, so they need nothing else; copy one to a folder in your `PATH` as `groovychacha.exe` and run it from PowerShell, Windows Terminal or `cmd.exe`. No binary is signed with a key of its own, and the Windows binaries carry no Authenticode signature, so SmartScreen may warn about a downloaded copy; [SECURITY.md](SECURITY.md) says how to check a download. Or build it yourself.
+**Download.** The [releases](https://github.com/avw1ein/groovychacha/releases) carry a binary for each system, `groovychacha-X.Y.Z-linux-x86_64`, `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-macos-universal`, `groovychacha-X.Y.Z-windows-x86_64.exe` and `groovychacha-X.Y.Z-windows-arm64.exe`, with `SHA256SUMS`, an SBOM and two attestations for each. The Linux binaries are static: they run on any 64-bit Linux, whatever its C library; make one executable (`chmod +x`) and copy it to a directory in your `PATH` as `groovychacha`. The macOS binary is one file for Apple silicon and Intel Macs with macOS 11 or later, signed ad hoc with the hardened runtime and not notarized: make it executable, copy it to a directory in your `PATH` as `groovychacha`, and since Gatekeeper refuses a downloaded copy that is not notarized, remove the quarantine mark once you have checked it (`xattr -d com.apple.quarantine groovychacha`). The Windows binaries run on Windows 10 and 11 and carry their C++ runtime, so they need nothing else; copy one to a folder in your `PATH` as `groovychacha.exe` and run it from PowerShell, Windows Terminal or `cmd.exe`. No binary is signed with a key of its own, the Windows binaries carry no Authenticode signature and the macOS binary is not notarized, so SmartScreen and Gatekeeper may warn about a downloaded copy; [SECURITY.md](SECURITY.md) says how to check a download. Or build it yourself.
 
 **Build.** The repository is public: clone it (`git clone https://github.com/avw1ein/groovychacha.git`) and build the program from source. The steps are three: configure, build, test (the tests need 2 GiB of free memory).
 
@@ -85,6 +85,21 @@ ctest --preset arm64
 
 The program is `build/arm64/groovychacha`. The test preset sets `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu`; to run the cross-built program yourself under QEMU, set it too.
 
+*macOS*
+
+On a Mac the build needs Apple clang (the Command Line Tools) and CMake; the presets use Ninja:
+
+```sh
+xcode-select --install                 # Apple clang, once
+brew install cmake ninja               # or the installers from cmake.org and ninja-build.org
+cmake --preset ci                      # for this Mac only
+cmake --preset universal               # instead: one file for Apple silicon and Intel (macOS 11 or later)
+cmake --build --preset ci              # or: --preset universal
+ctest --preset ci                      # or: --preset universal
+```
+
+The program is `build/ci/groovychacha` (or `build/universal/groovychacha`), signed ad hoc with the hardened runtime as part of the build; `-DGROOVYCHACHA_CODESIGN_IDENTITY="Developer ID Application: ..."` signs it with a certificate of your own instead, and `-DGROOVYCHACHA_CODESIGN=OFF` leaves it unsigned. A universal program runs the slice of the Mac it is on, so `ctest` tests that slice.
+
 *Windows*
 
 On Windows the build needs Visual Studio (2022 or later, with the C++ workload) or its Build Tools, and CMake; run the commands in a Developer PowerShell or Developer Command Prompt (`ctest` needs 2 GiB of free memory as well):
@@ -103,7 +118,7 @@ The build holds two implementations of ChaCha20: portable code for every CPU, an
 
 **Verifying a build.** `cmake --build --preset ci --target sbom` writes `build/ci/groovychacha.cdx.json`, a CycloneDX SBOM of the program with its SHA-256; [SECURITY.md](SECURITY.md) says more, and how to verify a download.
 
-**Systems and tests.** The tests run locally first: the unit tests, the end-to-end tests with the real program (a phrase typed into a terminal included), a search of the exited process's memory for secrets, and a check that files made by the x86-64 build, the arm64 build and a big-endian s390x build open in the others. The arm64 and s390x builds are tested under QEMU user mode unless they are built on such a machine, and the Windows code is compiled and linked. GitHub's Linux and Windows runners, x86-64 and arm64, then run the tests natively on every push, the Windows ones with a phrase typed into a console and piped by PowerShell and `cmd.exe`, and open the files of every build with every other; the release binaries are built and tested there. There is no macOS build: GitHub's macOS runners are too slow and too scarce. What depends on your setup (your terminal, your shell profile, a machine with less than 2 GiB free) is not covered. [TESTING.md](TESTING.md) says what is tested and what is not.
+**Systems and tests.** The tests run locally first: the unit tests, the end-to-end tests with the real program (a phrase typed into a terminal included), a search of the exited process's memory for secrets, and a check that files made by the x86-64 build, the arm64 build and a big-endian s390x build open in the others. The arm64 and s390x builds are tested under QEMU user mode unless they are built on such a machine, and the Windows code is compiled and linked. GitHub's Linux, macOS and Windows runners, x86-64 and arm64, then run the tests natively on every push, the Windows ones with a phrase typed into a console and piped by PowerShell and `cmd.exe`, and open the files of every build with every other; the release binaries are built and tested there. The macOS code is compiled and run on those runners only. What depends on your setup (your terminal, your shell profile, a machine with less than 2 GiB free) is not covered. [TESTING.md](TESTING.md) says what is tested and what is not.
 
 ### First run
 
@@ -121,7 +136,7 @@ On Windows, in PowerShell (in `cmd.exe` the program is `groovychacha.exe` and `t
 Get-Content hello.txt
 ```
 
-`hello.txt`, `hello.gcha` and `sample.key` are ASCII files. The examples in this README are written for a Linux shell; on Windows the program is `groovychacha.exe`, and the arguments are the same.
+`hello.txt`, `hello.gcha` and `sample.key` are ASCII files. The examples in this README are written for a Unix shell (Linux, macOS); on Windows the program is `groovychacha.exe`, and the arguments are the same.
 
 For a quick demonstration in normal style, encrypt and decrypt a file:
 
@@ -386,7 +401,7 @@ key=sample.key
 
 Examine the file `sample.key` to see how to construct a key file. It's an ASCII file with four 64-bit keys in hexadecimal: four lines of 16 hexadecimal digits, 32 bytes in all, which make the 256-bit key K. Every bit counts. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, spaces and tabs before a key are allowed, and what follows the fourth key is not read. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (section 8).
 
-Fill it with random values, for example from `/dev/urandom` (Linux) or a password manager; four random keys give the cipher its full 256 bits.
+Fill it with random values, for example from `/dev/urandom` (Linux, macOS) or a password manager; four random keys give the cipher its full 256 bits.
 
 **NEVER use `sample.key` for real data.** It is published together with this program, so anyone can decrypt what you encrypt with it. It is meant for the demonstration in section 1 only.
 
@@ -419,11 +434,11 @@ Before the key is derived, the phrase is brought into one canonical form, so tha
 
 What stays different: upper and lower case, and characters that only look alike, such as straight and curly quotes, a hyphen and a dash, or a Latin and a Cyrillic letter. When a phrase is piped in, the pipe must carry UTF-8. A shell that converts the phrase to another character set before GroovyChaCha sees it gives another phrase, and GroovyChaCha cannot tell. A phrase of random printable ASCII characters avoids all of this. Per system:
 
-- **Linux:** a UTF-8 terminal and shell pipe UTF-8, which is what the program wants.
+- **Linux and macOS:** a UTF-8 terminal and shell pipe UTF-8, which is what the program wants.
 - **Windows PowerShell 5.1** (`powershell.exe`) pipes ASCII to a program by default, so every other character becomes a `?` and the program derives the key of another phrase, with no error. Such a file does not open with the real phrase. Set `$OutputEncoding = New-Object System.Text.UTF8Encoding $false` first, or use PowerShell 7 (`pwsh`), which pipes UTF-8. Typing the phrase at the prompt avoids the problem, and so does a phrase of ASCII only.
 - **Windows `cmd.exe`** pipes in the code page of the console: run `chcp 65001` first. Under another code page the bytes are not valid UTF-8 and the program refuses the phrase with error 10, so there is no wrong key, only an error.
 - **Windows terminals:** the console is supported (the tests type through a pseudo-console, which Windows Terminal uses as well); the program reads the phrase from the console as UTF-16 and turns it into UTF-8. A terminal that presents standard input as a plain pipe (for example mintty without a pseudo-console) shows the phrase as it is typed and does not ask twice; the key is still right.
-- In a Windows console, Ctrl+Z at the start of a line ends the input, as Ctrl+D does in a Linux terminal; either gives error 10 when no phrase was typed.
+- In a Windows console, Ctrl+Z at the start of a line ends the input, as Ctrl+D does in a Linux or macOS terminal; either gives error 10 when no phrase was typed.
 
 Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for the whole of format 1.0.0.
 
@@ -457,19 +472,19 @@ This kind of security is not trivial because, for example, original files won't 
 
 All of the following is best effort: a failing call is ignored and the program carries on, and none of it is a boundary against root or an administrator, who can read any process.
 
-| | Linux | Windows |
-|---|---|---|
-| Core and crash dumps | `RLIMIT_CORE` is 0; the process is marked non-dumpable; blocks of 64 KiB and more are excluded from dumps | the error dialog of a crash is switched off; the 2 GiB table, the locked pages and the stack window are registered with Windows Error Reporting as excluded from dumps (not verified: no call reads that back) |
-| A debugger of the same user | refused (non-dumpable) | refused: the access list of the process gives its owner only the right to query, wait for and end it, none to read or write its memory; an administrator, and any process that has the debug privilege enabled, still gets in |
-| Code from outside | - | the process allows no code generated at run time, no extension points (hooks, AppInit DLLs), no images from network shares and no child process |
-| The CPU | on arm64 the data-independent timing mode (DIT) is switched on where the CPU has it | the same, on arm64 |
-| The 2 GiB table (phrase mode) | a `memfd_secret` mapping (Linux 5.14 and later) when `RLIMIT_MEMLOCK` is at least 2 GiB or the process has `CAP_IPC_LOCK`: never swapped, no hibernation while it exists, and out of the kernel's own view of memory, so that not even root can read it through `/proc/<pid>/mem` or `ptrace`; otherwise `mlock`, as far as the limit allows, and swappable when it does not | `VirtualLock`, after raising the working set when needed; pageable when that fails |
-| Keys and phrase kept in RAM | `mlock`, as far as `RLIMIT_MEMLOCK` (`ulimit -l`) allows | `VirtualLock`, after raising the working set when needed |
-| Files written | written to a file in the directory of the output that has no name while it is written (mode 0600), gets the name `.groovychacha.tmp.XXXXXX` when it is complete and replaces the output right after: a failed write leaves an existing output unchanged, and an existing file's mode, owner and hard links are not kept; a run that ends while it writes, whatever ends it (Ctrl+C, a closed terminal, `kill -9`), leaves no file behind; on a file system that has no files without a name, or without `/proc`, the temporary file carries its name from the start: a run that a signal ends while it writes (Ctrl+C, a closed terminal, a limit on the size of a file or on CPU time) takes it with it, and `kill -9` leaves it; a symbolic link as output is refused (error 2); a device such as `/dev/null` or a FIFO as output is written to directly, and the FIFO must be yours or root's (error 2 otherwise); the input file or the key file as output, also through a link, is error 6 | written to a temporary file next to the output and moved over it when complete; until then the temporary file is marked to be deleted with its last handle, so that a run that is ended while it writes (Ctrl+C, a closed console) leaves none (not verified: no test ends the program at that moment); a new file, a decrypted one as well, inherits the access list of its folder (deliberately: an encrypted file is made to be shared, and a list of the owner alone would also keep out the backup and virus scanners that run as the system), so whoever may read the folder may read what is decrypted into it; for files that only you may read, restrict the output folder once, for example `icacls <folder> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`, and every new file in it inherits that; a link as output is refused; the input file or the key file as output is error 6 |
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Core and crash dumps | `RLIMIT_CORE` is 0; the process is marked non-dumpable; blocks of 64 KiB and more are excluded from dumps | `RLIMIT_CORE` is 0 | the error dialog of a crash is switched off; the 2 GiB table, the locked pages and the stack window are registered with Windows Error Reporting as excluded from dumps (not verified: no call reads that back) |
+| A debugger of the same user | refused (non-dumpable) | refused (`PT_DENY_ATTACH`; not verified, see below), and the program is signed with the hardened runtime and without `get-task-allow` | refused: the access list of the process gives its owner only the right to query, wait for and end it, none to read or write its memory; an administrator, and any process that has the debug privilege enabled, still gets in |
+| Code from outside | - | the hardened runtime refuses injected libraries and code that is not signed | the process allows no code generated at run time, no extension points (hooks, AppInit DLLs), no images from network shares and no child process |
+| The CPU | on arm64 the data-independent timing mode (DIT) is switched on where the CPU has it | the same, on Apple silicon | the same, on arm64 |
+| The 2 GiB table (phrase mode) | a `memfd_secret` mapping (Linux 5.14 and later) when `RLIMIT_MEMLOCK` is at least 2 GiB or the process has `CAP_IPC_LOCK`: never swapped, no hibernation while it exists, and out of the kernel's own view of memory, so that not even root can read it through `/proc/<pid>/mem` or `ptrace`; otherwise `mlock`, as far as the limit allows, and swappable when it does not | `mlock`, as far as the system allows; swappable when it does not | `VirtualLock`, after raising the working set when needed; pageable when that fails |
+| Keys and phrase kept in RAM | `mlock`, as far as `RLIMIT_MEMLOCK` (`ulimit -l`) allows | `mlock`, as far as the system allows | `VirtualLock`, after raising the working set when needed |
+| Files written | written to a file in the directory of the output that has no name while it is written (mode 0600), gets the name `.groovychacha.tmp.XXXXXX` when it is complete and replaces the output right after: a failed write leaves an existing output unchanged, and an existing file's mode, owner and hard links are not kept; a run that ends while it writes, whatever ends it (Ctrl+C, a closed terminal, `kill -9`), leaves no file behind; on a file system that has no files without a name, or without `/proc`, the temporary file carries its name from the start: a run that a signal ends while it writes (Ctrl+C, a closed terminal, a limit on the size of a file or on CPU time) takes it with it, and `kill -9` leaves it; a symbolic link as output is refused (error 2); a device such as `/dev/null` or a FIFO as output is written to directly, and the FIFO must be yours or root's (error 2 otherwise); the input file or the key file as output, also through a link, is error 6 | there are no files without a name: the temporary file carries its name `.groovychacha.tmp.XXXXXX` (mode 0600) from the start, a run that a signal ends while it writes takes it with it and `kill -9` leaves it; the rest as on Linux | written to a temporary file next to the output and moved over it when complete; until then the temporary file is marked to be deleted with its last handle, so that a run that is ended while it writes (Ctrl+C, a closed console) leaves none (not verified: no test ends the program at that moment); a new file, a decrypted one as well, inherits the access list of its folder (deliberately: an encrypted file is made to be shared, and a list of the owner alone would also keep out the backup and virus scanners that run as the system), so whoever may read the folder may read what is decrypted into it; for files that only you may read, restrict the output folder once, for example `icacls <folder> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`, and every new file in it inherits that; a link as output is refused; the input file or the key file as output is error 6 |
 
-The word `requirelock` on the command line (in any position, at most once), or `GROOVYCHACHA_REQUIRE_LOCK=1` in the environment, turns a table that could not be locked in RAM into an error; it concerns phrase mode only, which is where the 2 GiB table is, and either one is enough: the program stops with level 15 before it writes anything. Without it a table that cannot be locked is used anyway, and encrypted swap is the remedy. On Linux an ordinary user has an `ulimit -l` far below 2 GiB, so the setting is mostly for machines where the limit is raised on purpose (`ulimit -l unlimited` as root, `LimitMEMLOCK=infinity` in a service, `setcap cap_ipc_lock+ep` on the program). On Windows there is no such limit to raise: the program asks the system for a working set large enough to lock the table (`SetProcessWorkingSetSize`), and the system grants it or not depending on the memory that is free, so `requirelock` decides there from run to run.
+The word `requirelock` on the command line (in any position, at most once), or `GROOVYCHACHA_REQUIRE_LOCK=1` in the environment, turns a table that could not be locked in RAM into an error; it concerns phrase mode only, which is where the 2 GiB table is, and either one is enough: the program stops with level 15 before it writes anything. Without it a table that cannot be locked is used anyway, and encrypted swap is the remedy. On Linux an ordinary user has an `ulimit -l` far below 2 GiB, so the setting is mostly for machines where the limit is raised on purpose (`ulimit -l unlimited` as root, `LimitMEMLOCK=infinity` in a service, `setcap cap_ipc_lock+ep` on the program). On macOS it asks for `mlock` to succeed. On Windows there is no such limit to raise: the program asks the system for a working set large enough to lock the table (`SetProcessWorkingSetSize`), and the system grants it or not depending on the memory that is free, so `requirelock` decides there from run to run.
 
-The program itself is built with the hardening of the compiler and the linker. On Linux: stack protection, `_FORTIFY_SOURCE=3`, a position-independent executable with read-only relocations and a stack that cannot be executed, and control-flow protection (IBT and shadow stack on x86-64, PAC on arm64, and BTI where every part of the program has it, which the static release binary does not, since its C library has no BTI). On Windows: stack protection (`/GS`, `/sdl`), the Spectre mitigation of the compiler, control flow guard, ASLR with high entropy, DEP, and CET shadow stack compatibility on x86-64. The build checks the result. The tests read the access list and the mitigation policies back from the running Windows process, and the limits on Linux. Security software may slow the 2 GiB derivation on Windows. Nothing here protects against malware that runs as you.
+The program itself is built with the hardening of the compiler and the linker. On Linux: stack protection, `_FORTIFY_SOURCE=3`, a position-independent executable with read-only relocations and a stack that cannot be executed, and control-flow protection (IBT and shadow stack on x86-64, PAC on arm64, and BTI where every part of the program has it, which the static release binary does not, since its C library has no BTI). On macOS: stack protection, `_FORTIFY_SOURCE=2`, a position-independent executable, and a signature with the hardened runtime and no entitlements (ad hoc; the release binary is not notarized). On Windows: stack protection (`/GS`, `/sdl`), the Spectre mitigation of the compiler, control flow guard, ASLR with high entropy, DEP, and CET shadow stack compatibility on x86-64. The build checks the result. The tests read the access list and the mitigation policies back from the running Windows process, the limits on Linux and macOS, and the signature with the hardened runtime on macOS. That a debugger cannot attach on macOS is not verified: the test machines refuse every debugger, so there is nothing to compare with. Security software may slow the 2 GiB derivation on Windows. Nothing here protects against malware that runs as you.
 
 ---
 
@@ -481,7 +496,7 @@ The program ends with one of sixteen levels: 0 when all went well, and 1 to 15 f
 |------:|---------|
 | 0 | Normal program termination. |
 | 1 | Unable to read from a certain file. |
-| 2 | Unable to write to a certain file; also a symbolic link as output (on Windows any link or junction), and a FIFO as output that belongs to another user (Linux). |
+| 2 | Unable to write to a certain file; also a symbolic link as output (on Windows any link or junction), and a FIFO as output that belongs to another user (Linux, macOS). |
 | 3 | Wrong number of parameters: fewer than four or more than six; also when the program is run without arguments, after the help text. |
 | 4 | Invalid option; on Windows also an argument that is not valid Unicode (an unpaired surrogate). |
 | 5 | Faulty key file. |
@@ -489,14 +504,14 @@ The program ends with one of sixteen levels: 0 when all went well, and 1 to 15 f
 | 7 | Not enough memory; phrase mode needs 2 GiB free (see below). |
 | 8 | Can't find beginning of code. |
 | 9 | Duplicate argument on command line; also `argon2i` together with `argon2id`, and `phrase` together with `key=`. |
-| 10 | Argument missing on command line (also `argon2i` or `argon2id` when encrypting with `key=`, where there is no phrase), or no usable phrase (too short, too long, not valid UTF-8, or with a control character, when it does not come from a terminal; also when the input ends before a phrase is typed, with Ctrl+D on Linux or Ctrl+Z and Enter in a Windows console, and when the echo of the terminal or console cannot be switched off). |
+| 10 | Argument missing on command line (also `argon2i` or `argon2id` when encrypting with `key=`, where there is no phrase), or no usable phrase (too short, too long, not valid UTF-8, or with a control character, when it does not come from a terminal; also when the input ends before a phrase is typed, with Ctrl+D on Linux and macOS or Ctrl+Z and Enter in a Windows console, and when the echo of the terminal or console cannot be switched off). |
 | 11 | Can't find end of code. |
 | 12 | CRC error, e-mail style only. |
 | 13 | Authentication failed: wrong key, or data damaged or altered, or not a file of format 1.0.0; also a file whose header asks for another phrase derivation than the two that encryption writes. |
 | 14 | System random generator failed. |
 | 15 | The 2 GiB table could not be locked in RAM, and `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` is given (section 8). |
 
-**Level 7** is decided before the memory is taken, from what is free and from the limits set on the process: on Linux the `MemAvailable` of the kernel, the cgroup limits and the `ulimit -v` and `-d` limits; on Windows the free physical memory, the free commit limit and the memory limit of a job object the process runs in. The program never runs with less and never lets the system kill it for lack of memory.
+**Level 7** is decided before the memory is taken, from what is free and from the limits set on the process: on Linux the `MemAvailable` of the kernel, the cgroup limits and the `ulimit -v` and `-d` limits; on macOS the free, inactive and purgeable pages and the `ulimit -v` and `-d` limits, which is an estimate (a heavily loaded Mac may report too little although macOS would have swapped; then error 7 is a false alarm, and closing something helps); on Windows the free physical memory, the free commit limit and the memory limit of a job object the process runs in. The program never runs with less and never lets the system kill it for lack of memory.
 
 ---
 

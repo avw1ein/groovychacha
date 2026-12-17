@@ -16,8 +16,8 @@ static_assert(sizeof(void *) == 8, "GroovyChaCha is for 64-bit targets only");
 #if !defined(__s390x__) || !defined(__linux__)
 #error "GROOVYCHACHA_BIG_ENDIAN_TEST is for the s390x test build only (CMakePresets.json, preset s390x)"
 #endif
-#elif !(defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)) || !(defined(__linux__) || defined(_WIN32))
-#error "GroovyChaCha is for Linux and Windows on x86-64 and arm64 only"
+#elif !(defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)) || !(defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
+#error "GroovyChaCha is for Linux, macOS and Windows on x86-64 and arm64 only"
 #endif
 
 // For the functions whose stack frame must stay apart from their caller's (see main.cpp).
