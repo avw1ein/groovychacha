@@ -198,7 +198,7 @@ What you get, with a key file of random keys:
 
 What you pay:
 
-- **Review.** GroovyChaCha is a hobby project. Its figures are estimates from [ANALYSIS.md](ANALYSIS.md), an analysis done by Claude Fable 5.2, an AI model; they are not proofs, and no person has reviewed the construction.
+- **Review.** GroovyChaCha is a hobby project. Its figures are estimates from [ANALYSIS.md](ANALYSIS.md), an analysis done by Claude Fable 5.2, an AI model; they are not proofs, and no person has reviewed the construction. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
 
 If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20 and the key derivation are GroovyChaCha's own.
 
@@ -255,12 +255,6 @@ Measured on an Intel Core Ultra 7 265 under Linux, on one core, with program 1.0
 | File for a message of 1 byte | 100 bytes = 36 header + 32 block + 32 tag |
 
 One HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets the speed of the program, so the vector code does not make the program faster.
-
-### 2.6 Limits
-
-The construction has not been reviewed by others.
-
-The figures in this section are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
 
 ---
 
