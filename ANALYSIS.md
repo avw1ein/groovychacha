@@ -20,7 +20,7 @@ GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: one ChaCha20 
 7. [The single ChaCha20 layer and the tweak](#7-the-single-chacha20-layer-and-the-tweak)
     - [7.1 What a file shows of ChaCha20](#71-what-a-file-shows-of-chacha20)
     - [7.2 Why one key for every block leaves the published attacks without data](#72-why-one-key-for-every-block-leaves-the-published-attacks-without-data)
-    - [7.3 What one layer does not give](#73-what-one-layer-does-not-give)
+    - [7.3 The cipher layer](#73-the-cipher-layer)
     - [7.4 A salt used twice](#74-a-salt-used-twice)
     - [7.5 Equal tweaks and equal inputs within one file](#75-equal-tweaks-and-equal-inputs-within-one-file)
     - [7.6 Period finding and superposition queries](#76-period-finding-and-superposition-queries)
@@ -167,7 +167,7 @@ Under the PRF assumption ChaCha20 is therefore not the first thing an attacker h
 - **The PRF assumption.** The generic attacks on HMAC-SHA-256 are a search over its 256-bit key and collisions in its 256-bit chaining state, which need about $2^{128}$ queries under one key. A file of $n$ blocks makes three queries under $K$, $n$ under its tweak key and one under its MAC key. Section 6 lists the published attacks on HMAC-SHA-256 and what each of them needs.
 - **The generator.** That 20 rounds of ChaCha give 256 bits that cannot be told from uniform, for a uniform key and one known input. Section 10 says what is published about ChaCha20: the attacks reach 7.5 of its 20 rounds, and each of them compares keystream blocks of one key at inputs that differ by a chosen difference (section 7.2).
 - **One use per tweak.** The tweak depends on the salt and on the block index. The salt has 128 bits, so two files made with one key file share a salt with probability $2^{-128}$ per pair, and about $2^{64}$ files are needed before one such pair is expected. What a shared salt gives is in section 7.4. Within one file two blocks have the same tweak with probability $2^{-256}$ per pair (section 7.5).
-- **One layer.** Behind the tweak stands one ChaCha20 layer and nothing else. If a salt were ever used twice, the blocks concerned would be protected by ChaCha20 under one key and two nonces (section 7.4).
+- **ChaCha20 behind the tweak.** If a salt were ever used twice, the blocks concerned would still be protected by ChaCha20 under one key and two nonces, its standard use (section 7.4).
 
 ## 4. Key search
 
@@ -363,16 +363,16 @@ This depends on the salt and the nonce being fresh for every encryption, which [
 | Search for one of $N$ keys at once | — | $N$ keys used at one input; the test of every key of the format has an input of its own, up to $2^{32}$ blocks of a file (sections 4 and 7.5) | — |
 | Key search on one block (section 7.1) | $2^{256}$ block functions; $2^{128}$ Grover iterations | the plaintext of that block | negligible |
 
-### 7.3 What one layer does not give
+### 7.3 The cipher layer
 
 **No diffusion and no chain.** A stream cipher XORs: bit $q$ of $c_i$ depends on bit $q$ of $m_i$ and on the keystream, and on nothing else of the message. Someone who changes a bit of the ciphertext changes the same bit of the plaintext, and someone who knows a plaintext block can turn it into any block of his choice, $c_i' = c_i\oplus m_i\oplus m_i'$, without a key. **The tag is the only guard against that**: it covers the header and every block and is checked before anything is decrypted (section 8), so a changed file is error 13 and nothing of it is decrypted. Making a changed file pass is the tag forgery of section 6: one success in $2^{256}$ tries, or about $2^{128}$ tags under one MAC key.
 
-**There is no second line of defence.** The format has one ChaCha20 layer and nothing behind it. Should the rule of one instance per block ever fail, the blocks concerned are protected as follows:
+**Without the tweak, ChaCha20 remains.** Should the rule of one instance per block ever fail, the blocks concerned fall back to ChaCha20 as it is normally used:
 
 | | What protects the blocks | Work | Data |
 |---|---|---|---|
 | A salt used twice, with two nonces (section 7.4) | ChaCha20 under one key at two nonces: key search | $2^{256}$; $2^{128}$ Grover iterations | a known block of one of the two files |
-| A salt and a nonce used twice (section 7.4) | nothing: the same keystream on two texts | one XOR | the two files |
+| A salt and a nonce used twice (section 7.4) | a key and a nonce used twice, which no use of ChaCha20 withstands: the same keystream on two texts | one XOR | the two files |
 
 The format therefore does not allow the tweak or the randomisation to be switched off, and the tests check that two encryptions share neither salt, nonce nor first block **(tested)**.
 
@@ -389,7 +389,7 @@ $$c_i = m_i\oplus \mathrm{G}(T_i, i, \nu),\qquad c_i' = m_i'\oplus \mathrm{G}(T_
 - **Key search.** A known block of one file now gives the key of the block at the same position of the other: $2^{256}$ block functions, **$2^{128}$ Grover iterations**, for every block apart, with the two files as data and negligible memory. The search for the tweak key (section 7.1) opens both files at the same level.
 - **The tag.** The two files share the MAC key, so two tags under one key exist.
 
-**The same nonce as well.** Two files of one key file share the salt and the nonce with probability $2^{-224}$ per pair: about $N^2/2^{225}$ among $N$ files, $2^{-161}$ for $2^{32}$ files. Their keystreams would be equal, block for block, and $c_i\oplus c_i' = m_i\oplus m_i'$ would show the XOR of the two plaintexts without any work. This is the case that nothing protects, and the 96 random bits of the nonce are what stand before it once a salt is shared.
+**The same nonce as well.** Two files of one key file share the salt and the nonce with probability $2^{-224}$ per pair: about $N^2/2^{225}$ among $N$ files, $2^{-161}$ for $2^{32}$ files. Their keystreams would be equal, block for block, and $c_i\oplus c_i' = m_i\oplus m_i'$ would show the XOR of the two plaintexts without any work. This is a key and a nonce used twice, which no use of ChaCha20 withstands, and the 96 random bits of the nonce are what stand before it once a salt is shared.
 
 ### 7.5 Equal tweaks and equal inputs within one file
 
@@ -598,7 +598,7 @@ The level of the scheme with a key file is the first row. **Every row below it t
 - **No proof and no review.** The figures are cost models and heuristic arguments. Under the PRF assumption and the assumption on the generator, the argument of section 3 is close to a reduction, but it is not written out in full and nobody else has checked it. A standard construction such as ChaCha20-Poly1305 or AES-256-GCM gives a reviewed level.
 - **The PRF assumption.** The scheme rests on HMAC-SHA-256 under a 32-byte key being a pseudorandom function. Section 6 lists what is known against it.
 - **ChaCha20.** The scheme rests on 20 rounds of ChaCha giving 256 bits that cannot be told from uniform for a uniform key. Section 10 says what is published; this document adds no cryptanalysis of ChaCha20 to it, and the literature on reduced rounds is still moving. That the key cannot be computed from half a keystream block is an assumption as well (section 10.4).
-- **One layer.** Behind the tweak there is ChaCha20 and nothing else (section 7.3). The format enforces a fresh salt and nonce; a fault in another implementation of the format that reused both would leave two texts under one keystream.
+- **Other implementations.** The format enforces a fresh salt and nonce; a fault in another implementation of the format that reused both would leave two texts under one keystream, as a key and a nonce used twice do in any use of ChaCha20 (section 7.3).
 - **Integrity rests on the tag alone.** The cipher does not diffuse, so a changed ciphertext that passed the tag would be a changed plaintext of the attacker's choice where he knows the plaintext (section 7.3).
 - **Superposition queries.** What section 7.6 says about them is an argument about the shape of the scheme, not a proof.
 - **Side channels of the hardware.** The constant-time tests cover branches, memory addresses and timing differences that they can resolve, with the compilers and on the machines that run them. They do not cover power or electromagnetic measurements (section 6) or effects below the noise.

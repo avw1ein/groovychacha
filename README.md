@@ -198,8 +198,6 @@ What you get, with a key file of random keys:
 
 What you pay:
 
-- **One layer.** The cipher is a single ChaCha20 layer. Behind it there is no second line of defence (section 2.4).
-- **No diffusion within a block.** A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher. The tag, checked before anything is decrypted, is what refuses a changed file.
 - **Review.** GroovyChaCha is a hobby project. Its figures are estimates from [ANALYSIS.md](ANALYSIS.md), an analysis done by Claude Fable 5.2, an AI model; they are not proofs, and no person has reviewed the construction.
 
 If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20 and the key derivation are GroovyChaCha's own.
@@ -221,7 +219,7 @@ The ChaCha20 key has the length of K: the tweak of a block is the full 32 bytes 
 
 ChaCha20 is specified in RFC 8439, an informational RFC of the IRTF; the construction around it has had no outside review.
 
-### 2.4 What one layer gives and what it does not
+### 2.4 What the ChaCha20 layer does
 
 A guess at the key is checked on the tag; the cipher is not run for it. The ChaCha20 layer is the only step between a plaintext block and its ciphertext block: the block is XORed with keystream made under the tweak of the block. The tweaks are never written to a file; each one is used only as the ChaCha20 key of its block. The one HMAC value that a file holds is the tag at its end, and every file has its own MAC key.
 
@@ -230,9 +228,7 @@ The 2^256 of a key search comes from HMAC-SHA-256. The ChaCha20 layer does two t
 - **It is necessary.** A tweak XORed onto the data before and after a keystream would cancel, and a tweak XORed onto the data alone would be HMAC output laid onto the plaintext. The tweak has to go through the cipher, and it does so as the key.
 - **It keeps the HMAC values out of sight.** Someone who knows the plaintext sees keystream and never a tweak, so an attack on HMAC-SHA-256 that needs its outputs has nothing to start from. Guessing a tag succeeds with a chance of 2^-256 per try; the generic forgery by an internal collision needs about 2^128 tagged messages under one MAC key, and a MAC key makes one tag. The tag carries all of the integrity: the cipher does not mix the bits of a block, so someone who knows a plaintext block and could make a changed file pass the tag could put a text of his choice in its place.
 
-What one layer does not give is a second line of defence: nothing stands behind ChaCha20 if the rule of one instance per block is ever broken. That needs a tweak used twice with the same nonce: two files of one key file with the same random salt and the same random nonce.
-
-Two files of one key file have the same 128-bit salt with a chance of about 2^-65 for 2^32 files. Their nonces then still differ, and the blocks concerned are protected by ChaCha20 under one key with two nonces, which is the standard use of ChaCha20: about 2^256 work for a key search, about 2^128 on a quantum computer, the same figures as the search for K, with a known block of one of the two files and negligible memory. The same 96-bit nonce as well has a chance of 2^-224 for a pair of files, about 2^-161 for 2^32 files. The two files would then be XORed with the same keystream, and the XOR of their plaintexts could be read without any work: that is the case that nothing protects.
+If the rule of one instance per block is ever broken, ChaCha20 remains as it is normally used. That needs a tweak used twice: two files of one key file with the same random 128-bit salt, a chance of about 2^-65 for 2^32 files. Their nonces then still differ, and the blocks concerned are protected by ChaCha20 under one key with two nonces, which is the standard use of ChaCha20: about 2^256 work for a key search, about 2^128 on a quantum computer, the same figures as the search for K, with a known block of one of the two files and negligible memory. Only the same 96-bit nonce as well, a chance of 2^-224 for a pair of files, about 2^-161 for 2^32 files, would XOR the two files with the same keystream, so that the XOR of their plaintexts could be read without any work. That is a key and a nonce used twice, which no use of ChaCha20 withstands.
 
 The counter of ChaCha20 is the number of the block, and it wraps after 2^32 blocks (128 GiB); every block has its own key. Files are made by the owner's machine only.
 

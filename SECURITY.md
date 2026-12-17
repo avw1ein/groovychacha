@@ -39,15 +39,14 @@ keystream block, under a key that is used for that block alone; he never sees a 
 published attacks on ChaCha reach 7.5 of its 20 rounds and need many keystream blocks of one key.
 **The strength figures are estimates.**
 
-There is one layer and no second line of defence. A tweak used twice with the same nonce needs two
-files of one key file with the same random salt and the same random nonce.
-
-The chance of that is 2^-224 for a pair of files, about 2^-161 for 2^32 files; the two files would
-be XORed with the same keystream, and nothing would protect the XOR of their plaintexts. The same
-salt alone has a chance of about 2^-65 for 2^32 files. The nonces then differ, and the blocks
-concerned are protected by ChaCha20 under one key with two nonces: about 2^256 work, about 2^128
-on a quantum computer, the figures of the key search, with a known block of one of the two files
-and negligible memory.
+If the rule of one instance per block is ever broken, ChaCha20 remains as it is normally used. A
+tweak used twice needs two files of one key file with the same random salt, a chance of about
+2^-65 for 2^32 files. The nonces then differ, and the blocks concerned are protected by ChaCha20
+under one key with two nonces, its standard use: about 2^256 work, about 2^128 on a quantum
+computer, the figures of the key search, with a known block of one of the two files and negligible
+memory. The same random nonce as well, a chance of 2^-224 for a pair of files, about 2^-161 for
+2^32 files, would XOR the two files with the same keystream and leave the XOR of their plaintexts
+open: a key and a nonce used twice, which no use of ChaCha20 withstands.
 
 A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag check
 before decryption is what refuses a changed file. The program draws the salt and the nonce itself
