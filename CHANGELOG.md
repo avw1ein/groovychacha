@@ -10,6 +10,33 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Changed
+
+- **One CI run for one piece of code.** `build.yml` and `constant-time.yml` run on a push of a branch
+  (not on pull requests), `build.yml` only when the push changes more than documents, and a tag starts only
+  `release.yml`. A run whose jobs all pass leaves a record named after the fingerprint of the code
+  (`tools/ci_record.sh`: every file but the documents); a later run for the same code, as after the merge of
+  a branch that passed, skips its jobs. `release.yml` publishes only code that `build.yml` passed. A newer
+  push of a branch cancels the run of the one before.
+- **The jobs of the workflows.** `build.yml` builds the universal macOS binary on the arm64 and the Intel
+  Mac (the preset `universal`, as released), and its static Linux builds run on Ubuntu 22.04 with the
+  commands of `release.yml`, so a release dry run is needed only when `release.yml` or a build command of
+  the release changes. The macOS sanitizers run in `constant-time.yml`, when the code it checks changes.
+
+### Added
+
+- **A switch for the macOS jobs of the workflows.** The repository variable `CI_MACOS` decides whether
+  `build.yml`, `constant-time.yml` and `release.yml` run their macOS jobs: unset or anything but `false`,
+  they run; `false`, they are left out. The input `macos` of a run started by hand overrides it. The first
+  job of each run decides once, so a rerun keeps the decision. A run without macOS leaves the record
+  `build-nomacos` or `constant-time-nomacos`; a later run without macOS accepts either record, a run with
+  macOS only that of a run with macOS. A release with macOS needs the record of a run of `build.yml` with
+  macOS; a release without macOS has four binaries and four SBOMs, and its notes say that it has no macOS
+  binary.
+- **Instructions for Claude Code.** `CLAUDE.md` imports `.github/copilot-instructions.md`, and
+  `.claude/skills/` links to the skills in `.github/skills/`, so GitHub Copilot and Claude Code read the
+  same files.
+
 ## [1.1.0] - 2026-12-17
 
 The file format GroovyChaCha 1.0.0 is unchanged.

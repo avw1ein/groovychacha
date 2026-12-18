@@ -9,23 +9,50 @@ GroovyChaCha has four workflows, on Linux, macOS and Windows runners of both arc
 
 | Workflow | Starts on | Jobs | Runners |
 |---|---|---|---|
-| [build.yml](../../workflows/build.yml) | every push and pull request; by hand | 22: Linux gcc and clang, arm64, static (2), portable ChaCha20, sanitizers (Linux, macOS arm64), macOS (arm64 and Intel, each `ci` and `universal`), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds) | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
-| [constant-time.yml](../../workflows/constant-time.yml) | a push or pull request that changes the code it checks; by hand | 18: Valgrind (2 architectures x 2 compilers x 3 levels, Linux), timing (6) | the same six |
-| [unicode.yml](../../workflows/unicode.yml) | a push or pull request that changes the text code or its tables; by hand | 1 | `ubuntu-24.04` |
-| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | build (5), interop (6: the universal macOS binary on both Macs), attest (5), publish | `ubuntu-22.04`, `ubuntu-22.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [build.yml](../../workflows/build.yml) | a push of a branch that changes more than documents; by hand | 21: gate, Linux gcc and clang, arm64, static (2, on Ubuntu 22.04 as in the release), portable ChaCha20, sanitizers, macOS universal (arm64 and Intel), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds), record; without macOS (`CI_MACOS`) 17, interop 5 x 5 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [constant-time.yml](../../workflows/constant-time.yml) | a push of a branch that changes the code it checks; by hand | 21: gate, Valgrind (2 architectures x 2 compilers x 3 levels, Linux), timing (6), sanitizers on macOS arm64, record; without macOS 18 | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [unicode.yml](../../workflows/unicode.yml) | a push of a branch that changes the text code or its tables; by hand | 1 | `ubuntu-24.04` |
+| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | prepare, build (5), interop (6: the universal macOS binary on both Macs), attest (5), publish; without macOS 4, 4 and 4 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+
+What starts what:
+
+| Push | Runs |
+|---|---|
+| documents only (`*.md`, `.github/skills/`, `.claude/`, `LICENSE`) | nothing |
+| code on a branch | `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files |
+| a merge into `main` of a branch that passed | the job gate of `build.yml` and `constant-time.yml`, which skips the rest (the code passed before); `unicode.yml` when the merge changes its files |
+| a tag `vX.Y.Z` | `release.yml` only, which publishes only code that `build.yml` passed |
+
+The skip is the record of `tools/ci_record.sh`: a run of `build.yml` or `constant-time.yml` whose jobs all
+pass leaves an artifact `ci-pass-<workflow>-<fingerprint>` (kept 90 days), the fingerprint being the
+SHA-256 of every file of the commit but the documents (`src/version.h` and the workflows included). The job
+gate of a later run looks for it; a run started by hand runs everything. So code goes to a branch first
+and is merged when it passed; a commit made on `main` is code that no run has passed, and costs a whole run.
+
+**With or without macOS.** The repository variable `CI_MACOS` switches the macOS jobs of all three
+workflows: in `build.yml` the macOS builds and their two interop runners (the interop is then 5 x 5), in
+`constant-time.yml` the timing test on both Macs and `sanitize-macos`, in `release.yml` the macOS binary
+(the release then has four binaries and four SBOMs, and its notes say so). Unset or anything but `false`:
+with macOS. The input `macos` of a run started by hand (`gh workflow run <workflow> -f macos=false`)
+overrides it. The gate decides once, and a rerun keeps its decision. A run without macOS leaves the record
+`<workflow>-nomacos`; a run without macOS accepts either record, a run with macOS and a release with macOS
+only the record of a run with macOS. Before every hand-off of a push or a tag, ask the owner "with or
+without macOS?": code that touches macOS (`__APPLE__`, the platform layer, the presets `universal` and
+`ci` on a Mac, the macOS parts of the workflows) goes with macOS, and so does a release that is to have a
+macOS binary. The brief carries the answer, and the monitor sets the variable before it pushes.
 
 macOS code runs and compiles only on the macOS runners: the local machine has no macOS SDK. Windows code
 runs only on the Windows runners; on the local machine the preset `mingw-x86_64` compiles and links it, and
-that is all. Every other check runs on the local machine first: [TESTING.md](../../../TESTING.md) section 1 has the list,
-`tools/check_local.sh` runs it in parallel, and it passes before anything goes to a runner. The release
-itself is the make-release skill ([../make-release/SKILL.md](../make-release/SKILL.md)).
+that is all. Every other check runs on the local machine first: [TESTING.md](../../../TESTING.md) section 1
+has the list, `tools/check_local.sh` runs it in parallel, and it passes before anything goes to a runner.
+The release itself is the make-release skill ([../make-release/SKILL.md](../make-release/SKILL.md)).
 
 ## Who does what
 
 Waiting for a runner is the expensive part of this work when the model that writes the code does it:
 every look at a queue is a turn of that model. So the work is split. The split holds in every session,
-also when this skill is not loaded: [.github/copilot-instructions.md](../../copilot-instructions.md) has
-the same rule. Keep the two in step.
+also when this skill is not loaded: [.github/copilot-instructions.md](../../copilot-instructions.md), which
+GitHub Copilot reads and Claude Code imports through `CLAUDE.md`, has the same rule. Keep the two in step.
 
 - **The model that writes the code** changes files, runs the local checks, commits locally, writes the
   brief for the monitor, and reads the monitor's report. It does not run `git push`, `gh workflow run`,
@@ -34,31 +61,39 @@ the same rule. Keep the two in step.
   notification of the monitor arrives. One look at a run that has finished is not waiting and needs no
   monitor.
 - **The runner monitor** is a subagent on a small model. It alone pushes, starts, watches, restarts and
-  cancels runs, and it returns a short report. In Copilot it is the `task` tool with
-  `agent_type: general-purpose`, `model: claude-haiku-4.5` and `mode: background`; in another tool, the
-  cheapest model that can run shell commands. This skill is the instruction to name that model.
+  cancels runs, and it returns a short report. In GitHub Copilot it is the `task` tool with
+  `agent_type: general-purpose`, `model: claude-haiku-4.5` and `mode: background`; in Claude Code the
+  `Agent` tool with `subagent_type: general-purpose` and `model: haiku`, which runs in the background; in
+  another tool, the cheapest model that can run shell commands. This skill is the instruction to name that
+  model.
 - **No small model at hand:** nothing is pushed and no run is started. Say so, and give the owner the
   commands of the monitor section to run.
 
 ## Cost rules
 
-- A push or a run happens only when the owner has asked for it: a push of a branch or of `main` (which
-  starts `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files), a dry run of
-  the release workflow, or a release.
-- One push for one batch. Every push costs the 22 jobs of `build.yml`, seven of them on macOS and six on
-  Windows, and up to 18 more of `constant-time.yml`: the local check list (`tools/check_local.sh`) passes first, and code, tests
-  and documents go in the same push. A second push is for a failure the report shows, not for a tidy-up.
+- A push or a run happens only when the owner has asked for it: a push of a branch (which starts
+  `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files), a merge into `main`,
+  a dry run of the release workflow, or a release.
+- Code goes to a branch, and to `main` by a merge after the branch passed: `git push origin <branch>:main`
+  (a fast-forward; refused when `main` has moved, and then the branch takes `main` in and runs again). The
+  push of `main` then finds the record of the branch run and skips the jobs. Documents may go to `main`
+  directly: they start nothing.
+- One push for one batch. Every push of code costs the 21 jobs of `build.yml`, four of them on macOS and
+  six on Windows, and up to 21 more of `constant-time.yml`, three of them on macOS: the local check list
+  (`tools/check_local.sh`) passes first, and code, tests and documents go in the same push. A second push
+  is for a failure the report shows, not for a tidy-up. A newer push of a branch cancels the run of the one
+  before.
 - Windows and macOS code that cannot be run locally goes up in a branch `port/<topic>` first, one change of
   the platform layer at a time; Windows code is compiled with the preset `mingw-x86_64` before the push.
-  macOS code (`__APPLE__`) is first compiled on a runner, so keep it small and copy what SillyDES has
+  macOS code (`__APPLE__`) is first compiled on a runner, so keep it small and copy what HappyAES has
   proven where it fits.
 - One run for one commit. A dry run is started once; a run that a tag starts can appear minutes after the
   push, and a run started by hand in that time is a second run of the same jobs.
 - A whole run is repeated only for a result that depends on the CPU or on timing (the residue scan, the
   vector code of ChaCha20 on the runner's CPU, the timing test).
 - Every hand-off has a time budget, and the monitor stops at it and reports what it has. The macOS runners
-  are slow and scarce, and every run of `build.yml`, `constant-time.yml` and the release has macOS jobs:
-  give such a hand-off 90 minutes.
+  are slow and scarce, and every run of `build.yml` and the release, and of `constant-time.yml` when it
+  runs, has macOS jobs: give such a hand-off 90 minutes.
 
 ## The loop
 
@@ -68,12 +103,15 @@ the same rule. Keep the two in step.
    branch, the commit, what to do and the lines of the logs that matter. Then stop waiting.
 3. **Read the report once and fix forward** with one commit for what it shows. A test that passes on the
    local machine and fails on a runner is read in the log of the runner (`ok:`, `info:`, `skipped:`).
-   Which run to read: a test of Linux, macOS or Windows in `build.yml`; files that do not open on another system in
+   Which run to read: a test of Linux, macOS or Windows in `build.yml` (the macOS sanitizers in
+   `constant-time.yml`); files that do not open on another system in
    its job `interop` (or that of `release.yml` for the release binaries); a branch or address that depends
    on a secret, or a timing, in `constant-time.yml`; the Unicode tables in `unicode.yml`. The release
    runners have no Valgrind, so `ct_valgrind` is not built there (TESTING.md section 7).
 4. **Document** (section below) in the same commit as the change.
-5. Commits carry `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
+5. Commits carry the trailer of the tool that wrote them: `Co-authored-by: Copilot
+   <223556219+Copilot@users.noreply.github.com>` from GitHub Copilot, the `Co-Authored-By: Claude …`
+   trailer that Claude Code gives for its model from Claude Code.
 
 ## The runner monitor
 
@@ -85,8 +123,11 @@ to the subagent together with the rules and the commands below it:
 ```text
 You are the runner monitor for the repository avw1ein/groovychacha, in <path of the working tree>.
 Branch: <branch>. Commit: <full hash>, committed locally.
-Do: <push <branch> | push main | push main and start the release dry run | watch the run that exists
-     | what the make-release skill gives for a release>.
+Do: <push <branch> | push <branch>, and when its runs passed merge it (git push origin <branch>:main) |
+     push main (documents only) | watch the run that exists | what the make-release skill gives for a
+     release>.
+macOS: <yes | no>. Before the first push, set the variable: gh variable set CI_MACOS --body <true | false>
+     --repo avw1ein/groovychacha, and check it with gh variable get CI_MACOS --repo avw1ein/groovychacha.
 Expect these workflows for the commit: <build | build, constant-time, unicode | release (dry run) | release>.
 Attempts of the whole run: <1 | 2>.
 In the logs, report every line that matches: FAIL|error|skipped:|info:<|more patterns>.
@@ -95,7 +136,8 @@ Time budget: <60> minutes from now. Follow the rules of the monitor. Change no f
 
 ### The rules of the monitor
 
-1. Change no file, make no commit, create no tag, and push only what the brief names. A workflow is
+1. Change no file, make no commit, create no tag, and push only what the brief names. Set `CI_MACOS` only
+   to the value of the brief, before the push, and not while a run of the brief is queued or running. A workflow is
    started by hand only when the brief asks for it (`gh workflow run release.yml --ref <branch>` for the
    dry run); the runs that a push starts are not started again by hand.
    A tag is pushed only in a release, when the brief names the tag and says that the owner has given
@@ -128,8 +170,12 @@ Time budget: <60> minutes from now. Follow the rules of the monitor. Change no f
 ### The commands of the monitor
 
 ```sh
-git push origin main                                   # or: git push origin <branch>
+git push origin <branch>                               # a branch
+git push origin <branch>:main                          # the merge of a branch that passed (a fast-forward)
 gh workflow run release.yml --ref main                 # the dry run, only when the brief asks for it
+gh workflow run release.yml --ref main -f macos=false  # the same without macOS, when the brief says macOS: no
+gh variable set CI_MACOS --body false --repo avw1ein/groovychacha   # macOS: no (true for yes), before the push
+gh variable get CI_MACOS --repo avw1ein/groovychacha
 sha=$(git rev-parse HEAD)
 gh run list --commit "$sha" --limit 20 --json databaseId,workflowName,event,status \
   --jq '.[] | "\(.databaseId) \(.workflowName) \(.event) \(.status)"'""
@@ -174,14 +220,23 @@ gh run download <id> --dir <directory outside the working tree>               # 
 
 - Actions are pinned to commit hashes, with the version in a comment.
 - The labels are pinned, never `*-latest` for a build: `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
-  release builds (the static binaries carry the glibc of Ubuntu 22.04), `ubuntu-24.04` and
-  `ubuntu-24.04-arm` for `build.yml`, `constant-time.yml` and `unicode.yml`, `macos-26` (arm64) and
-  `macos-15-intel` for macOS (never `macos-latest`), `windows-2025-vs2026` and `windows-11-arm` for Windows,
-  `ubuntu-latest` for the jobs of `release.yml` that build nothing.
+  release builds and the same builds in `build.yml` (the static binaries carry the glibc of Ubuntu 22.04),
+  `ubuntu-24.04` and `ubuntu-24.04-arm` for the other Linux jobs of `build.yml`, `constant-time.yml` and
+  `unicode.yml`, `macos-26` (arm64) and `macos-15-intel` for macOS (never `macos-latest`),
+  `windows-2025-vs2026` and `windows-11-arm` for Windows, `ubuntu-latest` for the jobs that build nothing
+  (gate, record, and those of `release.yml`).
 - The Linux builds are those of the local check list (the presets, Ninja, `ctest --parallel`); the macOS
-  builds are the presets `ci` and `universal` with Apple clang (Ninja from Homebrew when the image lacks
-  it); the Windows builds are MSVC (`cmake -S . -B build -DGROOVYCHACHA_WERROR=ON`, `--config Release`) and, in `build.yml`, MinGW
-  in MSYS2 UCRT64. No other workflow is added without the owner.
+  builds are the preset `universal` with Apple clang, and the preset `ci` for the sanitizers (Ninja from
+  Homebrew when the image lacks it); the Windows builds are MSVC (`cmake -S . -B build -DGROOVYCHACHA_WERROR=ON`,
+  `--config Release`) and, in `build.yml`, MinGW in MSYS2 UCRT64. No other workflow is added without the owner.
+- The five builds of the release are in `build.yml` with the commands of `release.yml`; a change to one is
+  made in both.
+- Every job of `build.yml` and `constant-time.yml` but the gate needs the gate and runs only when it says
+  so, and the job record needs every job. A macOS job runs only when the output `macos` of the gate (of
+  `prepare` in `release.yml`) is `true`; a job that needs a macOS job checks the results of its needs and
+  counts a skipped macOS job as passed only when that output is `false`. The runner lists that depend on
+  macOS (interop, timing, the release targets) are made by the gate as JSON. The paths-ignore of `build.yml` and the documents of
+  `tools/ci_record.sh` are the same list.
 - A change to `release.yml` is tried with its dry run before the next tag; a change to the others with the
   run that their next push starts.
 

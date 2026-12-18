@@ -5,25 +5,14 @@
 # checks, whenever something they depend on changes, that they are exactly what the generator
 # makes of the Unicode data files (downloaded here and checked against stored SHA-256 sums), and
 # that the normalisation passes the complete conformance file of that Unicode version.
-# Nothing is installed; the data files are not part of the build of the program.
+# Nothing is installed; the data files are not part of the build of the program. A tag starts nothing
+# here.
 
 name: unicode
 
 on:
   push:
-    paths:
-      - 'src/text.*'
-      - 'src/unicode_tables.h'
-      - 'src/common.*'
-      - 'tools/gen_unicode.cpp'
-      - 'tools/fetch_ucd.sh'
-      - 'test/unicode_conformance.cpp'
-      - 'test/text_reference.*'
-      - 'LICENSE.Unicode'
-      - 'CMakeLists.txt'
-      - 'cmake/**'
-      - '.github/workflows/unicode.yml'
-  pull_request:
+    branches: ['**']
     paths:
       - 'src/text.*'
       - 'src/unicode_tables.h'

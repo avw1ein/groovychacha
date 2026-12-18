@@ -1,37 +1,32 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# Constant-time verification (TESTING.md section 5), when the code involved changes, and by hand:
-#   valgrind: secrets marked as uninitialised for Memcheck; any branch or address that depends on
-#             them fails (x86-64 and arm64, gcc and clang, -O0, -O2 and -O3), and a control that
-#             leaks on purpose must be caught. The disassembly gate (ct_branches) runs with it.
-#   timing:   a statistical test (Welch's t) on Linux, macOS and Windows, x86-64 and arm64.
+# Constant-time verification (TESTING.md section 5), on a push of a branch that changes the code
+# involved, and by hand:
+#   valgrind:       secrets marked as uninitialised for Memcheck; any branch or address that depends on
+#                   them fails (x86-64 and arm64, gcc and clang, -O0, -O2 and -O3), and a control that
+#                   leaks on purpose must be caught. The disassembly gate (ct_branches) runs with it.
+#   timing:         a statistical test (Welch's t) on Linux, macOS and Windows, x86-64 and arm64.
+#   sanitize-macos: AddressSanitizer and UndefinedBehaviorSanitizer on the arm64 Mac, which runs only
+#                   when this code changes (the Linux sanitizer build is in build.yml).
 # What this proves and what not is in ANALYSIS.md. The same checks run locally first
-# (tools/check_local.sh, TESTING.md section 1).
+# (tools/check_local.sh, TESTING.md section 1). The jobs gate and record work as in build.yml: a run
+# for code that passed before (tools/ci_record.sh) skips its jobs. A tag starts nothing here. The macOS
+# jobs (timing on both Macs, sanitize-macos) follow CI_MACOS as in build.yml, with the records
+# constant-time and constant-time-nomacos.
 
 name: constant-time
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: 'The macOS jobs: default follows the repository variable CI_MACOS (unset: true)'
+        type: choice
+        options: [default, 'true', 'false']
+        default: default
   push:
-    paths:
-      - 'src/chacha20*'
-      - 'src/sha256.*'
-      - 'src/blake2b.*'
-      - 'src/kdf.*'
-      - 'src/common.*'
-      - 'src/keys.*'
-      - 'src/container.*'
-      - 'src/groovychacha_cipher.*'
-      - 'src/text.*'
-      - 'src/unicode_tables.h'
-      - 'test/ct_*'
-      - 'tools/ct_branches.sh'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - 'cmake/**'
-      - '.github/workflows/constant-time.yml'
-  pull_request:
+    branches: ['**']
     paths:
       - 'src/chacha20*'
       - 'src/sha256.*'
@@ -53,8 +48,52 @@ on:
 permissions:
   contents: read
 
+# A newer push of a branch cancels the run of the one before; every run of main runs to its end.
+concurrency:
+  group: constant-time-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # the artifacts of earlier runs
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      record: ${{ steps.gate.outputs.record }}
+      macos: ${{ steps.gate.outputs.macos }}
+      timing: ${{ steps.gate.outputs.timing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_MACOS: ${{ inputs.macos }}
+          CI_MACOS: ${{ vars.CI_MACOS }}
+        run: |
+          macos=$(tools/ci_record.sh macos "$INPUT_MACOS" "$CI_MACOS")
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          record=constant-time
+          [ "$macos" = true ] || record=constant-time-nomacos
+          echo "record=$(tools/ci_record.sh name $record)" >> "$GITHUB_OUTPUT"
+          echo "The macOS jobs: $macos." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$macos" = true ]; then
+            echo 'timing=["ubuntu-24.04","ubuntu-24.04-arm","macos-26","macos-15-intel","windows-2025-vs2026","windows-11-arm"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'timing=["ubuntu-24.04","ubuntu-24.04-arm","windows-2025-vs2026","windows-11-arm"]' >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
+             { tools/ci_record.sh passed constant-time || { [ "$macos" = false ] && tools/ci_record.sh passed constant-time-nomacos; }; }; then
+            echo "This code passed constant-time.yml before: the jobs are skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   valgrind:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -73,13 +112,45 @@ jobs:
 
   # One job per runner, and nothing else in it: the test measures time.
   timing:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-2025-vs2026, windows-11-arm]
+        os: ${{ fromJSON(needs.gate.outputs.timing) }}  # without the Macs when the gate says so
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_TIMING_TESTS=ON -DGROOVYCHACHA_TIMING_SCALE=10
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release -R ct_timing --output-on-failure -V
+
+  # The end-to-end test runs without its residue scan and without the memory limit, as on Linux.
+  sanitize-macos:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.macos == 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v ninja > /dev/null || brew install ninja
+      - run: cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON
+      - run: cmake --build build/sanitize
+      - run: ctest --test-dir build/sanitize --output-on-failure -V --parallel 4
+
+  # Every job passed (sanitize-macos left out by the gate counts as passed): the record of this code.
+  record:
+    needs: [gate, valgrind, timing, sanitize-macos]
+    if: >-
+      !cancelled() && needs.gate.outputs.run == 'true' &&
+      needs.valgrind.result == 'success' && needs.timing.result == 'success' &&
+      (needs.sanitize-macos.result == 'success' || (needs.gate.outputs.macos == 'false' && needs.sanitize-macos.result == 'skipped'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir record
+          printf 'commit %s\nrun %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > record/record.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.gate.outputs.record }}
+          path: record
+          retention-days: 90

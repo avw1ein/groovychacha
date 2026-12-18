@@ -1,25 +1,95 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# Builds and tests on every push and pull request, and by hand, on Linux, macOS and Windows runners of
-# both architectures, and checks that the files made by each build open with every other build. Nothing
-# is installed beyond Ninja on Linux and macOS (when the image lacks it) and MSYS2 for the MinGW job: the program
-# needs a C++ compiler, CMake and the system headers. The runner labels are pinned (TESTING.md
-# section 7); the local checks come first (TESTING.md section 1).
+# Builds and tests on a push of a branch that changes more than documents, and by hand, on Linux, macOS
+# and Windows runners of both architectures, and checks that the files made by each build open with
+# every other build. Among the builds are the five of the release, with the commands of release.yml:
+# the static Linux builds on Ubuntu 22.04, the universal macOS build, and MSVC on Windows.
+#
+# The job gate looks for the record of a passed run for the same code (tools/ci_record.sh: the
+# fingerprint of every file but the documents). If there is one, as after the merge of a branch that
+# passed, every job is skipped; otherwise all of them run, and the job record leaves the record when
+# they all passed. A run started by hand runs everything. A tag starts nothing here (release.yml).
+#
+# The macOS jobs run when the repository variable CI_MACOS is not false (unset: they run); the input
+# macos of a run started by hand overrides it. The gate decides once, so a rerun keeps its decision.
+# A run without macOS leaves the record build-nomacos, a run with macOS the record build; a later run
+# without macOS accepts either, a run with macOS only the record build.
+#
+# Nothing is installed beyond Ninja on Linux and macOS (when the image lacks it) and MSYS2 for the
+# MinGW job: the program needs a C++ compiler, CMake and the system headers. The runner labels are
+# pinned (TESTING.md section 7); the local checks come first (TESTING.md section 1).
 
 name: build
 
 on:
   push:
-  pull_request:
+    branches: ['**']
+    paths-ignore:  # the documents; the same list as in tools/ci_record.sh
+      - '**.md'
+      - '.github/skills/**'
+      - '.claude/**'
+      - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      macos:
+        description: 'The macOS jobs: default follows the repository variable CI_MACOS (unset: true)'
+        type: choice
+        options: [default, 'true', 'false']
+        default: default
 
 permissions:
   contents: read
 
+# A newer push of a branch cancels the run of the one before; every run of main runs to its end.
+concurrency:
+  group: build-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # the artifacts of earlier runs
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      record: ${{ steps.gate.outputs.record }}
+      macos: ${{ steps.gate.outputs.macos }}
+      interop: ${{ steps.gate.outputs.interop }}
+      labels: ${{ steps.gate.outputs.labels }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_MACOS: ${{ inputs.macos }}
+          CI_MACOS: ${{ vars.CI_MACOS }}
+        run: |
+          macos=$(tools/ci_record.sh macos "$INPUT_MACOS" "$CI_MACOS")
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          record=build
+          [ "$macos" = true ] || record=build-nomacos
+          echo "record=$(tools/ci_record.sh name $record)" >> "$GITHUB_OUTPUT"
+          echo "The macOS jobs: $macos." >> "$GITHUB_STEP_SUMMARY"
+          # The runners of the job interop, and the builds whose files each of them opens.
+          interop='{"label":"linux-x64","os":"ubuntu-24.04"},{"label":"linux-arm64","os":"ubuntu-24.04-arm"}'
+          [ "$macos" = true ] && interop="$interop"',{"label":"macos-arm64","os":"macos-26"},{"label":"macos-x64","os":"macos-15-intel"}'
+          interop="$interop"',{"label":"windows-msvc","os":"windows-2025-vs2026"},{"label":"windows-mingw","os":"windows-2025-vs2026"},{"label":"windows-arm64","os":"windows-11-arm"}'
+          echo "interop=[$interop]" >> "$GITHUB_OUTPUT"
+          echo "labels=$(echo "$interop" | grep -o '"label":"[^"]*"' | cut -d '"' -f 4 | paste -sd ,)" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
+             { tools/ci_record.sh passed build || { [ "$macos" = false ] && tools/ci_record.sh passed build-nomacos; }; }; then
+            echo "This code passed build.yml before: the jobs are skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # Linux x86-64, gcc and clang (the preset ci).
   cmake:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +129,8 @@ jobs:
   # The native arm64 runner: the whole suite, with PAC and BTI landing pads in the code and DIT switched
   # on where the CPU has it (STRUCTURE.md section 12).
   linux-arm64:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,14 +151,16 @@ jobs:
             build/ci/groovychacha
             build/ci/test_e2e
 
-  # The Linux program as it is released: a static PIE that needs no library of the system. The whole
-  # suite runs on that binary (the preloaded residue scan is left out: it needs the dynamic loader;
-  # the scan binary does the same search).
+  # The Linux program as it is released: a static PIE that needs no library of the system, built as
+  # release.yml builds it, on Ubuntu 22.04. The whole suite runs on that binary (the preloaded residue
+  # scan is left out: it needs the dynamic loader; the scan binary does the same search).
   linux-static:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +176,8 @@ jobs:
   # Without the vector code of ChaCha20 (GROOVYCHACHA_SIMD=OFF): every runner can run it (AVX2 on x86-64,
   # NEON on arm64), so this build is where the portable ChaCha20 runs the whole suite.
   portable:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,66 +186,62 @@ jobs:
       - run: cmake --build --preset ci
       - run: ctest --preset ci --parallel 4
 
-  # AddressSanitizer and UndefinedBehaviorSanitizer. The end-to-end test runs without its residue scan
-  # (a preloaded scanner does not go with the sanitizer's allocator) and without the memory limit.
+  # AddressSanitizer and UndefinedBehaviorSanitizer on Linux (on macOS: constant-time.yml). The
+  # end-to-end test runs without its residue scan (a preloaded scanner does not go with the sanitizer's
+  # allocator) and without the memory limit.
   sanitize:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26]
-    runs-on: ${{ matrix.os }}
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: runner.os == 'Linux'
-        run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
-      - if: runner.os == 'macOS'
-        run: command -v ninja > /dev/null || brew install ninja
+      - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
       - run: cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON
       - run: cmake --build build/sanitize
       - run: ctest --test-dir build/sanitize --output-on-failure -V --parallel 4
 
-  # macOS on both architectures with Apple clang: one architecture (ci) and the universal binary of the
-  # release (universal). A universal binary runs its own slice on each runner, so both slices are tested
-  # natively; the signature and the hardened runtime are checked by ctest (the test hardening).
+  # macOS with Apple clang: the universal binary of the release (the preset universal), on an arm64 and
+  # an Intel Mac. A universal binary runs its own slice on each runner, so both slices run the whole
+  # suite natively; the signature and the hardened runtime are checked by ctest (the test hardening).
+  # Left out when the gate says so (CI_MACOS).
   macos:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.macos == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: macos-arm64, os: macos-26, preset: ci }
-          - { label: macos-arm64, os: macos-26, preset: universal }
-          - { label: macos-x64, os: macos-15-intel, preset: ci }
-          - { label: macos-x64, os: macos-15-intel, preset: universal }
+          - { label: macos-arm64, os: macos-26 }
+          - { label: macos-x64, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || brew install ninja
-      - run: cmake --preset ${{ matrix.preset }}
-      - run: cmake --build --preset ${{ matrix.preset }}
-      - run: ctest --preset ${{ matrix.preset }} --parallel 4
+      - run: cmake --preset universal
+      - run: cmake --build --preset universal
+      - run: ctest --preset universal --parallel 4
       - name: Architectures and signature
         run: |
-          lipo -archs build/${{ matrix.preset }}/groovychacha
-          codesign -dvv build/${{ matrix.preset }}/groovychacha
-          codesign -d --entitlements - build/${{ matrix.preset }}/groovychacha
+          lipo -archs build/universal/groovychacha
+          codesign -dvv build/universal/groovychacha
+          codesign -d --entitlements - build/universal/groovychacha
       - name: Files for the other systems (interop)
-        if: matrix.preset == 'ci'
-        run: build/ci/test_e2e build/ci/groovychacha . --interop-make interop ${{ matrix.label }}
+        run: build/universal/test_e2e build/universal/groovychacha . --interop-make interop ${{ matrix.label }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'ci'
         with:
           name: interop-${{ matrix.label }}
           path: interop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'ci'
         with:
           name: bin-${{ matrix.label }}
           path: |
-            build/ci/groovychacha
-            build/ci/test_e2e
+            build/universal/groovychacha
+            build/universal/test_e2e
 
   # Windows with the Microsoft compiler, x86-64 and arm64: the build of the release.
   windows-msvc:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -199,6 +271,8 @@ jobs:
 
   # Windows with MinGW-w64 GCC (MSYS2 UCRT64): another compiler with other warnings, which users have too.
   windows-mingw:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: windows-2025-vs2026
     defaults:
       run:
@@ -230,20 +304,19 @@ jobs:
 
   # Files made by every build are opened by every build: binary and armored, with a key file, an ASCII
   # phrase and a non-ASCII phrase (also typed another way), and on Windows also made through
-  # PowerShell and cmd.exe (TESTING.md section 6).
+  # PowerShell and cmd.exe (TESTING.md section 6). The runners and the builds come from the gate: without
+  # macOS, five of each. A macOS job counts as passed only when the gate left it out.
   interop:
-    needs: [cmake, linux-arm64, macos, windows-msvc, windows-mingw]
+    needs: [gate, cmake, linux-arm64, macos, windows-msvc, windows-mingw]
+    if: >-
+      !cancelled() && needs.gate.outputs.run == 'true' &&
+      needs.cmake.result == 'success' && needs.linux-arm64.result == 'success' &&
+      needs.windows-msvc.result == 'success' && needs.windows-mingw.result == 'success' &&
+      (needs.macos.result == 'success' || (needs.gate.outputs.macos == 'false' && needs.macos.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { label: linux-x64, os: ubuntu-24.04 }
-          - { label: linux-arm64, os: ubuntu-24.04-arm }
-          - { label: macos-arm64, os: macos-26 }
-          - { label: macos-x64, os: macos-15-intel }
-          - { label: windows-msvc, os: windows-2025-vs2026 }
-          - { label: windows-mingw, os: windows-2025-vs2026 }
-          - { label: windows-arm64, os: windows-11-arm }
+        include: ${{ fromJSON(needs.gate.outputs.interop) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -264,4 +337,26 @@ jobs:
           [ -f "$exe.exe" ] && exe="$exe.exe"
           chmod +x bin/* 2>/dev/null || true
           ls interop
-          bin/test_e2e* "$exe" . --interop-check interop linux-x64,linux-arm64,macos-arm64,macos-x64,windows-msvc,windows-mingw,windows-arm64
+          bin/test_e2e* "$exe" . --interop-check interop ${{ needs.gate.outputs.labels }}
+
+  # Every job passed: the record of this code (tools/ci_record.sh), which a later run for the same code
+  # and release.yml look for; build-nomacos when the gate left the macOS jobs out.
+  record:
+    needs: [gate, cmake, linux-arm64, linux-static, portable, sanitize, macos, windows-msvc, windows-mingw, interop]
+    if: >-
+      !cancelled() && needs.gate.outputs.run == 'true' &&
+      needs.cmake.result == 'success' && needs.linux-arm64.result == 'success' &&
+      needs.linux-static.result == 'success' && needs.portable.result == 'success' &&
+      needs.sanitize.result == 'success' && needs.windows-msvc.result == 'success' &&
+      needs.windows-mingw.result == 'success' && needs.interop.result == 'success' &&
+      (needs.macos.result == 'success' || (needs.gate.outputs.macos == 'false' && needs.macos.result == 'skipped'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir record
+          printf 'commit %s\nrun %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > record/record.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.gate.outputs.record }}
+          path: record
+          retention-days: 90

@@ -167,8 +167,9 @@ gh attestation verify groovychacha-X.Y.Z-linux-x86_64 --repo avw1ein/groovychach
 gh attestation verify groovychacha-X.Y.Z-linux-x86_64 --repo avw1ein/groovychacha --predicate-type https://cyclonedx.org/bom
 ```
 
-The same for `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-macos-universal`,
-`groovychacha-X.Y.Z-windows-x86_64.exe` and `groovychacha-X.Y.Z-windows-arm64.exe`. On macOS without
+The same for `groovychacha-X.Y.Z-linux-arm64`, `groovychacha-X.Y.Z-macos-universal` (a release built without
+macOS has none, and its notes say so), `groovychacha-X.Y.Z-windows-x86_64.exe` and
+`groovychacha-X.Y.Z-windows-arm64.exe`. On macOS without
 `sha256sum`, `shasum -a 256 -c SHA256SUMS` does the same. On Windows without `sha256sum`, PowerShell gives the hash:
 `Get-FileHash groovychacha-X.Y.Z-windows-x86_64.exe` (compare it with the line in `SHA256SUMS`). The binaries are
 not signed with a key of their own, the Windows binaries carry no Authenticode signature and the macOS

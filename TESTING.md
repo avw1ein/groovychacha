@@ -6,9 +6,9 @@ for what the program promises, [SECURITY.md](SECURITY.md) and the [README](READM
 and tested on the local machine first: Linux on x86-64 natively, Linux on arm64 and on s390x (big endian) as
 cross builds under QEMU user mode, and the Windows code compiled and linked with MinGW-w64;
 [tools/check_local.sh](tools/check_local.sh) runs all of it at once. Then the GitHub workflows run it on Linux,
-macOS and Windows runners of both architectures: [build.yml](.github/workflows/build.yml) on every push,
-[constant-time.yml](.github/workflows/constant-time.yml) and [unicode.yml](.github/workflows/unicode.yml) when
-their files change, and [release.yml](.github/workflows/release.yml), which builds the five release binaries
+macOS and Windows runners of both architectures: [build.yml](.github/workflows/build.yml) on every push of
+code to a branch, [constant-time.yml](.github/workflows/constant-time.yml) and [unicode.yml](.github/workflows/unicode.yml) when
+a push of a branch changes their files, and [release.yml](.github/workflows/release.yml), which builds the five release binaries
 natively, runs the whole `ctest` on them and opens the files of each with every other before it publishes
 them (section 7 has the runners). Windows and macOS code runs only there; the macOS code is compiled there
 too, since the local machine has no macOS SDK. The *Rules* of
@@ -33,7 +33,8 @@ QEMU, and the `ci` build, whose program it exchanges files with (`GROOVYCHACHA_I
 needs `g++-mingw-w64-x86-64`; nothing of it runs here (there is no Wine in the check), so the Windows tests
 run on the runners only. On a Mac the presets `ci` (that Mac's architecture) and `universal` (both, as
 released; `ctest` tests the slice of that Mac) build and test natively, with Apple clang, CMake and Ninja;
-the macOS runners run both presets on an arm64 and on an Intel Mac. The phrase tests need 2 GiB of free memory and a little more for the rest of the
+the macOS runners run `universal` on an arm64 and on an Intel Mac, and the sanitizer build of `ci` on the
+arm64 Mac when the code of `constant-time.yml` changes. The phrase tests need 2 GiB of free memory and a little more for the rest of the
 process, since every phrase run takes the 2 GiB of Argon2. The test presets run with `verbose`, so every
 `ok:`, `info:` and `skipped:` line is in the output.
 
@@ -399,8 +400,18 @@ address space of a child, and the residue scan looks for the little-endian form 
 ## 7. Reading and using the local and runner results
 
 Every result is a local one first. The workflows run the tests once more on the runners, with the same
-lines in their logs: [build.yml](.github/workflows/build.yml) on every push, and the release workflow on the
-binaries it publishes. Windows and macOS code has runner results only. What to look at:
+lines in their logs: [build.yml](.github/workflows/build.yml) on every push of code to a branch, and the
+release workflow on the binaries it publishes. A run of `build.yml` or `constant-time.yml` for code that
+passed before (the record of [tools/ci_record.sh](tools/ci_record.sh)) has its jobs skipped and no logs to
+read: the logs of the run that passed are those of that code. Windows and macOS code has runner results only.
+
+The macOS jobs (in `build.yml` the macOS builds and their interop, in `constant-time.yml` the timing test on
+both Macs and the sanitizers on `macos-26`, in `release.yml` the macOS binary) run when the
+repository variable `CI_MACOS` is unset or anything but `false`; the input `macos` of a run started by hand
+overrides it, and the summary of the first job of a run says which it was. A run without macOS leaves the
+record `build-nomacos` or `constant-time-nomacos`, so its logs say nothing about macOS: macOS code
+(`__APPLE__`, the platform layer, the presets `universal` and `ci` on a Mac) needs a run with macOS, and so
+does a release with a macOS binary, which asks for the record of such a run. What to look at:
 
 - **The `ok:`, `info:` and `skipped:` lines.** `ctest -V` (the presets do it) keeps them in the output, and
   `ctest --output-on-failure` shows the output of a failed test. A single test runs with
@@ -419,7 +430,7 @@ binaries it publishes. Windows and macOS code has runner results only. What to l
 | `s390x` under QEMU | `secret_map`, the comparison of the portable and the vector ChaCha20 (the build has the portable ChaCha20 only); only `primitives` and `interop` run |
 | `mingw-x86_64` | nothing runs: the Windows code is compiled and linked, and its hardening is read |
 | Windows runners (MSVC, MinGW) | `secret_map` (Windows has no such mapping), a FIFO as output (no FIFO in the file system), a signal while the output is written (the size of a file cannot be limited) and a kill at that moment (no filter that ends the program there); the symbolic link cases run (the runners allow them), and PowerShell and `cmd.exe` are there; on a machine without them those cases are skipped. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
-| macOS runners (`ci`, `universal`; the sanitizer build has those of sanitizers as well) | `secret_map` (macOS has no such mapping), error 7 with too little memory (`setrlimit` refuses a limit on the address space below what is mapped already, so no child can be limited), a kill while the output is written (no seccomp filter, and no file without a name); the same file in another case runs on the case-insensitive file system of the runners. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
+| macOS runners (`universal`; the sanitizer build of `ci` has those of sanitizers as well) | `secret_map` (macOS has no such mapping), error 7 with too little memory (`setrlimit` refuses a limit on the address space below what is mapped already, so no child can be limited), a kill while the output is written (no seccomp filter, and no file without a name); the same file in another case runs on the case-insensitive file system of the runners. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
 | Linux runners of `build.yml` and the release | those of `ci`, native (and of static for the static builds); the release runners have no Valgrind, so `ct_valgrind` is not built there |
 
 - **The `info:` lines of `primitives`.** How fast the ChaCha20 keystream goes into memory (MB/s, the portable
@@ -431,8 +442,9 @@ binaries it publishes. Windows and macOS code has runner results only. What to l
 - **Runner labels.** Every label is pinned, never `*-latest` for a build: `ubuntu-24.04`, `ubuntu-24.04-arm`,
   `macos-26` (arm64), `macos-15-intel`, `windows-2025-vs2026` and `windows-11-arm` for `build.yml` and
   `constant-time.yml`, `ubuntu-24.04` for `unicode.yml`; `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
-  release builds (the glibc that the static binaries carry), with the same two macOS and two Windows labels.
-  The macOS runners are slow and scarce, so a run waits longer for them. The images behind a label are rebuilt weekly with newer tools; a push is what shows such a
+  release builds (the glibc that the static binaries carry) and the same static builds in `build.yml`, with
+  the same two macOS and two Windows labels; `ubuntu-latest` for the jobs that build nothing. The macOS
+  runners are slow and scarce, so a run waits longer for them. The images behind a label are rebuilt weekly with newer tools; a push is what shows such a
   change. An arm64 or macOS job that no runner takes is cancelled by GitHub after 15 to 17 minutes ("not acquired by
   Runner of type hosted"); the runner monitor restarts it (the skill runner-driven-development).
 - **Results under QEMU.** A pass of the `arm64` preset shows that the arm64 code computes the right bytes and

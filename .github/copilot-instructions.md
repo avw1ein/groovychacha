@@ -1,5 +1,21 @@
 # Instructions for AI assistants working on GroovyChaCha
 
+## GitHub Copilot and Claude Code read the same files
+
+These instructions and the skills in `.github/skills/` serve both tools. GitHub Copilot reads this file and
+the skills where they are. Claude Code reads this file through `CLAUDE.md` at the root, which imports it,
+and the skills through `.claude/skills/<name>`, which are links to the folders in `.github/skills/`. Edit
+only the files in `.github/`; `CLAUDE.md` holds nothing but the import, and the links need no change. A
+new skill goes in `.github/skills/<name>/SKILL.md` with a link `.claude/skills/<name>` to its folder. The
+paths in a skill are relative to its folder in `.github/skills/`.
+
+Where the tools differ, the instructions name each:
+
+| | GitHub Copilot | Claude Code |
+|---|---|---|
+| The runner monitor | the `task` tool with `agent_type: general-purpose`, `model: claude-haiku-4.5` and `mode: background` | the `Agent` tool with `subagent_type: general-purpose` and `model: haiku`; it runs in the background and its notification arrives when it ends |
+| The trailer of a commit | `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` | the `Co-Authored-By: Claude …` trailer that Claude Code gives for its model |
+
 ## The documents say what is known now
 
 Every document says what is known now: README.md, SECURITY.md, STRUCTURE.md, TESTING.md, ANALYSIS.md,
@@ -28,16 +44,30 @@ has four workflows, on Linux, macOS and Windows runners of both architectures (`
 `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm`; the release builds
 on `ubuntu-22.04` and `ubuntu-22.04-arm`):
 
-- `build.yml`, on every push and pull request and by hand: the builds and tests of Linux, macOS and
-  Windows, and the interop between them.
-- `constant-time.yml` and `unicode.yml`, on a push or pull request that changes the files they check, and
-  by hand.
+- `build.yml`, on a push of a branch that changes more than documents, and by hand: the builds and tests
+  of Linux, macOS and Windows (the five builds of the release among them), and the interop between them.
+- `constant-time.yml` and `unicode.yml`, on a push of a branch that changes the files they check, and by
+  hand.
 - `release.yml`, on a tag `vX.Y.Z`: builds, tests, attests and publishes the Linux, macOS (one universal
-  binary) and Windows binaries; started by hand it is a dry run.
+  binary) and Windows binaries, for code that `build.yml` passed; started by hand it is a dry run.
 
-GitHub's macOS runners are slow and scarce, and every run has macOS jobs, so runs take longer (the time
-budget is in the skill runner-driven-development). Every check runs on the local machine first, as
-parallel as the machine allows:
+Each run is for code that has not passed before:
+
+- A push that changes only documents (`*.md`, `.github/skills/`, `.claude/`, `LICENSE`) starts no workflow,
+  and a tag starts only `release.yml`.
+- `build.yml` and `constant-time.yml` leave a record when they pass, named after the fingerprint of the code
+  (`tools/ci_record.sh`: every file but the documents, `src/version.h` included). A run for the same code,
+  as after merging a branch that passed, skips its jobs; `release.yml` publishes only code with that record.
+- So code goes to a branch first, the release commit (version and changelog) included; `main` gets it by a
+  merge after the branch passed.
+- The repository variable `CI_MACOS` switches the macOS jobs of `build.yml`, `constant-time.yml` and
+  `release.yml` (unset: they run). Before each hand-off of a push or a tag, ask the owner "with or without
+  macOS?"; the brief carries the answer, and the monitor sets the variable before it pushes. A run without
+  macOS leaves the record `build-nomacos`; a release with macOS needs the record of a run with macOS.
+
+GitHub's macOS runners are slow and scarce, and a run of `build.yml` with macOS waits for them, so runs take
+longer (the time budget is in the skill runner-driven-development). Every check runs on the local machine
+first, as parallel as the machine allows:
 
 - `tools/check_local.sh`: every build of the local check list at once (TESTING.md, section 1); `--only`
   runs some of them.
@@ -50,10 +80,10 @@ parallel as the machine allows:
 A push of a branch or of `main` starts `build.yml` (and the other two when their files change); a tag starts
 the release. Push, tag or start a run only when the owner asks for it, and then not yourself:
 
-- All of that is the work of the runner monitor, a subagent on a small model: the `task` tool with
-  `agent_type: general-purpose`, `model: claude-haiku-4.5` and `mode: background`. This instruction is the
-  one that names the model. Give the monitor a complete brief, do not wait for it, and read its report once,
-  when its notification arrives.
+- All of that is the work of the runner monitor, a subagent on a small model that runs in the background:
+  in each tool the one the table at the head of this file names. This instruction is the one that names
+  the model. Give the monitor a complete brief, do not wait for it, and read its report once, when its
+  notification arrives.
 - Before the first hand-off, load the skill runner-driven-development
   ([skills/runner-driven-development/SKILL.md](skills/runner-driven-development/SKILL.md)): it has the
   brief, the rules and the commands of the monitor, the time budget, and the rule for runners that do
