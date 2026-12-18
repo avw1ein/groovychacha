@@ -83,7 +83,8 @@ the release. Push, tag or start a run only when the owner asks for it, and then 
 - All of that is the work of the runner monitor, a subagent on a small model that runs in the background:
   in each tool the one the table at the head of this file names. This instruction is the one that names
   the model. Give the monitor a complete brief, do not wait for it, and read its report once, when its
-  notification arrives.
+  notification arrives. The monitor waits in the foreground, with one loop for all runs of the hand-off, and
+  reports as soon as the last of them has ended.
 - Before the first hand-off, load the skill runner-driven-development
   ([skills/runner-driven-development/SKILL.md](skills/runner-driven-development/SKILL.md)): it has the
   brief, the rules and the commands of the monitor, the time budget, and the rule for runners that do

@@ -129,6 +129,7 @@ Do: <push <branch> | push <branch>, and when its runs passed merge it (git push 
 macOS: <yes | no>. Before the first push, set the variable: gh variable set CI_MACOS --body <true | false>
      --repo avw1ein/groovychacha, and check it with gh variable get CI_MACOS --repo avw1ein/groovychacha.
 Expect these workflows for the commit: <build | build, constant-time, unicode | release (dry run) | release>.
+Watch them with the loop of rule 3: ref <branch | main | vX.Y.Z>, event <push | workflow_dispatch>, want <n>.
 Attempts of the whole run: <1 | 2>.
 In the logs, report every line that matches: FAIL|error|skipped:|info:<|more patterns>.
 Time budget: <60> minutes from now. Follow the rules of the monitor. Change no file and make no commit.
@@ -144,10 +145,15 @@ Time budget: <60> minutes from now. Follow the rules of the monitor. Change no f
    the go-ahead (the make-release skill, section 5).
 2. After a push, a dry run or a tag, look for the runs of the expected workflows once a minute for at
    most ten minutes. If a second run of one workflow for the commit appears, cancel the later one. One run
-   of a workflow for one commit. Watch every expected run to its end, one after the other.
-3. Wait with the loop below: one shell call of at most nine minutes that prints only what changed. Make
-   no other call while it runs.
-4. **Runners that do not come.** The arm64 runners (`ubuntu-*-arm`, `windows-11-arm`, and above all the
+   of a workflow for one commit. Watch all expected runs together, to their end.
+3. Wait with the loop below, which watches every expected run at once and ends as soon as all of them are
+   `completed`. Run it as an ordinary shell call in the foreground, with a timeout of ten minutes: never as
+   a background command, and never with a `sleep` of its own beside it, since a background command makes
+   the monitor wait for a notice that can come long after the runs ended. Make no other call while it
+   runs. When it prints `ALL COMPLETED`, go on with rules 6 and 7 at once; when it ends without that, call
+   it again with the `idle` it printed.
+4. **Runners that do not come.** (The loop of rule 3 says `IDLE` for the runs it watches; each run that is
+   not completed then counts as waiting.) The arm64 runners (`ubuntu-*-arm`, `windows-11-arm`, and above all the
    macOS runners `macos-26` and `macos-15-intel`) can be short, and GitHub cancels a job that no runner
    took after fifteen to seventeen minutes ("The job was not acquired by Runner of type hosted even after
    multiple attempts"). Together the two cases restart one run at most twice:
@@ -180,14 +186,24 @@ sha=$(git rev-parse HEAD)
 gh run list --commit "$sha" --limit 20 --json databaseId,workflowName,event,status \
   --jq '.[] | "\(.databaseId) \(.workflowName) \(.event) \(.status)"'""
 
-# The waiting loop. One call lasts at most nine minutes and prints the state when it changes. idle counts
-# the minutes without a job in progress; start the next call with the value that the last one printed.
-id=<run id>; idle=<0, or the value of the last call>; last=""
+# The waiting loop, in the foreground (rule 3). It watches every run of the commit that the push, the dry
+# run or the tag started (ref: the branch, main or the tag; event: push, or workflow_dispatch for a dry
+# run), prints the state when it changes, and ends with ALL COMPLETED when the expected number of runs is
+# there and all are completed, after nine minutes, or with IDLE when no job of them has been in progress
+# for ten minutes. idle: 0 in the first call, then the value that the last call printed.
+sha=<full hash>; ref=<branch, main or tag>; event=<push | workflow_dispatch>; want=<number of expected runs>
+idle=<0, or the value of the last call>; last=""
 for i in 1 2 3 4 5 6 7 8 9; do
-  now=$(gh run view "$id" --json status,conclusion,jobs --jq '"\(.status) \(.conclusion)", (.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  \(.status) \(.conclusion) \(.name)")')
-  if [ "$now" != "$last" ]; then date -u +%H:%M:%SZ; echo "$now"; last=$now; fi
-  case "$now" in completed*) break ;; esac
-  case "$now" in *"  in_progress "*) idle=0 ;; *) idle=$((idle + 1)) ;; esac
+  runs=$(gh run list --commit "$sha" --branch "$ref" --event "$event" --limit 20 \
+    --json databaseId,workflowName,status,conclusion --jq '.[] | "\(.workflowName) \(.databaseId) \(.status) \(.conclusion)"' | sort)
+  if [ "$runs" != "$last" ]; then date -u +%H:%M:%SZ; echo "$runs"; last=$runs; fi
+  open=$(echo "$runs" | awk 'NF && $3 != "completed" { print $2 }')
+  if [ -z "$open" ] && [ "$(echo "$runs" | grep -c .)" -ge "$want" ]; then echo "ALL COMPLETED"; break; fi
+  busy=0
+  for id in $open; do
+    busy=$((busy + $(gh run view "$id" --json jobs --jq '[.jobs[] | select(.status == "in_progress")] | length')))
+  done
+  if [ "$busy" -gt 0 ]; then idle=0; else idle=$((idle + 1)); fi
   if [ "$idle" -ge 10 ]; then echo "IDLE"; break; fi
   sleep 60
 done
