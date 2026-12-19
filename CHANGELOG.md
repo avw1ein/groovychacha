@@ -10,6 +10,11 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-19
+
+The file format GroovyChaCha 1.0.0 is unchanged. The program is unchanged; the release changes the
+workflows, the instructions for the assistants and the documents.
+
 ### Changed
 
 - **One CI run for one piece of code.** `build.yml` and `constant-time.yml` run on a push of a branch
