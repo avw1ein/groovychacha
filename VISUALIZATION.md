@@ -1,13 +1,14 @@
 # GroovyChaCha 1.1.1 in pictures: one block
 
-GroovyChaCha writes and reads one file format, GroovyChaCha 1.0.0: blocks of 32 bytes, each XORed with the first half of one ChaCha20 keystream block under its own key, the tweak of the block. The format is frozen: a change to it needs a new format name and magic.
+GroovyChaCha writes and reads two file formats, GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.2.0 when nothing asks. In both, blocks of 32 bytes are each XORed with the first half of one ChaCha20 keystream block under its own key, the tweak of the block. They differ in the name in their labels and tag lines, in their magic, and in the message of a tweak, which in format 1.2.0 also holds the salt of the file. Both formats are frozen: a change to either needs a new format name and magic.
 
 This document draws the way from the key file or the phrase to the keys, and what happens to a single 32-byte block on its way from plaintext to ciphertext. It shows *where* every byte comes from and *where* it goes; the reasons why the construction is built this way are in [ANALYSIS.md](ANALYSIS.md), and the code that does it is described in [STRUCTURE.md](STRUCTURE.md). All labels, sizes and offsets are read from [src/groovychacha_cipher.cpp](src/groovychacha_cipher.cpp), [src/keys.cpp](src/keys.cpp), [src/container.cpp](src/container.cpp), [src/armor.cpp](src/armor.cpp), [src/sha256.cpp](src/sha256.cpp) and [src/chacha20.cpp](src/chacha20.cpp).
 
 In one line, for block number $i$:
 
 ```
-c_i  =  m_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]          T_i  =  HMAC-SHA-256_Ktw( "GroovyChaCha 1.0.0 block" ‖ i )
+c_i  =  m_i ⊕ ChaCha20( T_i, i mod 2^32, nonce )[0..31]          T_i  =  HMAC-SHA-256_Ktw( "GroovyChaCha 1.2.0 block" ‖ salt ‖ i )   format 1.2.0
+                                                                   T_i  =  HMAC-SHA-256_Ktw( "GroovyChaCha 1.0.0 block" ‖ i )          format 1.0.0
 ```
 
 Everything below unpacks that line.
@@ -43,18 +44,18 @@ c   ciphertext byte             .   a byte that does not
 offset  0      4      8        24       36
         ┌──────┬──────┬────────┬────────┬────────┬────────┬───┬──────────┬────────────────┐
         │ G C  │ logm │  salt  │ nonce  │  c_0   │  c_1   │ … │ c_(n-1)  │      tag       │
-        │01 00 │ t p v│  16 B  │  12 B  │  32 B  │  32 B  │   │   32 B   │      32 B      │
+        │01 20 │ t p v│  16 B  │  12 B  │  32 B  │  32 B  │   │   32 B   │      32 B      │
         └──────┴──────┴────────┴────────┴────────┴────────┴───┴──────────┴────────────────┘
                         │          │
                         │          └── goes into the ChaCha20 state of every block (section 2)
                         └── goes into every key (section 1.3)
 ```
 
-Two header fields reach into the cipher: the **salt** is part of every HMAC message that makes a key of the file, and through the tweak key it is in every tweak; the **nonce** is words 13 to 15 of the ChaCha20 state of every block. No block depends on another block: block $i$ needs only $m_i$, $T_i$, $i$ and the nonce. Salt and nonce are drawn at random inside the sealing routine for every file; an all-zero salt or nonce is error 14.
+The layout is the same in both formats; the magic says which one a file is (`01 20` for format 1.2.0, drawn here, `01 00` for format 1.0.0). Two header fields reach into the cipher: the **salt** is part of every HMAC message that makes a key of the file, and through the tweak key it is in every tweak, in format 1.2.0 also as part of the message of every tweak; the **nonce** is words 13 to 15 of the ChaCha20 state of every block. No block depends on another block: block $i$ needs only $m_i$, $T_i$, $i$ and the nonce. Salt and nonce are drawn at random inside the sealing routine for every file; an all-zero salt or nonce is error 14.
 
 | Offset | Bytes | Field | Content |
 |---|---|---|---|
-| 0 | 4 | magic | `47 43 01 00`: `G`, `C`, 1, 0 |
+| 0 | 4 | magic | `47 43 01 20`: `G`, `C`, 1, 0x20 for format 1.2.0; `47 43 01 00`: `G`, `C`, 1, 0 for format 1.0.0 |
 | 4 | 4 | KDF bytes | the log2 of the Argon2 memory in KiB, the passes `t`, the lanes `p`, the variant `v` (0 is Argon2id, 1 is Argon2i) |
 | 8 | 16 | salt | random |
 | 24 | 12 | nonce | random; the same for every block of the file |
@@ -66,7 +67,7 @@ The header is 36 bytes. A message of $b$ bytes has $n = \lfloor b/32 \rfloor + 1
 | Message | Blocks $n$ | Container |
 |---|---|---|
 | 0 to 31 bytes | 1 | 36 + 32 + 32 = 100 bytes, the smallest |
-| 152 bytes (the message in `test/format-1.0.0/hello.bin`) | 5 | 36 + 160 + 32 = 228 bytes |
+| 152 bytes (the message in `test/format-1.2.0/hello.bin` and `test/format-1.0.0/hello.bin`) | 5 | 36 + 160 + 32 = 228 bytes |
 | 1 MiB = 1048576 bytes | 32769 | 36 + 1048608 + 32 = 1048676 bytes |
 
 The four KDF bytes say what a phrase goes through:
@@ -81,7 +82,7 @@ Decryption accepts only these two sets; any other KDF bytes are error 13 before 
 
 ### 1.2 The e-mail form
 
-`act=em` writes the same container as text. The container and one end marker, the byte `FF`, are written three bytes to four characters, with a line break after every 60 characters; the tag lines name the format. This is `test/format-1.0.0/hello-phrase.gcha`, a container of 228 bytes (5 blocks):
+`act=em` writes the same container as text. The container and one end marker, the byte `FF`, are written three bytes to four characters, with a line break after every 60 characters; the tag lines name the format, `GroovyChaCha 1.2.0` or `GroovyChaCha 1.0.0`, and the lines between them are the same for the same bytes. This is `test/format-1.0.0/hello-phrase.gcha`, a container of 228 bytes (5 blocks):
 
 ```
                                                                     an empty line
@@ -104,11 +105,11 @@ number                0 … 11           12 … 37     38 … 63
 character             0 … 9  :  ;      A … Z       a … z
 ```
 
-For a container of $n$ bytes the count is $N = \lceil 4(n+1)/3 \rceil$: 306 for the 228 bytes above, 135 for the smallest container of 100 bytes. The first characters `FoA1` are the magic: `47 43 01` written as four numbers of six bits, 17, 52, 12, 1. The CRC catches damage in transmission; the tag is the authentication. Everything from here on is about the binary container.
+For a container of $n$ bytes the count is $N = \lceil 4(n+1)/3 \rceil$: 306 for the 228 bytes above, 135 for the smallest container of 100 bytes. The first characters `FoA1` are the first three bytes of the magic, `47 43 01`, the same in both formats, written as four numbers of six bits, 17, 52, 12, 1. The CRC catches damage in transmission; the tag is the authentication. Everything from here on is about the binary container.
 
 ### 1.3 From the key file or the phrase to the keys
 
-Both ways in end in the same 32 bytes $K$. A key file holds them as four lines of 16 hexadecimal digits. A phrase is brought into its canonical form and goes through Argon2 with the salt of the header, Argon2i by default and Argon2id with the word `argon2id`, and the 32 bytes of its output are $K$. From $K$ on there is one path: HMAC-SHA-256 under $K$ of a label and the salt gives the tweak key, the MAC key and the mask of the length byte, and HMAC-SHA-256 under the tweak key gives the tweaks. There is no cipher key of the file: the tweak of a block is its ChaCha20 key.
+Both ways in end in the same 32 bytes $K$. A key file holds them as four lines of 16 hexadecimal digits. A phrase is brought into its canonical form and goes through Argon2 with the salt of the header, Argon2i by default and Argon2id with the word `argon2id`, and the 32 bytes of its output are $K$. From $K$ on there is one path: HMAC-SHA-256 under $K$ of a label and the salt gives the tweak key, the MAC key and the mask of the length byte, and HMAC-SHA-256 under the tweak key gives the tweaks. Every label starts with the name of the format, written N below: `GroovyChaCha 1.2.0` or `GroovyChaCha 1.0.0`. There is no cipher key of the file: the tweak of a block is its ChaCha20 key.
 
 ```mermaid
 flowchart TD
@@ -125,9 +126,9 @@ flowchart TD
 
     subgraph underK["HMAC-SHA-256 under K: 3 calls"]
         direction TB
-        m2["GroovyChaCha 1.0.0 tweak ‖ salt"]
-        m3["GroovyChaCha 1.0.0 mac ‖ salt"]
-        m4["GroovyChaCha 1.0.0 pad ‖ salt"]
+        m2["N tweak ‖ salt"]
+        m3["N mac ‖ salt"]
+        m4["N pad ‖ salt"]
     end
     K --> m2
     K --> m3
@@ -135,6 +136,7 @@ flowchart TD
     salt -.-> m2
     salt -.-> m3
     salt -.-> m4
+    salt -. "format 1.2.0" .-> tm
 
     m2 -- "32 bytes" --> tk["K_tw<br/>tweak key"]
     m3 -- "32 bytes" --> mac["K_mac<br/>MAC key"]
@@ -142,7 +144,7 @@ flowchart TD
 
     subgraph underT["HMAC-SHA-256 under K_tw"]
         direction TB
-        tm["GroovyChaCha 1.0.0 block ‖ i<br/>i = block number, 8 bytes,<br/>most significant first<br/>one call per block"]
+        tm["N block ‖ salt ‖ i (1.2.0)<br/>N block ‖ i (1.0.0)<br/>i = block number, 8 bytes,<br/>most significant first<br/>one call per block"]
     end
     tk --> tm
     tm -- "32 bytes" --> D["T_i<br/>tweak of block i"]
@@ -166,25 +168,32 @@ flowchart TD
     class tm,D,mode,body per
 ```
 
-Grey is what comes in, blue is done once per file, amber for every block. The four kinds of HMAC message, byte for byte:
+Grey is what comes in, blue is done once per file, amber for every block. The four kinds of HMAC message, byte for byte, with the name of format 1.2.0 (the name of format 1.0.0 has the same length):
 
 ```
 under K                                                bytes      what is kept of the 32 bytes of output
 
  ┌────────────────────────────┬──────────┐
- │ "GroovyChaCha 1.0.0 tweak" │ salt     │                40      all 32: K_tw
+ │ "GroovyChaCha 1.2.0 tweak" │ salt     │                40      all 32: K_tw
  │ 24 bytes                   │ 16 bytes │
  └────────────────────────────┴──────────┘
  ┌──────────────────────────┬──────────┐
- │ "GroovyChaCha 1.0.0 mac" │ salt     │                  38      all 32: K_mac
+ │ "GroovyChaCha 1.2.0 mac" │ salt     │                  38      all 32: K_mac
  │ 22 bytes                 │ 16 bytes │
  └──────────────────────────┴──────────┘
  ┌──────────────────────────┬──────────┐
- │ "GroovyChaCha 1.0.0 pad" │ salt     │                  38      the first byte: λ
+ │ "GroovyChaCha 1.2.0 pad" │ salt     │                  38      the first byte: λ
  │ 22 bytes                 │ 16 bytes │
  └──────────────────────────┴──────────┘
 
-under K_tw
+under K_tw, format 1.2.0
+
+ ┌────────────────────────────┬──────────┬─────────────────────┐
+ │ "GroovyChaCha 1.2.0 block" │ salt     │ block number i      │     48      all 32: T_i (section 3)
+ │ 24 bytes                   │ 16 bytes │ 8 bytes, big-endian │
+ └────────────────────────────┴──────────┴─────────────────────┘
+
+under K_tw, format 1.0.0
 
  ┌────────────────────────────┬─────────────────────┐
  │ "GroovyChaCha 1.0.0 block" │ block number i      │     32      all 32: T_i (section 3)
@@ -269,10 +278,18 @@ The XOR of the block never moves a byte; only the rounds of ChaCha20 do (section
 
 ### 3.1 How 32 bytes make the tweak of one block
 
-One HMAC-SHA-256 call gives the 32 bytes of one tweak. The message is the label and the block number $i$; the first block is number 0.
+One HMAC-SHA-256 call gives the 32 bytes of one tweak. In format 1.2.0 the message is the label, the salt of the file and the block number $i$; in format 1.0.0 it is the label and the block number. The first block is number 0.
 
 ```
-HMAC message for block i                 (32 bytes)
+HMAC message for block i, format 1.2.0          (48 bytes)
+
+offset    0                            24             40                     48
+         ┌────────────────────────────┬──────────────┬──────────────────────┐
+         │ "GroovyChaCha 1.2.0 block" │ salt         │ block number i       │
+         │ 24 bytes                   │ 16 bytes     │ 8 bytes, big-endian  │
+         └────────────────────────────┴──────────────┴──────────────────────┘
+
+HMAC message for block i, format 1.0.0          (32 bytes)
 
 offset    0                            24                              32
          ┌────────────────────────────┬───────────────────────────────┐
@@ -294,14 +311,14 @@ output   bytes    0 ……………………………………………………
 
 The block number goes into the HMAC message whole, as 8 bytes; the counter of the state holds its low 32 bits, so it wraps after $2^{32}$ blocks (128 GiB), while every block keeps its own tweak.
 
-The HMAC key is the tweak key $K_{tw}$, 32 bytes. The salt is not in the message: it is in $K_{tw}$, which is made from $K$ and the salt (section 1.3). SHA-256 has a 64-byte block, so $K_{tw}$ is zero-padded, XORed with the two HMAC pad constants and absorbed once when the cipher is set up; each block starts from a copy of those two states. A 32-byte message plus the 9 bytes of padding and length fits one SHA-256 block, and so does the 32-byte inner digest, so one call is exactly two compressions.
+The HMAC key is the tweak key $K_{tw}$, 32 bytes, which is made from $K$ and the salt (section 1.3). In format 1.2.0 the salt is in the message as well, so the tweaks of files with different salts are made from different messages, whatever their tweak keys; that is what gives format 1.2.0 its bound for the files of many keys at once ([ANALYSIS.md](ANALYSIS.md), section 3.2). In format 1.0.0 the salt reaches the tweak through $K_{tw}$ only. SHA-256 has a 64-byte block, so $K_{tw}$ is zero-padded, XORed with the two HMAC pad constants and absorbed once when the cipher is set up; each block starts from a copy of those two states. A message of 48 bytes (format 1.2.0) or 32 bytes (format 1.0.0) plus the 9 bytes of padding and length fits one SHA-256 block, and so does the 32-byte inner digest, so one call is exactly two compressions in both formats.
 
 ```mermaid
 flowchart LR
     K["K_tw<br/>32 B, zero-padded to 64 B"]
     K --> ip["K_tw ⊕ 0x36 × 64"] --> inner["SHA-256 state <i>inner</i><br/>computed once per file"]
     K --> op["K_tw ⊕ 0x5c × 64"] --> outer["SHA-256 state <i>outer</i><br/>computed once per file"]
-    inner -. "copy" .-> a["absorb 32-byte message<br/>1 compression"]
+    inner -. "copy" .-> a["absorb 48-byte message (1.2.0)<br/>or 32-byte message (1.0.0)<br/>1 compression"]
     a --> dg["32-byte inner digest"]
     outer -. "copy" .-> b["absorb inner digest<br/>1 compression"]
     dg --> b
@@ -370,18 +387,20 @@ flowchart LR
         mk["K_mac, 32 B"]
         lm["λ, 1 B"]
         nc["nonce, 12 B<br/>from the header"]
+        sl["salt, 16 B<br/>from the header"]
         tk --> H["HMAC pad states<br/>2 compressions"]
     end
     subgraph blk["computed for every block i"]
         direction TB
-        idx["block number i"] --> Tm["32-byte message"]
+        idx["block number i"] --> Tm["48-byte message (1.2.0),<br/>32-byte message (1.0.0)"]
         Tm --> T["T_i, 32 B<br/>1 HMAC call"]
         idx --> ctr["counter i mod 2^32"]
     end
     H --> Tm
+    sl -. "format 1.2.0" .-> Tm
     classDef once fill:#e0f2fe,stroke:#0369a1
     classDef per fill:#fef3c7,stroke:#b45309
-    class tk,mk,lm,nc,H once
+    class tk,mk,lm,nc,sl,H once
     class idx,Tm,T,ctr per
 ```
 
@@ -390,7 +409,7 @@ flowchart LR
 | $K$ | the key file; with a phrase, the file | the salt, with a phrase |
 | $K_{tw}$, $K_{mac}$, $\lambda$ | the file | the salt |
 | the nonce | the file | drawn at random for every file |
-| $T_i$ | the block | the block number and the salt |
+| $T_i$ | the block | the block number and the salt: through $K_{tw}$ in both formats, and in format 1.2.0 also in its message |
 | the counter | the block | the block number, modulo $2^{32}$ |
 
 ## 4. One block through ChaCha20 with the tweak
@@ -545,12 +564,12 @@ A quarter round changes each of its four words twice and lets every one of them 
 
 ## 7. Work per block and per file
 
-Counted from the code, for encryption and for decryption alike:
+Counted from the code, for encryption and for decryption alike, and the same in both formats:
 
 ```
 per 32-byte block
   ChaCha20 block functions   ████            1      (20 rounds, 80 quarter rounds; 64 bytes out, 32 used)
-  SHA-256 compressions       ██████████      2.5    (2 for the tweak: one HMAC call, a 32-byte message;
+  SHA-256 compressions       ██████████      2.5    (2 for the tweak: one HMAC call, a 48-byte or 32-byte message;
                                                      0.5 for the tag: 32 of the 64 bytes of a block of SHA-256)
   32-byte XORs               ████            1      (the keystream onto the block)
 
@@ -565,7 +584,7 @@ per file, after the last block
                                       and ciphertext, 1 for the outer hash
 ```
 
-One bar cell is a quarter of an operation. The tweak message is the 24-byte label and the 8-byte block number, 32 bytes; with the 9 bytes of SHA-256 padding and length it fits one 64-byte block, so the inner hash is one compression and the outer hash, over the 32-byte inner digest, one more. A quarter round is 4 additions, 4 XORs and 4 rotations of 32-bit words, so one block function is 320 of each and 16 additions of the input state. A file of $n$ blocks takes $n$ ChaCha20 block functions and
+One bar cell is a quarter of an operation. The tweak message is the 24-byte label, in format 1.2.0 the 16-byte salt, and the 8-byte block number: 48 bytes in format 1.2.0, 32 in format 1.0.0; with the 9 bytes of SHA-256 padding and length either fits one 64-byte block, so the inner hash is one compression and the outer hash, over the 32-byte inner digest, one more. A quarter round is 4 additions, 4 XORs and 4 rotations of 32-bit words, so one block function is 320 of each and 16 additions of the input state. A file of $n$ blocks takes $n$ ChaCha20 block functions and
 
 $$13 + 2n + \lceil (45 + 32n)/64\rceil$$
 
@@ -574,14 +593,14 @@ compressions of SHA-256:
 | File | Blocks $n$ | ChaCha20 block functions | SHA-256 compressions |
 |---|---|---|---|
 | the smallest, 100 bytes | 1 | 1 | 17 |
-| `test/format-1.0.0/hello.bin`, 228 bytes | 5 | 5 | 27 |
+| `test/format-1.2.0/hello.bin` or `test/format-1.0.0/hello.bin`, 228 bytes | 5 | 5 | 27 |
 | 1 MiB of message | 32769 | 32769 | 81937 |
 
 The compressions per block tend to 2.5: SHA-256 does more of the work than ChaCha20 does.
 
 A guess of $K$ against the smallest file takes 9 of the 17 compressions (the MAC key and the tag) and no ChaCha20 block function at all ([ANALYSIS.md](ANALYSIS.md), section 5.6).
 
-Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux, program 1.0.0, the build of the `ci` preset, best of three: 16 MiB take 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s, and 0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`); 1 MiB takes 0.036 s to encrypt and 0.038 s to decrypt. The HMAC-SHA-256 of every block, two compressions, sets the speed, so the vector code does not make the program faster. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.8 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
+Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux, program 1.0.0, the build of the `ci` preset, best of three: 16 MiB take 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s, and 0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`); 1 MiB takes 0.036 s to encrypt and 0.038 s to decrypt. The HMAC-SHA-256 of every block, two compressions, sets the speed, so the vector code does not make the program faster. The two formats run at the same speed, since a tweak is two compressions in both: the program that writes both, built and measured the same way, takes 0.40 s to encrypt and 0.39 s to decrypt 16 MiB in format 1.2.0, and 0.41 s and 0.40 s in format 1.0.0. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.8 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
 
 ---
 

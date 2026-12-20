@@ -2,13 +2,55 @@
 
 All notable changes to GroovyChaCha, newest first. Every release says whether the **file format**
 changed, because that decides whether files written by one release can be read by another.
-A format is named after the release that introduced it. The program reads and writes one format,
-GroovyChaCha 1.0.0; see section 1 of the [README](README.md).
+A format is named after the release that introduced it. The program reads and writes two formats,
+GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.2.0 when nothing asks; see section 1 of
+the [README](README.md).
 
 Maintainers: add the entry for a release here before tagging it. The section of the tag's version is
 the text of the GitHub Release (the skill make-release, `.github/skills/make-release/SKILL.md`).
 
 ## [Unreleased]
+
+**Format GroovyChaCha 1.2.0 is added**, and encryption writes it when nothing asks. Format 1.0.0 is
+unchanged and still read and written (`format=1.0.0`). Releases 1.0.0 to 1.1.1 cannot read files of
+format 1.2.0: error 13, and error 8 for an e-mail message.
+
+### Added
+
+- **File format GroovyChaCha 1.2.0.** It is format 1.0.0 with one more input to every tweak: the tweak of
+  block i is HMAC-SHA-256 under the tweak key of `"GroovyChaCha 1.2.0 block"`, the salt of the file and i,
+  so the salt is in the message of every tweak as well as in the tweak key. The labels and the e-mail tag
+  lines carry the name `GroovyChaCha 1.2.0`, and a binary file starts with `G`, `C`, 1, 0x20; the header,
+  the sizes, the key derivation, the padding, the tag and the e-mail encoding are those of format 1.0.0.
+  With the salt in every message, the tweaks of all files can be replaced by random values at once, whatever
+  key made them, and the bound of ANALYSIS.md section 3.2 for many keys at once comes to about
+  4t/2^256 for work t, reaching 1 at about 2^254, where format 1.0.0 reaches 1 at about 2^250. The message
+  of a tweak is 48 bytes, which fits one block of SHA-256 as the 32 bytes of format 1.0.0 do: a tweak is
+  two compressions in both formats, and the speed is the same.
+- **The word `format=` and the variable `GROOVYCHACHA_FORMAT`.** `format=1.0.0` or `format=1.2.0` chooses
+  the format that encryption writes; the variable does the same when the word is not given. A value that
+  names no format is error 4 (for the variable when encrypting without the word), and `format=` twice is
+  error 9, all before a phrase is asked for. A run takes four to seven arguments. Decryption takes the
+  format from the magic of a container or from the tag lines of an e-mail text, which must name the
+  format of the container between them (error 13); a BEGIN line of one format with the END line of the
+  other is error 11.
+- **Fixtures of format 1.2.0.** `test/format-1.2.0/` holds a binary file made with `sample.key` and three
+  e-mail texts made with phrases (the ASCII and the non-ASCII phrase with Argon2i, the ASCII phrase with
+  Argon2id), written once from the text of `hello.gcha` and never regenerated. An implementation of both
+  formats that shares no code with the program opens all four.
+- **Tests of both formats.** Known answers of the keys, the tweaks and the blocks of format 1.2.0 from that
+  implementation, next to those of format 1.0.0; the round trips, the block tests, the residue scan, the
+  KDF bytes of a file, the constant-time checks and the interop between the builds (three more cases, made
+  with `format=1.0.0`) in both formats; and the function `formats` of `test_e2e` for the word, the variable
+  and the files of one format under the magic or the tag lines of the other.
+
+### Changed
+
+- **Encryption writes format 1.2.0 when nothing asks.** Write `format=1.0.0` for someone who runs release
+  1.1.1 or before. The same key file and the same phrase open both formats.
+- **The documents** describe both formats: README, SECURITY, STRUCTURE, TESTING, VISUALIZATION and
+  ANALYSIS, which gives the bound of format 1.2.0 next to that of format 1.0.0. The skill make-release
+  adds a format next to the others.
 
 ## [1.1.1] - 2026-12-19
 
