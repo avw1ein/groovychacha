@@ -34,7 +34,7 @@ else
 fi
 
 VERSION=$(sed -n 's/^#define PACKAGE_VERSION "\(.*\)"/\1/p' src/version.h)
-FORMAT=$(sed -n 's/^#define FORMAT_NAME "GroovyChaCha \(.*\)"/\1/p' src/version.h)
+FORMAT=$(sed -n 's/^#define FORMAT_NAME_[0-9]* "GroovyChaCha \(.*\)"/\1/p' src/version.h | paste -sd, - | sed 's/,/, /g')
 UNICODE=$(sed -n 's/^#define UNICODE_VERSION "\(.*\)"/\1/p' src/unicode_tables.h)
 # A remote may carry a user name and a token before the host: they stay out of the SBOM.
 REPO=$(git config --get remote.origin.url 2>/dev/null | sed 's#\.git$##; s#^git@github.com:#https://github.com/#; s#^\([a-z+]*://\)[^/@]*@#\1#' || true)

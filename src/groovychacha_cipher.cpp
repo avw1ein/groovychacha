@@ -9,30 +9,40 @@
 
 namespace {
 
-const char BLOCK_LABEL[] = FORMAT_NAME " block";
-
 // Blocks per call of chacha20_blocks: as many as the widest vector code takes at once.
 enum { BATCH = 8 };
 
 }  // namespace
 
-GroovyChaChaCipher::GroovyChaChaCipher(const uint8_t tweakkey[32], const uint8_t nonce[NONCE_LEN])
+GroovyChaChaCipher::GroovyChaChaCipher(const uint8_t tweakkey[32], const uint8_t nonce[NONCE_LEN], Format format, const uint8_t salt[SALT_LEN])
   : tweakmac_(tweakkey, 32)
 {
   memcpy(nonce_, nonce, NONCE_LEN);
+  // The name of the format and " block", then the salt in format 1.2.0.
+  const FormatInfo &f = format_info(format);
+  const size_t name_len = strlen(f.name);
+  static_assert(sizeof FORMAT_NAME_100 == 19 && sizeof FORMAT_NAME_120 == 19, "the label is a name of 18 characters and \" block\"");
+  memcpy(head_, f.name, name_len);
+  memcpy(head_ + name_len, " block", 6);
+  head_len_ = name_len + 6;
+  if (f.salt_in_tweak) {
+    memcpy(head_ + head_len_, salt, SALT_LEN);
+    head_len_ += SALT_LEN;
+  }
 }
 
 GroovyChaChaCipher::~GroovyChaChaCipher()
 {
   wipe(nonce_, sizeof nonce_);
+  wipe(head_, sizeof head_);
 }
 
 void GroovyChaChaCipher::tweak(uint64_t i, uint8_t out[32]) const
 {
-  uint8_t msg[sizeof BLOCK_LABEL - 1 + 8];
-  memcpy(msg, BLOCK_LABEL, sizeof BLOCK_LABEL - 1);
-  for (int k = 0; k < 8; k++) msg[sizeof BLOCK_LABEL - 1 + k] = (uint8_t)(i >> (56 - 8 * k));
-  tweakmac_.mac(msg, sizeof msg, out);
+  uint8_t msg[sizeof head_ + 8];
+  memcpy(msg, head_, head_len_);
+  for (int k = 0; k < 8; k++) msg[head_len_ + k] = (uint8_t)(i >> (56 - 8 * k));
+  tweakmac_.mac(msg, head_len_ + 8, out);
 }
 
 // Every block has its own ChaCha20 key, so no keystream is ever used twice; the counter is the block

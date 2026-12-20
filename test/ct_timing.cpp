@@ -37,6 +37,9 @@
 #include "test_os.h"
 #include "text.h"
 
+// The salt of a cipher in format 1.0.0, whose tweaks do not hold it.
+static const uint8_t NO_SALT[SALT_LEN] = {};
+
 namespace {
 
 typedef std::chrono::steady_clock Clock;
@@ -180,7 +183,7 @@ int main(int argc, char **argv)
     uint8_t tweakkey[32], nonce[NONCE_LEN];
     random_bytes(tweakkey, sizeof tweakkey);
     random_bytes(nonce, sizeof nonce);
-    const GroovyChaChaCipher c(tweakkey, nonce);
+    const GroovyChaChaCipher c(tweakkey, nonce, FORMAT_100, NO_SALT);
     std::vector<uint8_t> zdata(256, 0), rdata(256), input(256), work(256);
     random_bytes(rdata.data(), 256);
     check("GroovyChaChaCipher, zero or random data", [&](int cls) { input = cls ? rdata : zdata; }, [&] {
@@ -198,7 +201,7 @@ int main(int argc, char **argv)
     random_bytes(salt, sizeof salt);
     check("derive_keys, zero or random key file", [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof in.key); }, [&] {
       for (int i = 0; i < 5; i++) {
-        const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF);
+        const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, FORMAT_100);
         sink = km.lenmask;
       }
     }, 2000 * scale);
@@ -263,7 +266,7 @@ int main(int argc, char **argv)
     for (int n = 0; n < NL; n++) random_bytes(in.key[n], 8);
     Buf sealed(300);
     random_bytes(sealed.data(), sealed.size());
-    seal(sealed, in, KEYFILE_KDF);
+    seal(sealed, in, FORMAT_100, KEYFILE_KDF);
     Buf d;
     d.reserve(sealed.size());
     intptr_t saved = silence_stderr();  // errorexit reports to stderr

@@ -146,14 +146,20 @@ void labelled(const Hmac256 &prf, const char *label, size_t label_len, const uin
 
 }  // namespace
 
-// The labels differ in the word after the name of the format, so the keys are outputs of one PRF under K
-// at different inputs: the tweak key is HMAC(K, "GroovyChaCha 1.0.0 tweak" | salt), the MAC key
-// HMAC(K, "GroovyChaCha 1.0.0 mac" | salt), and the mask of the length byte the first byte of
-// HMAC(K, "GroovyChaCha 1.0.0 pad" | salt). There is no cipher key: the tweak of a block is its ChaCha20
-// key (groovychacha_cipher.h). A phrase gives K as 32 bytes of Argon2 output.
-KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf)
+// The labels are the name of the format and a word, so the keys are outputs of one PRF under K at
+// different inputs: the tweak key is HMAC(K, "GroovyChaCha N tweak" | salt), the MAC key
+// HMAC(K, "GroovyChaCha N mac" | salt), and the mask of the length byte the first byte of
+// HMAC(K, "GroovyChaCha N pad" | salt), with N the format, 1.0.0 or 1.2.0. There is no cipher key: the
+// tweak of a block is its ChaCha20 key (groovychacha_cipher.h). A phrase gives K as 32 bytes of Argon2 output.
+KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf, Format format)
 {
-  static const char tweak[] = FORMAT_NAME " tweak", mac[] = FORMAT_NAME " mac", pad[] = FORMAT_NAME " pad";
+  const char *name = format_info(format).name;
+  const size_t name_len = strlen(name);
+  static_assert(sizeof FORMAT_NAME_100 == 19 && sizeof FORMAT_NAME_120 == 19, "a label is a name of 18 characters and a word");
+  char tweak[24], mac[24], pad[24];
+  memcpy(tweak, name, name_len); memcpy(tweak + name_len, " tweak", 6);
+  memcpy(mac, name, name_len); memcpy(mac + name_len, " mac", 4);
+  memcpy(pad, name, name_len); memcpy(pad + name_len, " pad", 4);
   KeyMaterial km;
   uint8_t K[KEY_LEN], out[32];
   if (in.usephrase) {
@@ -166,9 +172,9 @@ KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams
   }
   {
     const Hmac256 prf(K, sizeof K);
-    labelled(prf, tweak, sizeof tweak - 1, salt, km.tweakkey);
-    labelled(prf, mac, sizeof mac - 1, salt, km.mackey);
-    labelled(prf, pad, sizeof pad - 1, salt, out);
+    labelled(prf, tweak, name_len + 6, salt, km.tweakkey);
+    labelled(prf, mac, name_len + 4, salt, km.mackey);
+    labelled(prf, pad, name_len + 4, salt, out);
     km.lenmask = out[0];
   }
   wipe(K, sizeof K);

@@ -86,6 +86,10 @@ bool lock_required();
 bool argon2i_requested();
 // True if the environment selects Argon2id for encryption in phrase mode (GROOVYCHACHA_ARGON2ID=1).
 bool argon2id_requested();
+// The value of GROOVYCHACHA_FORMAT, which names the format that encryption writes; empty if it is not
+// set or empty. A value that is not ASCII or longer than 15 characters comes back as "?", which names no
+// format.
+std::string format_requested();
 // Faults in and locks a window of stack below the caller, so that keys, key schedules and hash
 // intermediates held in local variables cannot be swapped out. Call once, early in main; best effort.
 void lock_stack();

@@ -34,6 +34,9 @@
 #include "groovychacha_cipher.h"
 #include "text.h"
 
+// The salt of a cipher in format 1.0.0, whose tweaks do not hold it.
+static const uint8_t NO_SALT[SALT_LEN] = {};
+
 static int fails;
 
 static void secret(void *p, size_t n) { VALGRIND_MAKE_MEM_UNDEFINED(p, n); }
@@ -159,9 +162,9 @@ int main(int argc, char **argv)
     fill(salt, sizeof salt, 23);
     fill(nonce, sizeof nonce, 24);
     secret(in.key, sizeof in.key);
-    KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF);
+    KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, FORMAT_100);
 
-    GroovyChaChaCipher c(km.tweakkey, nonce);
+    GroovyChaChaCipher c(km.tweakkey, nonce, FORMAT_100, NO_SALT);
     Buf plain(200);
     fill(plain.data(), plain.size(), 35);
     Buf data = plain;
@@ -200,7 +203,7 @@ int main(int argc, char **argv)
     Buf d(1000);
     fill(d.data(), d.size(), 45);
     secret(d.data(), d.size());
-    seal(d, in, KEYFILE_KDF);
+    seal(d, in, FORMAT_100, KEYFILE_KDF);
     declassify(d.data(), d.size());
     declassify(in.key, sizeof in.key);
     expect(d.size() == HDR_LEN + 1024 + TAG_LEN, "sealed size");
@@ -217,13 +220,13 @@ int main(int argc, char **argv)
     KeyInput open;
     open.usephrase = true;
     open.phrase.assign(phrase, phrase + sizeof phrase - 1);
-    KeyMaterial want = derive_keys(open, salt, small);
+    KeyMaterial want = derive_keys(open, salt, small, FORMAT_100);
 
     KeyInput in;
     in.usephrase = true;
     in.phrase.assign(phrase, phrase + sizeof phrase - 1);
     secret(in.phrase.data(), in.phrase.size());
-    KeyMaterial km = derive_keys(in, salt, small);
+    KeyMaterial km = derive_keys(in, salt, small, FORMAT_100);
     declassify(km.tweakkey, sizeof km.tweakkey);
     declassify(km.mackey, sizeof km.mackey);
     declassify(&km.lenmask, 1);

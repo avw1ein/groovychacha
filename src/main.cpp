@@ -24,15 +24,18 @@ struct Args {
   bool usephrase = false;
   bool requirelock = false;
   bool argon2i = false, argon2id = false;  // the phrase KDF; neither: the variables, else DEFAULT_KDF
+  bool format_given = false;  // format= names the format to write; else GROOVYCHACHA_FORMAT, else DEFAULT_FORMAT
+  Format format = DEFAULT_FORMAT;
   std::string in, out, keyfile;
 };
 
 void usage()
 {
+  const std::string unasked = format_info(DEFAULT_FORMAT).version;
   write_message(MSG_OUT,
     "GroovyChaCha " PACKAGE_VERSION " Copyright (C) by Andy van Wezel 2026\n\n"
     "Usage: groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile\n"
-    "                [argon2i|argon2id] [requirelock]\n"
+    "                [format=1.0.0|1.2.0] [argon2i|argon2id] [requirelock]\n"
     " e            Encryption.\n"
     " d            Decryption.\n"
     " em           Encryption to e-mail message.\n"
@@ -41,14 +44,20 @@ void usage()
     " outfile      Result of en/decryption.\n"
     " keyfile      Contains the four keys.\n"
     " phrase       Prompt for a phrase (20 to 1000 characters, 2 GiB of memory).\n"
+    " format=1.0.0, format=1.2.0\n"
+    "              Optional, when encrypting: the file format to write (or GROOVYCHACHA_FORMAT=1.0.0\n"
+    "              or =1.2.0). Without the word or the variable: " + unasked + ". Releases 1.0.0 to 1.1.1\n"
+    "              read format 1.0.0 only. A word goes before the variable. Decryption needs no\n"
+    "              word: the file says which format it is.\n"
     " argon2i, argon2id\n"
     "              Optional, when encrypting with phrase: how the phrase becomes keys. Argon2i\n"
     "              (the default; GROOVYCHACHA_ARGON2I=1) is for a machine shared with untrusted code,\n"
     "              Argon2id (GROOVYCHACHA_ARGON2ID=1) is about four times faster. A word goes before\n"
     "              a variable. Decryption needs no word.\n"
     " requirelock  Optional, with phrase: stop (error 15) if the 2 GiB cannot be locked in RAM.\n\n"
-    "*GroovyChaCha encrypts textfiles or executables in format " FORMAT_NAME ": ChaCha20 on\n"
+    "*GroovyChaCha encrypts textfiles or executables in format 1.2.0 or 1.0.0: ChaCha20 on\n"
     " 256-bit blocks, every block with its own 256-bit tweak as its key, under a 256-bit key.\n"
+    " In format 1.2.0 the message of every tweak also holds the salt of the file.\n"
     " Output is authenticated (HMAC-SHA-256).\n"
     "*GroovyChaCha is free software released under the MIT License (see the LICENSE file),\n"
     " and provided as is. Andy van Wezel makes no claims and offers no warranties\n"
@@ -64,8 +73,8 @@ Args parse_args(const std::vector<std::string> &argv)
   Args a;
   int bewerking = -1;  // 1 = encrypt, 2 = decrypt, 0 = invalid
 
-  // The program, the four that every run needs, and at most one word of each of the two optional kinds.
-  if (argv.size() < 5 || argv.size() > 7) errorexit(3);
+  // The program, the four that every run needs, and at most one word of each of the three optional kinds.
+  if (argv.size() < 5 || argv.size() > 8) errorexit(3);
 
   for (size_t i = 1; i < argv.size(); i++) {
     const std::string &arg = argv[i];
@@ -100,6 +109,11 @@ Args parse_args(const std::vector<std::string> &argv)
     } else if (name == "argon2id") {
       if (a.argon2id) { errarg = "argon2id"; errorexit(9); }
       a.argon2id = true;
+    } else if (name == "format=") {
+      if (a.format_given) { errarg = "format="; errorexit(9); }
+      // The value must name a format, also when decrypting, where it changes nothing.
+      if (!format_of_version(val, &a.format)) { errarg = arg; errorexit(4); }
+      a.format_given = true;
     } else if (name == "phrase") {
       if (a.usephrase) { errarg = "phrase"; errorexit(9); }
       a.usephrase = true;
@@ -133,7 +147,13 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
   Args args = parse_args(argv);
 
   // What encryption writes. A word goes before a variable, and of the two KDF variables Argon2i goes
-  // first. Decryption follows the header of the file.
+  // first. Decryption follows the file: its magic or its tag lines for the format, its header for the
+  // KDF. All of it is settled before a phrase is asked for.
+  Format format = args.format;
+  if (args.encrypt && !args.format_given) {
+    const std::string v = format_requested();
+    if (!v.empty() && !format_of_version(v, &format)) { errarg = "GROOVYCHACHA_FORMAT"; errorexit(4); }
+  }
   KdfParams kdf = KEYFILE_KDF;
   if (args.usephrase)
     kdf = args.argon2i ? ARGON2I_KDF : args.argon2id ? ARGON2ID_KDF : argon2i_requested() ? ARGON2I_KDF : argon2id_requested() ? ARGON2ID_KDF : DEFAULT_KDF;
@@ -150,11 +170,15 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
 
   Buf d = readfile(args.in);
   if (args.encrypt) {
-    seal(d, keys, kdf);
-    if (!args.binary) d = high2low(d);
-  } else {
-    if (!args.binary) d = low2high(d, args.in);
+    seal(d, keys, format, kdf);
+    if (!args.binary) d = high2low(d, format);
+  } else if (args.binary) {
     unseal(d, keys);
+  } else {
+    // The tag lines of an e-mail text name a format, and the container inside must be of that format.
+    Format tagged = FORMAT_100;
+    d = low2high(d, args.in, &tagged);
+    unseal(d, keys, &tagged);
   }
   writefile(args.out, d);
   return 0;

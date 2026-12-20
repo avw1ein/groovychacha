@@ -523,6 +523,20 @@ bool argon2id_requested()
   return GetEnvironmentVariableW(L"GROOVYCHACHA_ARGON2ID", v, 2) == 1 && v[0] == L'1';
 }
 
+std::string format_requested()
+{
+  wchar_t v[16] = {};
+  const DWORD n = GetEnvironmentVariableW(L"GROOVYCHACHA_FORMAT", v, 16);
+  if (n == 0) return std::string();  // not set, or empty
+  if (n >= 16) return "?";           // too long: the size it would need
+  std::string r;
+  for (DWORD i = 0; i < n; i++) {
+    if (v[i] < 0x20 || v[i] > 0x7E) return "?";
+    r += (char)v[i];
+  }
+  return r;
+}
+
 void lock_stack()
 {
   size_t page = page_size();

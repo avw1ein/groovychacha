@@ -43,7 +43,7 @@ bool kdf_ok(const KdfParams &k);
 // file could choose a small table or a single pass for the phrase of whoever opens it.
 bool kdf_written(const KdfParams &k);
 
-KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf);
+KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf, Format format);
 
 // The value of a hexadecimal digit, with bit 8 set if c is none, computed without a branch or a table
 // index on c (key digits are secret). Public for test/ct_valgrind.cpp.

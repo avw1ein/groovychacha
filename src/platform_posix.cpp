@@ -626,6 +626,16 @@ bool argon2id_requested()
   return v && v[0] == '1' && v[1] == '\0';
 }
 
+std::string format_requested()
+{
+  const char *v = getenv("GROOVYCHACHA_FORMAT");
+  if (!v) return std::string();
+  std::string r(v);
+  for (char c : r)
+    if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7E) return "?";
+  return r.size() > 15 ? "?" : r;
+}
+
 
 
 void lock_stack()
