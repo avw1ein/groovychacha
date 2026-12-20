@@ -243,7 +243,13 @@ struct Shape { const char *word, *name; std::string magic; };
 const Shape F100 = { "format=1.0.0", "GroovyChaCha 1.0.0", B({ 'G', 'C', 1, 0x00 }) };
 const Shape F120 = { "format=1.2.0", "GroovyChaCha 1.2.0", B({ 'G', 'C', 1, 0x20 }) };
 // The format that the program writes when nothing asks for one.
-const Shape &UNASKED = F100;
+const Shape &UNASKED = F120;
+// A command in a format: with its word, but for the format written when nothing asks, which gets none.
+std::vector<std::string> in_format(std::vector<std::string> args, const Shape &f)
+{
+  if (&f != &UNASKED) args.push_back(f.word);
+  return args;
+}
 
 std::string hello_txt;  // what hello.gcha holds
 
@@ -268,28 +274,43 @@ void golden_files(const std::string &phrase, const std::string &utf8_phrase)
         with_stdin(phrase + "\n"));
   need(get(T("g4.txt")) == hello_txt, "Argon2id phrase fixture decrypts to something else");
   passed("files of format 1.0.0 decrypt (binary, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
+
+  // Written when format 1.2.0 was frozen and never regenerated, from the text of hello.gcha, in the same
+  // way: the two phrase files without a name for the KDF hold Argon2i.
+  sd_ok(act("d", R("test/format-1.2.0/hello.bin"), T("h1.txt"), R("sample.key")), "binary fixture of 1.2.0 does not decrypt");
+  need(get(T("h1.txt")) == hello_txt, "binary fixture of 1.2.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.2.0/hello-phrase.gcha"), T("h2.txt"), "phrase"), "phrase fixture of 1.2.0 does not decrypt", with_stdin(phrase + "\n"));
+  need(get(T("h2.txt")) == hello_txt, "phrase fixture of 1.2.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.2.0/hello-utf8-phrase.gcha"), T("h3.txt"), "phrase"), "non-ASCII phrase fixture of 1.2.0 does not decrypt",
+        with_stdin(utf8_phrase + "\n"));
+  need(get(T("h3.txt")) == hello_txt, "non-ASCII phrase fixture of 1.2.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.2.0/hello-argon2id-phrase.gcha"), T("h4.txt"), "phrase"), "Argon2id phrase fixture of 1.2.0 does not decrypt",
+        with_stdin(phrase + "\n"));
+  need(get(T("h4.txt")) == hello_txt, "Argon2id phrase fixture of 1.2.0 decrypts to something else");
+  passed("files of format 1.2.0 decrypt (binary, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
 }
 
-void round_trips()
+void round_trips(const Shape &f)
 {
   // The sizes are around the block.
   for (size_t size : { 0, 1, 31, 32, 33, 255, 256, 257, 1000, 5000 }) {
-    const std::string what = str((int)size) + " bytes";
+    const std::string what = str((int)size) + " bytes in " + f.name;
     std::string data = random_bytes(size);
     put(T("in.bin"), data);
-    sd_ok(act("e", T("in.bin"), T("e.bin"), R("sample.key")), "encryption of " + what);
+    sd_ok(in_format(act("e", T("in.bin"), T("e.bin"), R("sample.key")), f), "encryption of " + what);
+    need(get(T("e.bin")).compare(0, 4, f.magic) == 0, "encryption of " + what + " wrote another format");
     sd_ok(act("d", T("e.bin"), T("d.bin"), R("sample.key")), "decryption of " + what);
     need(get(T("d.bin")) == data, "binary round trip of " + what);
-    sd_ok(act("em", T("in.bin"), T("e.txt"), R("sample.key")), "e-mail encryption of " + what);
+    sd_ok(in_format(act("em", T("in.bin"), T("e.txt"), R("sample.key")), f), "e-mail encryption of " + what);
     sd_ok(act("dm", T("e.txt"), T("d2.bin"), R("sample.key")), "e-mail decryption of " + what);
     need(get(T("d2.bin")) == data, "e-mail round trip of " + what);
   }
-  passed("round trips (binary and e-mail style)");
+  passed((std::string("round trips (binary and e-mail style) in ") + f.name).c_str());
 
   put(T("in.bin"), random_bytes(1));
-  sd_ok(act("e", T("in.bin"), T("e.bin"), R("sample.key")), "encryption of one byte");
+  sd_ok(in_format(act("e", T("in.bin"), T("e.bin"), R("sample.key")), f), "encryption of one byte");
   need(get(T("e.bin")).size() == HDR + BLOCK + TAG, "unexpected container size");
-  passed("a container is header + one block + 32-byte tag");
+  passed((std::string("a container is header + one block + 32-byte tag in ") + f.name).c_str());
 }
 
 void phrases(const std::string &phrase)
@@ -549,6 +570,24 @@ void formats()
   }
   passed("format= and GROOVYCHACHA_FORMAT write either format, binary and e-mail; the word goes first; each file opens with any word");
 
+  // Without the word or the variable the program writes 1.2.0; with either of 1.0.0 it writes 1.0.0. An
+  // e-mail text names only its own format.
+  sd_ok(act("e", T("fm.in"), T("fm.d.bin"), key), "encryption without a word");
+  need(is_binary_of(T("fm.d.bin"), F120), "without a word the program did not write a container of GroovyChaCha 1.2.0");
+  sd_ok(act("em", T("fm.in"), T("fm.d.txt"), key), "e-mail encryption without a word");
+  need(is_text_of(T("fm.d.txt"), F120) && get(T("fm.d.txt")).find("1.0.0") == std::string::npos, "without a word the program did not write an e-mail text of GroovyChaCha 1.2.0 alone");
+  for (int by_word = 0; by_word < 2; by_word++) {
+    const RunOptions o = by_word ? RunOptions() : env("1.0.0");
+    const std::string how = by_word ? "format=1.0.0" : "GROOVYCHACHA_FORMAT=1.0.0";
+    std::vector<std::string> b = act("e", T("fm.in"), T("fm.o.bin"), key), m = act("em", T("fm.in"), T("fm.o.txt"), key);
+    if (by_word) { b.push_back("format=1.0.0"); m.push_back("format=1.0.0"); }
+    sd_ok(b, "encryption with " + how, o);
+    need(is_binary_of(T("fm.o.bin"), F100), how + " did not write a container of GroovyChaCha 1.0.0");
+    sd_ok(m, "e-mail encryption with " + how, o);
+    need(is_text_of(T("fm.o.txt"), F100) && get(T("fm.o.txt")).find("1.2.0") == std::string::npos, how + " did not write an e-mail text of GroovyChaCha 1.0.0 alone");
+  }
+  passed("without the word or the variable the program writes 1.2.0; format=1.0.0 and GROOVYCHACHA_FORMAT=1.0.0 write 1.0.0");
+
   // Refusals, each before the phrase is asked for and with no output file: a word that names no format,
   // in both directions; a variable that names no format, when encrypting without the word; format= twice.
   sd_ok(with(act("e", T("fm.in"), T("fm.c.bin"), key), "format=1.2.0"), "encryption in 1.2.0");
@@ -655,24 +694,26 @@ void wrong_keys()
 
 // Inside a container: repeated plaintext leaves no pattern, two encryptions share nothing, and a file
 // that was changed or is of another version is refused.
-void block_tests()
+void block_tests(const Shape &f)
 {
+  const std::string in_f = std::string(" in ") + f.name;
   std::string blk = random_bytes(BLOCK), rep;
   for (int i = 0; i < 9; i++) rep += blk;
   put(T("rep.bin"), rep);
-  sd_ok(act("e", T("rep.bin"), T("rep.enc"), R("sample.key")), "encryption of repeated blocks");
+  sd_ok(in_format(act("e", T("rep.bin"), T("rep.enc"), R("sample.key")), f), "encryption of repeated blocks");
   std::string enc = get(T("rep.enc"));
   need(enc.size() == HDR + 10 * BLOCK + TAG, "nine blocks did not make a container of ten");
   auto block = [&](const std::string &file, int i) { return file.substr(HDR + BLOCK * (size_t)i, BLOCK); };
   std::set<std::string> distinct;
   for (int i = 0; i < 9; i++) distinct.insert(block(enc, i));
+  need(enc.compare(0, 4, f.magic) == 0, "the repeated blocks are not a container of " + std::string(f.name));
   need(distinct.size() == 9, "repeated plaintext blocks give equal ciphertext blocks");
-  passed("repeated plaintext blocks leave no pattern");
+  passed(("repeated plaintext blocks leave no pattern" + in_f).c_str());
 
-  sd_ok(act("e", T("rep.bin"), T("rep2.enc"), R("sample.key")), "second encryption of repeated blocks");
+  sd_ok(in_format(act("e", T("rep.bin"), T("rep2.enc"), R("sample.key")), f), "second encryption of repeated blocks");
   std::string enc2 = get(T("rep2.enc"));
   for (int i = 0; i < 9; i++) need(differing_bytes(block(enc, i), block(enc2, i)) > BLOCK * 25 / 32, "the same block is nearly equal in two encryptions");
-  passed("random salt and nonce make every block differ between runs");
+  passed(("random salt and nonce make every block differ between runs" + in_f).c_str());
 
   // value -1: truncate by one block; -2: flip bits (the byte may happen to have the value, so a flip, not an assignment)
   struct Tamper { const char *name; size_t at; int value; };
@@ -687,23 +728,23 @@ void block_tests()
     put(T("tampered"), bad);
     sd_rc(13, act("d", T("tampered"), T("x"), R("sample.key")), RunOptions(), std::string(t.name) + " not rejected");
   }
-  passed("bit flip, truncation, header change and out-of-range KDF parameters fail");
+  passed(("bit flip, truncation, header change and out-of-range KDF parameters fail" + in_f).c_str());
 
   // The magic and the e-mail tags of another format.
   std::string other = enc;
   other[3] = 0x10;
   put(T("t5"), other);
   sd_rc(13, act("d", T("t5"), T("x"), R("sample.key")), RunOptions(), "magic of another version accepted");
-  sd_ok(act("em", T("rep.bin"), T("rep.txt"), R("sample.key")), "e-mail encryption of repeated blocks");
-  std::string armor = replace_all(get(T("rep.txt")), UNASKED.name, "GroovyChaCha 2.0.0");
+  sd_ok(in_format(act("em", T("rep.bin"), T("rep.txt"), R("sample.key")), f), "e-mail encryption of repeated blocks");
+  std::string armor = replace_all(get(T("rep.txt")), f.name, "GroovyChaCha 2.0.0");
   need(armor != get(T("rep.txt")), "e-mail text of another version not built");
   put(T("other.txt"), armor);
   sd_rc(8, act("dm", T("other.txt"), T("x"), R("sample.key")), RunOptions(), "e-mail tags of another version accepted");
   need(!file_exists(T("x")), "a refused file left an output file");
-  passed("files of another version are rejected");
+  passed(("files of another version are rejected" + in_f).c_str());
 
   need(differing_bytes(enc.substr(8, 16), enc2.substr(8, 16)) > 8, "salt repeated");
-  passed("fresh salt for every encryption");
+  passed(("fresh salt for every encryption" + in_f).c_str());
 }
 
 void wrong_phrase()
@@ -1182,13 +1223,14 @@ void core(const std::string &what, F f)
 void kdf_bytes_of_a_file(const std::string &phrase)
 {
   const std::string hello = get(R("hello.gcha"));
+  for (Format format : { FORMAT_100, FORMAT_120 })
   for (const KdfParams &small : { KdfParams{ 10, 1, 1, KDF_ARGON2ID }, KdfParams{ 10, 3, 1, KDF_ARGON2I } }) {
-    const std::string what = " (variant " + str((int)small.variant) + ")";
+    const std::string what = " (variant " + str((int)small.variant) + ", " + format_info(format).name + ")";
     KeyInput keys;
     keys.usephrase = true;
     keys.phrase.assign(phrase.begin(), phrase.end());
     Buf sealed(hello.begin(), hello.end());
-    core("sealing with a small table", [&] { seal(sealed, keys, FORMAT_100, small); });
+    core("sealing with a small table", [&] { seal(sealed, keys, format, small); });
     put(T("small.bin"), std::string(sealed.begin(), sealed.end()));
     sd_rc(13, act("d", T("small.bin"), T("small.out"), "phrase"), with_stdin(phrase + "\n"), "a file with a table of 1 MiB was not refused" + what);
     need(!file_exists(T("small.out")), "a refused file left an output file" + what);
@@ -1196,7 +1238,7 @@ void kdf_bytes_of_a_file(const std::string &phrase)
     core("opening the container with a small table", [&] { unseal(sealed, keys); });
     need(std::string(sealed.begin(), sealed.end()) == hello, "the container with a small table is not one that opens" + what);
   }
-  passed("a file whose KDF bytes are not those that encryption writes is error 13, in both variants");
+  passed("a file whose KDF bytes are not those that encryption writes is error 13, in both variants and both formats");
 }
 
 // The marks of a container that holds `plain`: the tweak key and its keyed HMAC state, the MAC key, the
@@ -1265,16 +1307,20 @@ void residue_with(const Scanner &sc, const std::string &nfc, const std::string &
   const std::string kmarks = mask(key1) + "," + maskhex(key1) + "," + mask(PT);
   put(T("scankey"), "a5c3e1f0d2b49687\n1122334455667788\n99aabbccddeeff00\n0011223344556677\n");
   const std::string wmarks = mask("a5c3e1f0d2b49687") + "," + maskhex("a5c3e1f0d2b49687") + "," + mask(PT);
-  need(hits(kmarks, exe, act("e", T("rin.txt"), T("r.bin"), R("sample.key"))) == 0, "key or plaintext left in memory after key file encryption");
-  need(hits(kmarks, exe, act("d", T("r.bin"), T("r.out"), R("sample.key"))) == 0, "key or plaintext left in memory after key file decryption");
-  need(get(T("r.out")) == rin, "residue test round trip");
-  need(hits(wmarks, exe, act("d", T("r.bin"), T("x"), T("scankey"))) == 0, "key left in memory after authentication failure");
-  passed("no key or plaintext left in memory, also after an error");
+  for (const Shape *f : { &F100, &F120 }) {
+    need(hits(kmarks, exe, in_format(act("e", T("rin.txt"), T("r.bin"), R("sample.key")), *f)) == 0, "key or plaintext left in memory after key file encryption in " + std::string(f->name));
+    need(get(T("r.bin")).compare(0, 4, f->magic) == 0, "the residue test did not write " + std::string(f->name));
+    need(hits(kmarks, exe, act("d", T("r.bin"), T("r.out"), R("sample.key"))) == 0, "key or plaintext left in memory after key file decryption in " + std::string(f->name));
+    need(get(T("r.out")) == rin, "residue test round trip");
+    need(hits(wmarks, exe, act("d", T("r.bin"), T("x"), T("scankey"))) == 0, "key left in memory after authentication failure in " + std::string(f->name));
+  }
+  passed("no key or plaintext left in memory, also after an error, in both formats");
 
   // What the program derives for one container, when that container is opened with its key file and
-  // when its tag is wrong (the keys are derived before the tag is looked at).
-  {
-    sd_ok(act("e", T("rin.txt"), T("k5.bin"), R("sample.key")), "encryption for the scan of the derived keys");
+  // when its tag is wrong (the keys are derived before the tag is looked at); in both formats.
+  for (const Shape *f : { &F100, &F120 }) {
+    sd_ok(in_format(act("e", T("rin.txt"), T("k5.bin"), R("sample.key")), *f), "encryption for the scan of the derived keys");
+    need(get(T("k5.bin")).compare(0, 4, f->magic) == 0, "the scan of the derived keys did not write " + std::string(f->name));
     KeyInput keys;
     core("reading sample.key", [&] { readkeyfile(R("sample.key"), keys.key); });
     std::vector<std::string> marks = marks_of(T("k5.bin"), keys, rin);
@@ -1311,7 +1357,7 @@ void residue_with(const Scanner &sc, const std::string &nfc, const std::string &
     need(hits(joined(marks), exe, act("d", T("p5.bin"), T("p5.out"), "phrase"), phrase + "\n") == 0, "a derived key left in memory after phrase decryption");
     need(get(T("p5.out")) == rin, "residue test of the derived keys with a phrase: round trip");
   }
-  passed("no key that the program derives left in memory: tweak key, MAC key, the tweak and the keystream of a block, the key bytes of a phrase");
+  passed("no key that the program derives left in memory: tweak key, MAC key, the tweak and the keystream of a block (both formats), the key bytes of a phrase");
 
   // The longest phrase: 1000 characters, 500 of ASCII and 500 of four bytes, all random, so that a
   // stale copy is recognisable by a few of them. The normalisation holds a phrase in other forms than
@@ -1385,23 +1431,28 @@ struct InteropCase {
   bool armored;
   InteropKey key;
   bool shell;  // made through PowerShell or cmd.exe: Windows only
+  const Shape *format;  // made with the word of this format; none: made without one, in the format written when nothing asks
+  const Shape &shape() const { return format ? *format : UNASKED; }
 };
 // The phrase files are made with Argon2id, which takes a quarter of the time, but for the one named
 // here, which is made with what the program does when nothing is asked: Argon2i.
 const char *const interop_default_kdf = "binary-ascii-phrase";
 const InteropCase interop_cases[] = {
-  { "binary-keyfile", false, KEY_FILE, false },
-  { "armored-keyfile", true, KEY_FILE, false },
-  { "binary-ascii-phrase", false, ASCII_PHRASE, false },
-  { "armored-ascii-phrase", true, ASCII_PHRASE, false },
-  { "binary-nfc-phrase", false, NFC_PHRASE, false },
-  { "armored-nfc-phrase", true, NFC_PHRASE, false },
-  { "armored-other-phrase", true, NFC_PHRASE, false },  // made with the same text typed another way, read with the NFC form
-  { "ps51-keyfile", false, KEY_FILE, true },              // the key file written by Windows PowerShell 5.1 with >: UTF-16
-  { "ps51-utf8-phrase", false, NFC_PHRASE, true },
-  { "ps7-keyfile", false, KEY_FILE, true },
-  { "ps7-phrase", false, NFC_PHRASE, true },
-  { "cmd-phrase", false, NFC_PHRASE, true },
+  { "binary-keyfile", false, KEY_FILE, false, nullptr },
+  { "armored-keyfile", true, KEY_FILE, false, nullptr },
+  { "binary-ascii-phrase", false, ASCII_PHRASE, false, nullptr },
+  { "armored-ascii-phrase", true, ASCII_PHRASE, false, nullptr },
+  { "binary-nfc-phrase", false, NFC_PHRASE, false, nullptr },
+  { "armored-nfc-phrase", true, NFC_PHRASE, false, nullptr },
+  { "armored-other-phrase", true, NFC_PHRASE, false, nullptr },  // made with the same text typed another way, read with the NFC form
+  { "ps51-keyfile", false, KEY_FILE, true, nullptr },              // the key file written by Windows PowerShell 5.1 with >: UTF-16
+  { "ps51-utf8-phrase", false, NFC_PHRASE, true, nullptr },
+  { "ps7-keyfile", false, KEY_FILE, true, nullptr },
+  { "ps7-phrase", false, NFC_PHRASE, true, nullptr },
+  { "cmd-phrase", false, NFC_PHRASE, true, nullptr },
+  { "f100-binary-keyfile", false, KEY_FILE, false, &F100 },
+  { "f100-armored-keyfile", true, KEY_FILE, false, &F100 },
+  { "f100-armored-nfc-phrase", true, NFC_PHRASE, false, &F100 },
 };
 const std::string interop_ascii_phrase = "The quick brown fox jumps over the lazy dog, again and again.";
 
@@ -1423,7 +1474,7 @@ void interop_make(const std::string &dir, const std::string &label)
     if (c.shell) continue;
     const std::string phrase = c.key == ASCII_PHRASE ? interop_ascii_phrase : strcmp(c.name, "armored-other-phrase") == 0 ? other_phrase() : nfc_phrase();
     auto t0 = std::chrono::steady_clock::now();
-    std::vector<std::string> args = act(c.armored ? "em" : "e", T("plain.bin"), out_of(c), c.key == KEY_FILE ? R("sample.key") : "phrase");
+    std::vector<std::string> args = in_format(act(c.armored ? "em" : "e", T("plain.bin"), out_of(c), c.key == KEY_FILE ? R("sample.key") : "phrase"), c.shape());
     if (c.key != KEY_FILE && strcmp(c.name, interop_default_kdf) != 0) args.push_back("argon2id");
     sd_ok(args, label + " " + c.name, with_stdin(c.key == KEY_FILE ? std::string() : phrase + "\n"));
     made(c, milliseconds_since(t0));
@@ -1505,10 +1556,11 @@ void interop_check(const std::string &dir, const std::string &labels)
     }
     seen.insert(file);
     std::string made;
+    const Shape &f = found->shape();
     const bool right_format = slurp(dir + "/" + file, made) &&
-      (found->armored ? made.find("*BEGIN " + std::string(UNASKED.name) + " message") != std::string::npos : made.compare(0, 4, UNASKED.magic) == 0);
+      (found->armored ? made.find("*BEGIN " + std::string(f.name) + " message") != std::string::npos : made.compare(0, 4, f.magic) == 0);
     if (!right_format) {
-      printf("FAIL: %s is not a file of %s\n", file.c_str(), UNASKED.name);
+      printf("FAIL: %s is not a file of %s\n", file.c_str(), f.name);
       failures++;
       continue;
     }
@@ -1579,14 +1631,16 @@ int main(int argc, char **argv)
   const std::string phrase = "The quick brown fox jumps over the lazy dog, again and again.";
   const std::string nfc = nfc_phrase(), other = other_phrase();
   golden_files(phrase, nfc);
-  round_trips();
+  round_trips(F120);
+  round_trips(F100);
   phrases(phrase);
   kdf_choice(phrase);
   kdf_bytes_of_a_file(phrase);
   command_line();
   formats();
   wrong_keys();
-  block_tests();
+  block_tests(F120);
+  block_tests(F100);
   wrong_phrase();
   text_interchange(phrase, nfc, other);
   refused_phrases();

@@ -98,7 +98,7 @@ bool format_of_magic(const uint8_t *p, Format *format);
 // The format whose version v is, exactly ("1.0.0", "1.2.0"); false if it names none.
 bool format_of_version(const std::string &v, Format *format);
 // The format that encryption writes when neither format= nor GROOVYCHACHA_FORMAT asks for one.
-static const Format DEFAULT_FORMAT = FORMAT_100;
+static const Format DEFAULT_FORMAT = FORMAT_120;
 
 enum { KDF_ARGON2ID = 0, KDF_ARGON2I = 1 };  // the variant byte of the header
 struct KdfParams { uint32_t logm, t, p, variant; };
