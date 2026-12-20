@@ -11,6 +11,8 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
 **Format GroovyChaCha 1.2.0 is added**, and encryption writes it when nothing asks. Format 1.0.0 is
 unchanged and still read and written (`format=1.0.0`). Releases 1.0.0 to 1.1.1 cannot read files of
 format 1.2.0: error 13, and error 8 for an e-mail message.
