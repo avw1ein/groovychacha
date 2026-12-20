@@ -12,11 +12,12 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 ## What is supported
 
-Release 1.1.1 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. The program reads and writes one file
-format, format 1.0.0 (one ChaCha20 layer on 256-bit blocks with a 256-bit tweak per block as its
-key, HMAC-SHA-256, a 256-bit key). The format does not change: a change to the bytes of a file or to their meaning is a
-format with a name and magic bytes of its own, announced in the [changelog](CHANGELOG.md), so a
-security fix that needs one will say so.
+Release 1.1.1 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. `main` reads and writes two file
+formats, 1.2.0 and 1.0.0, and writes format 1.2.0 when nothing asks; release 1.1.1 reads and writes format 1.0.0. Both
+formats are one ChaCha20 layer on 256-bit blocks with a 256-bit tweak per block as its key, HMAC-SHA-256 and a 256-bit
+key; in format 1.2.0 the tweak of a block is also made from the salt of the file. Neither format changes: a change to the
+bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these and announced
+in the [changelog](CHANGELOG.md), so a security fix that needs one will say so.
 
 ## What GroovyChaCha is meant to protect
 
@@ -108,9 +109,9 @@ ChaCha20 is GroovyChaCha's own.
 
 No part of GroovyChaCha has been reviewed by anyone outside the project: the ChaCha20 code (portable,
 and the vector code for AVX2 and NEON), SHA-256 and HMAC-SHA-256, the tweak per block, the key
-derivation and the format itself are this project's own work. The tests check the primitives
+derivation and the two formats themselves are this project's own work. The tests check the primitives
 against the vectors of their standards, the two ChaCha20 implementations against each other, and
-the keys, the tweaks, the cipher and the files of the format against known answers computed by an
+the keys, the tweaks, the cipher and the files of both formats against known answers computed by an
 independent implementation; they do not show that the construction is sound.
 
 The strength figures are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs. What the argument
@@ -118,10 +119,11 @@ assumes is not proved: that HMAC-SHA-256 gives keys and tweaks that are independ
 ChaCha20 block function under a key used once gives 32 bytes that cannot be told from random (the
 published analysis of ChaCha20 is of one key that makes many keystream blocks, and it reaches 7.5
 of the 20 rounds). ANALYSIS.md, section 3.1, derives the confidentiality and the integrity of a file
-from these two assumptions, for a key file. Section 3.2 derives them with no loss in the number of
-keys, from HMAC-SHA-256 as a PRF for many keys at once and the permutation of ChaCha20 taken as a
-random permutation, the model of the analysis of ChaCha20-Poly1305 for many users. Nobody else has
-checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names,
+from these two assumptions, for a key file, in both formats. Section 3.2 derives them for each format
+with no loss in the number of keys, from HMAC-SHA-256 as a PRF for many keys at once and the
+permutation of ChaCha20 taken as a random permutation, the model of the analysis of ChaCha20-Poly1305
+for many users; with the salt in the message of every tweak, the bound of format 1.2.0 reaches 1 at a
+work of about 2^254, that of format 1.0.0 at about 2^250. Nobody else has checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names,
 some of them known from their abstracts only, and this project has made no cryptanalysis of ChaCha20
 of its own.
 
