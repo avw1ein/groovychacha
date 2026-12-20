@@ -92,9 +92,11 @@ the release. Push, tag or start a run only when the owner asks for it, and then 
 - Without a small model at hand, nothing is pushed and no run is started: say so and give the owner the
   commands.
 
-## The file format is frozen
+## The file formats are frozen
 
-Format GroovyChaCha 1.0.0 is frozen: its container, its labels, its key derivation and the Unicode tables of the
-phrase rules do not change. The files in `hello.gcha` and `test/format-1.0.0/` are never regenerated. A change
-to the bytes on disk or their meaning is a new format with a new name and magic (src/version.h). The skill make-release ([skills/make-release/SKILL.md](skills/make-release/SKILL.md))
-has the steps of a release.
+Formats GroovyChaCha 1.0.0 and 1.2.0 are frozen: their containers, their labels, their key derivation, the
+message of a tweak and the Unicode tables of the phrase rules do not change. The files in `hello.gcha`,
+`test/format-1.0.0/` and `test/format-1.2.0/` are never regenerated. A change to the bytes on disk or their
+meaning is a new format with a new name and magic, added next to the others (src/version.h). The skill
+make-release ([skills/make-release/SKILL.md](skills/make-release/SKILL.md)) has the steps of a release and
+of a new format.

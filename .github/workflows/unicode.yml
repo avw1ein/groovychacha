@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# The Unicode tables in src/unicode_tables.h are committed and are part of the file format. This
+# The Unicode tables in src/unicode_tables.h are committed and are part of both file formats. This
 # checks, whenever something they depend on changes, that they are exactly what the generator
 # makes of the Unicode data files (downloaded here and checked against stored SHA-256 sums), and
 # that the normalisation passes the complete conformance file of that Unicode version.
