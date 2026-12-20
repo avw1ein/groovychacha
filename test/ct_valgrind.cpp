@@ -11,7 +11,8 @@
 //
 // In scope: ChaCha20 (the portable code, and the vector code where the build and the CPU have it),
 // SHA-256, HMAC, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
-// file and from a phrase through Argon2i, the cipher with its tweaks, padding, and seal. The canonical form of a phrase (the
+// file and from a phrase through Argon2i, the cipher with its tweaks, padding, and seal, the key file parts in both formats
+// (1.0.0 and 1.2.0, whose tweaks also hold the salt, which is public). The canonical form of a phrase (the
 // UTF-8 check, the normalisation, the count of its characters), with the phrase secret: only whether the
 // phrase can be used and how long its canonical form is are made public.
 // Out of scope, by design (STRUCTURE.md section 12): Argon2id in phrase mode (data-dependent addressing),
@@ -33,9 +34,6 @@
 #include "sha256.h"
 #include "groovychacha_cipher.h"
 #include "text.h"
-
-// The salt of a cipher in format 1.0.0, whose tweaks do not hold it.
-static const uint8_t NO_SALT[SALT_LEN] = {};
 
 static int fails;
 
@@ -153,8 +151,8 @@ int main(int argc, char **argv)
 
   // Key derivation from a secret key file and the tweak key made of the result, then plaintext and
   // padding through the cipher, and what unseal does with the ciphertext: the same keys, the tag
-  // compare, the decryption.
-  {
+  // compare, the decryption; in both formats.
+  for (Format format : { FORMAT_100, FORMAT_120 }) {
     KeyInput in;
     in.usephrase = false;
     for (int n = 0; n < NL; n++) fill(in.key[n], 8, (uint8_t)(13 * n + 3));
@@ -162,9 +160,9 @@ int main(int argc, char **argv)
     fill(salt, sizeof salt, 23);
     fill(nonce, sizeof nonce, 24);
     secret(in.key, sizeof in.key);
-    KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, FORMAT_100);
+    KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, format);
 
-    GroovyChaChaCipher c(km.tweakkey, nonce, FORMAT_100, NO_SALT);
+    GroovyChaChaCipher c(km.tweakkey, nonce, format, salt);
     Buf plain(200);
     fill(plain.data(), plain.size(), 35);
     Buf data = plain;
@@ -194,8 +192,8 @@ int main(int argc, char **argv)
     declassify(km.mackey, sizeof km.mackey);
   }
 
-  // The whole seal with a secret key file and secret plaintext (no Argon2id: key file mode).
-  {
+  // The whole seal with a secret key file and secret plaintext (no Argon2id: key file mode), in both formats.
+  for (Format format : { FORMAT_100, FORMAT_120 }) {
     KeyInput in;
     in.usephrase = false;
     for (int n = 0; n < NL; n++) fill(in.key[n], 8, (uint8_t)(7 * n + 4));
@@ -203,7 +201,7 @@ int main(int argc, char **argv)
     Buf d(1000);
     fill(d.data(), d.size(), 45);
     secret(d.data(), d.size());
-    seal(d, in, FORMAT_100, KEYFILE_KDF);
+    seal(d, in, format, KEYFILE_KDF);
     declassify(d.data(), d.size());
     declassify(in.key, sizeof in.key);
     expect(d.size() == HDR_LEN + 1024 + TAG_LEN, "sealed size");
@@ -286,7 +284,7 @@ int main(int argc, char **argv)
   }
 
   if (fails) return 1;
-  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-256, HMAC, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal; "
+  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-256, HMAC, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal in both formats; "
        "nor on the phrase in its canonical form and in the UTF-8 of a console line");
   return 0;
 }

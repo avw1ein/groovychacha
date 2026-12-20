@@ -7,7 +7,7 @@
 // |t| that grows with the number of measurements.
 //
 // Classes: differences of a MAC at its first byte and at its last (the compare and a whole unseal),
-// digits against non-digits (the hex decoder), fixed against random data (the cipher with its tweaks,
+// digits against non-digits (the hex decoder), fixed against random data (the cipher with its tweaks in both formats,
 // HMAC), a zero key against a random one (ChaCha20, HMAC and the key derivation), a line of
 // ASCII against one of other scripts and against one that grows the most when it is normalised (the
 // canonical form of a phrase). The program exits 1 if some test has |t| above 10 in every one of 3
@@ -26,6 +26,7 @@
 #include <functional>
 #include <initializer_list>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "chacha20.h"
@@ -36,9 +37,6 @@
 #include "groovychacha_cipher.h"
 #include "test_os.h"
 #include "text.h"
-
-// The salt of a cipher in format 1.0.0, whose tweaks do not hold it.
-static const uint8_t NO_SALT[SALT_LEN] = {};
 
 namespace {
 
@@ -102,7 +100,7 @@ void check(const char *name, const std::function<void(int)> &prepare, const std:
     t[r] = round_t(prepare, run, samples, rng);
     ok = std::fabs(t[r]) < 10;
   }
-  printf("%-46s t = %7.2f%s\n", name, t[0], ok ? "" : "   (not below 10 in every round)");
+  printf("%-62s t = %7.2f%s\n", name, t[0], ok ? "" : "   (not below 10 in every round)");
   if (!ok) failures++;
 }
 
@@ -112,7 +110,7 @@ void check_detects(const char *name, const std::function<void(int)> &prepare, co
   std::mt19937 rng(54321);
   double t = round_t(prepare, run, samples, rng);
   bool seen = std::fabs(t) > 10;
-  printf("%-46s t = %7.2f%s\n", name, t, seen ? "   (detected, as it must be)" : "   (NOT detected: the test is blind)");
+  printf("%-62s t = %7.2f%s\n", name, t, seen ? "   (detected, as it must be)" : "   (NOT detected: the test is blind)");
   if (!seen) failures++;
 }
 
@@ -178,15 +176,17 @@ int main(int argc, char **argv)
   }
 
   // Eight blocks of zeros or of random data through the cipher with its tweaks, and the keys of a zero
-  // key file or a random one.
-  {
-    uint8_t tweakkey[32], nonce[NONCE_LEN];
+  // key file or a random one; in both formats.
+  for (Format format : { FORMAT_100, FORMAT_120 }) {
+    const std::string in_format = std::string(", format ") + format_info(format).version;
+    uint8_t tweakkey[32], nonce[NONCE_LEN], salt[SALT_LEN];
     random_bytes(tweakkey, sizeof tweakkey);
     random_bytes(nonce, sizeof nonce);
-    const GroovyChaChaCipher c(tweakkey, nonce, FORMAT_100, NO_SALT);
+    random_bytes(salt, sizeof salt);
+    const GroovyChaChaCipher c(tweakkey, nonce, format, salt);
     std::vector<uint8_t> zdata(256, 0), rdata(256), input(256), work(256);
     random_bytes(rdata.data(), 256);
-    check("GroovyChaChaCipher, zero or random data", [&](int cls) { input = cls ? rdata : zdata; }, [&] {
+    check(("GroovyChaChaCipher, zero or random data" + in_format).c_str(), [&](int cls) { input = cls ? rdata : zdata; }, [&] {
       for (int i = 0; i < 4; i++) {
         memcpy(work.data(), input.data(), 256);
         c.crypt(work.data(), 256);
@@ -196,12 +196,11 @@ int main(int argc, char **argv)
 
     KeyInput in;
     in.usephrase = false;
-    uint8_t zkey[NL * 8] = {}, rkey[NL * 8], salt[SALT_LEN];
+    uint8_t zkey[NL * 8] = {}, rkey[NL * 8];
     random_bytes(rkey, sizeof rkey);
-    random_bytes(salt, sizeof salt);
-    check("derive_keys, zero or random key file", [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof in.key); }, [&] {
+    check(("derive_keys, zero or random key file" + in_format).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof in.key); }, [&] {
       for (int i = 0; i < 5; i++) {
-        const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, FORMAT_100);
+        const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, format);
         sink = km.lenmask;
       }
     }, 2000 * scale);
@@ -259,18 +258,18 @@ int main(int argc, char **argv)
   }
 
   // Unseal of a container whose tag is wrong in the first or in the last byte: the time to the
-  // error must not say where the tags differ (key file mode, no Argon2id).
-  {
+  // error must not say where the tags differ (key file mode, no Argon2id); in both formats.
+  for (Format format : { FORMAT_100, FORMAT_120 }) {
     KeyInput in;
     in.usephrase = false;
     for (int n = 0; n < NL; n++) random_bytes(in.key[n], 8);
     Buf sealed(300);
     random_bytes(sealed.data(), sealed.size());
-    seal(sealed, in, FORMAT_100, KEYFILE_KDF);
+    seal(sealed, in, format, KEYFILE_KDF);
     Buf d;
     d.reserve(sealed.size());
     intptr_t saved = silence_stderr();  // errorexit reports to stderr
-    check("unseal, tag wrong in first or last byte", [&](int cls) {
+    check((std::string("unseal, tag wrong in first or last byte, format ") + format_info(format).version).c_str(), [&](int cls) {
       d = sealed;  // the same buffer for both classes; the capacity is already there
       d[cls ? d.size() - 1 : d.size() - TAG_LEN] ^= 0x55;
     }, [&] {
