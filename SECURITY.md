@@ -118,9 +118,12 @@ assumes is not proved: that HMAC-SHA-256 gives keys and tweaks that are independ
 ChaCha20 block function under a key used once gives 32 bytes that cannot be told from random (the
 published analysis of ChaCha20 is of one key that makes many keystream blocks, and it reaches 7.5
 of the 20 rounds). ANALYSIS.md, section 3.1, derives the confidentiality and the integrity of a file
-from these two assumptions, for a key file; nobody else has checked that derivation. The figures for
-ChaCha20 are those of the papers that ANALYSIS.md names, some of them known from their abstracts
-only, and this project has made no cryptanalysis of ChaCha20 of its own.
+from these two assumptions, for a key file. Section 3.2 derives them with no loss in the number of
+keys, from HMAC-SHA-256 as a PRF for many keys at once and the permutation of ChaCha20 taken as a
+random permutation, the model of the analysis of ChaCha20-Poly1305 for many users. Nobody else has
+checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names,
+some of them known from their abstracts only, and this project has made no cryptanalysis of ChaCha20
+of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):
 
