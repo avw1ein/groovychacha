@@ -705,6 +705,92 @@ int main()
       { puts("FAIL: keys of a phrase"); fails++; }
   }
 
+  // Known answers of format 1.2.0, from the same implementation and with the same inputs. The salt is in
+  // the message of every tweak.
+  {
+    KeyInput ki;
+    for (int i = 0; i < KEY_LEN; i++) ki.key[i / 8][i % 8] = (uint8_t)i;
+    uint8_t s[SALT_LEN];
+    for (int i = 0; i < SALT_LEN; i++) s[i] = (uint8_t)(0xa0 + i);
+    const KeyMaterial km = derive_keys(ki, s, KEYFILE_KDF, FORMAT_120);
+    check("tweak key of 1.2.0", hex(km.tweakkey, 32), "5fcc3369b5b6760edf909f05688a61fb355fa85755811dd9592263165cbbdc7a");
+    check("MAC key of 1.2.0", hex(km.mackey, 32), "2c6963f9d92c88788340c93181e552fc5d0af99c7a388083c69f26ec3e675267");
+    if (km.lenmask != 0x4e) { puts("FAIL: mask of the length byte of 1.2.0"); fails++; }
+
+    uint8_t nonce[NONCE_LEN], t[32];
+    for (int i = 0; i < NONCE_LEN; i++) nonce[i] = (uint8_t)(0x40 + i);
+    const GroovyChaChaCipher c(km.tweakkey, nonce, FORMAT_120, s);
+    c.tweak(0, t);
+    check("tweak of block 0 of 1.2.0", hex(t, 32), "a900cc6b5dfbc9c1bffddf881a916d2dcccff48d01eb709799da8977bab51b9b");
+    c.tweak(259, t);
+    check("tweak of block 259 of 1.2.0", hex(t, 32), "857eb3415aaedc031a2ec7c05a6b54363809c2717bf8151dc1e074a59b563437");
+
+    Buf data(320);
+    for (size_t i = 0; i < data.size(); i++) data[i] = (uint8_t)(7 * i + 3);
+    Buf ct = data;
+    c.crypt(ct.data(), ct.size());
+    check("ten blocks known answer of 1.2.0", hex(ct.data(), ct.size()),
+          "94a6a2d0d401c7ec8c8563ab09ff92f934988ecf6964526a7789c8245ba449edc41914436592ae96a31684a9f5fa5479"
+          "3f19d6d65c710ab84cba0a4045c2339b036a411fb6db2c5636b59251fbe495a94a6aecafc9211c5efa328a5af4b7c68e"
+          "5c045c5b55560d3d8ad38f80c1e07d17971de24bf571d6370b6b13fda3e53e20cad7e0692f0cd5e7b96d9d43126016bf"
+          "0486edb86cd5431292bb3f89b1ef61d34593ae1d06e3c56b891715f7209d6bbcb716ff9d67a20f67ed383bbe92569978"
+          "805caec1a6b8cc608c08ed0359de58e0ca642a51672e5973247d08a2ba9909758ba884fcb69802eeabf2208a3675dd82"
+          "0fc82152702342c4050c52e63e73fc71380b2d6b9971332bdf78355a96748c9d9efbecbad58802f3a0dd254f4f370285"
+          "57bdddd49fb6d7ccdf6caac53db313b51afa06e8f91855c7b0f4e974c00eec51");
+    c.crypt(ct.data(), ct.size());
+    if (ct != data) { puts("FAIL: ten blocks round trip of 1.2.0"); fails++; }
+    Buf wrap(data.begin(), data.begin() + 192);
+    c.crypt(wrap.data(), wrap.size(), (1ull << 32) - 3);
+    check("six blocks across the counter wrap of 1.2.0", hex(wrap.data(), wrap.size()),
+          "c9fd1c090631ea17d503e273b04c31e7456460c6cf5f39c8efba8852da557b4d848fd6adcdae45c49be0603081c26228"
+          "fa719fe11b7de5447e5116baea114d71d4f3af0f980e7e5bc5c0a52701f51b2abec2be1723a1cfe13f63a1490793626a"
+          "8da111382670386eef211c7a416666935b095cc98c2cdb096447e4ddc91e6757b19610ee1881c5506af545246c713b68"
+          "9253b1b44fe9bc3185f5cc97b0e79d8f783eea9d4a7ab2d718efb82b39ff870aaf18af4c1e408d664e15dcb21501d4d3");
+
+    // A phrase gives the keys of a key file with its 32 bytes of Argon2 output, as in format 1.0.0.
+    KeyInput phrase, same;
+    phrase.usephrase = true;
+    const char phr[] = "a phrase of twenty+ characters";
+    phrase.phrase.assign(phr, phr + strlen(phr));
+    const KdfParams small = { 10, 3, 1, KDF_ARGON2I };
+    SecretBuf k = argon2(small.variant, (const uint8_t *)phr, strlen(phr), s, SALT_LEN, 1u << small.logm, small.t, small.p, KEY_LEN, nullptr, 0, nullptr, 0, false);
+    memcpy(same.key, k.data(), KEY_LEN);
+    const KeyMaterial from_phrase = derive_keys(phrase, s, small, FORMAT_120), from_bytes = derive_keys(same, s, small, FORMAT_120);
+    if (memcmp(from_phrase.tweakkey, from_bytes.tweakkey, 32) ||
+        memcmp(from_phrase.mackey, from_bytes.mackey, 32) || from_phrase.lenmask != from_bytes.lenmask || !memcmp(from_phrase.mackey, km.mackey, 32))
+      { puts("FAIL: keys of a phrase in 1.2.0"); fails++; }
+  }
+
+  // The two formats apart: for the same key and salt the three keys differ; under the same tweak key the
+  // tweaks differ; and a bit of the salt changes a tweak of 1.2.0 and not one of 1.0.0, because in 1.2.0
+  // the salt is in the message of the tweak.
+  {
+    KeyInput ki;
+    randbytes(&ki.key[0][0], KEY_LEN);
+    uint8_t s[SALT_LEN], nonce[NONCE_LEN];
+    randbytes(s, sizeof s);
+    randbytes(nonce, sizeof nonce);
+    const KeyMaterial a = derive_keys(ki, s, KEYFILE_KDF, FORMAT_100), b = derive_keys(ki, s, KEYFILE_KDF, FORMAT_120);
+    if (diffbits(a.tweakkey, b.tweakkey, 32) < 80 || diffbits(a.mackey, b.mackey, 32) < 80) { puts("FAIL: the keys of 1.2.0 are related to those of 1.0.0"); fails++; }
+    uint8_t ta[32], tb[32], tc[32];
+    for (uint64_t i : { (uint64_t)0, (uint64_t)1, (uint64_t)259, (uint64_t)1 << 40 }) {
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_100, s).tweak(i, ta);
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_120, s).tweak(i, tb);
+      if (diffbits(ta, tb, 32) < 80) { printf("FAIL: the tweak of block %llu of 1.2.0 is related to that of 1.0.0\n", (unsigned long long)i); fails++; }
+    }
+    for (int bit : { 0, 63, 64, 127 }) {
+      uint8_t alt[SALT_LEN];
+      memcpy(alt, s, sizeof alt);
+      alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_120, s).tweak(5, tb);
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_120, alt).tweak(5, tc);
+      if (diffbits(tb, tc, 32) < 80) { printf("FAIL: salt bit %d has no effect on a tweak of 1.2.0\n", bit); fails++; }
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_100, s).tweak(5, ta);
+      GroovyChaChaCipher(a.tweakkey, nonce, FORMAT_100, alt).tweak(5, tc);
+      if (memcmp(ta, tc, 32) != 0) { printf("FAIL: salt bit %d changes a tweak of 1.0.0\n", bit); fails++; }
+    }
+  }
+
   // pad32 fills up to the next block and always adds a byte; unpad32 takes it off again, whatever the three
   // random bits above the length are.
   for (size_t n : { 0, 1, 31, 32, 33, 200 }) {
@@ -778,12 +864,13 @@ int main()
   }
 
   // The cipher with random keys: twice is the identity, equal plaintext blocks, the tweak key and the
-  // nonce, the tweak per block, and a run that starts at a later block.
-  {
-    uint8_t tweakkey[32], nonce[NONCE_LEN];
+  // nonce, the tweak per block, and a run that starts at a later block; in both formats.
+  for (Format fmt : { FORMAT_100, FORMAT_120 }) {
+    uint8_t tweakkey[32], nonce[NONCE_LEN], salt[SALT_LEN];
     randbytes(tweakkey, sizeof tweakkey);
     randbytes(nonce, sizeof nonce);
-    const GroovyChaChaCipher c(tweakkey, nonce, FORMAT_100, NO_SALT);
+    randbytes(salt, sizeof salt);
+    const GroovyChaChaCipher c(tweakkey, nonce, fmt, salt);
     auto enc = [](const GroovyChaChaCipher &with, Buf x) { with.crypt(x.data(), x.size()); return x; };
     Buf one(32), other(32);
     randbytes(one.data(), 32);
@@ -813,13 +900,13 @@ int main()
       uint8_t alt[32];
       memcpy(alt, tweakkey, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher(alt, nonce, FORMAT_100, NO_SALT), one).data(), 32) < 80) { printf("FAIL: tweak key bit %d has no effect\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(alt, nonce, fmt, salt), one).data(), 32) < 80) { printf("FAIL: tweak key bit %d has no effect in %s\n", bit, format_info(fmt).name); fails++; }
     }
     for (int bit : { 0, 47, 95 }) {
       uint8_t alt[NONCE_LEN];
       memcpy(alt, nonce, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, alt, FORMAT_100, NO_SALT), one).data(), 32) < 80) { printf("FAIL: nonce bit %d has no effect\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, alt, fmt, salt), one).data(), 32) < 80) { printf("FAIL: nonce bit %d has no effect in %s\n", bit, format_info(fmt).name); fails++; }
     }
 
     // The tweak differs per block index, in every byte of the index: equal blocks at different places
@@ -835,13 +922,15 @@ int main()
       }
     }
 
-    // What the destructor leaves does not depend on the keys: two ciphers that differ in the tweak key
-    // and the nonce are the same bytes afterwards (the keyed HMAC states and the nonce are gone).
+    // What the destructor leaves does not depend on the keys: two ciphers that differ in the tweak key,
+    // the nonce and the salt are the same bytes afterwards (the keyed HMAC states, the nonce and the
+    // message head with the salt of format 1.2.0 are gone).
     alignas(GroovyChaChaCipher) static uint8_t room[2][sizeof(GroovyChaChaCipher)];
-    uint8_t tweakkey2[32], nonce2[NONCE_LEN];
+    uint8_t tweakkey2[32], nonce2[NONCE_LEN], salt2[SALT_LEN];
     randbytes(tweakkey2, sizeof tweakkey2);
     randbytes(nonce2, sizeof nonce2);
-    GroovyChaChaCipher *r[2] = { new (room[0]) GroovyChaChaCipher(tweakkey, nonce, FORMAT_100, NO_SALT), new (room[1]) GroovyChaChaCipher(tweakkey2, nonce2, FORMAT_100, NO_SALT) };
+    randbytes(salt2, sizeof salt2);
+    GroovyChaChaCipher *r[2] = { new (room[0]) GroovyChaChaCipher(tweakkey, nonce, fmt, salt), new (room[1]) GroovyChaChaCipher(tweakkey2, nonce2, fmt, salt2) };
     const bool differ = memcmp(room[0], room[1], sizeof room[0]) != 0;
     r[0]->~GroovyChaChaCipher();
     r[1]->~GroovyChaChaCipher();
@@ -1551,9 +1640,9 @@ int main()
 
   if (fails) return 1;
   puts("ok: BLAKE2b, SHA-256, HMAC-SHA-256, Argon2id, Argon2i, ChaCha20 and CRC-32 known answers; KDF bounds; "
-       "ChaCha20 portable code and vector code agree; keys, tweak and block known answers, the counter wrap; padding; container; "
+       "ChaCha20 portable code and vector code agree; keys, tweak and block known answers of both formats, the counter wrap; padding; container; "
        "key, salt, tweak key, nonce and tweak dependence; ChaCha20 key diffusion; what the destructors leave; fresh salt and nonce per container; "
-       "the magic and the e-mail text; errors as exceptions; key file parser; secret buffers; "
+       "the two formats, their magics and e-mail text; errors as exceptions; key file parser; secret buffers; "
        "key files and e-mail text in other line endings and encodings; normalisation; phrase canonical form; "
        "the normaliser against its reference, its sort and its bounds; Hangul; the longest phrase; Unicode tables");
   return 0;
