@@ -220,7 +220,7 @@ What you get, with a key file of random keys:
 
 What you pay:
 
-- **Review.** GroovyChaCha is a hobby project. Its figures are estimates from [ANALYSIS.md](ANALYSIS.md), an analysis done by Claude Fable 5.2, an AI model; they are not proofs, and no person has reviewed the construction. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
+- **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by Claude Fable 5.2, an AI model. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
 
 If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20 and the key derivation are GroovyChaCha's own.
 

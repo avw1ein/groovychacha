@@ -113,18 +113,20 @@ against the vectors of their standards, the two ChaCha20 implementations against
 the keys, the tweaks, the cipher and the files of both formats against known answers computed by an
 independent implementation; they do not show that the construction is sound.
 
-The strength figures are estimates from [ANALYSIS.md](ANALYSIS.md), not proofs. What the argument
-assumes is not proved: that HMAC-SHA-256 gives keys and tweaks that are independent, and that one
-ChaCha20 block function under a key used once gives 32 bytes that cannot be told from random (the
-published analysis of ChaCha20 is of one key that makes many keystream blocks, and it reaches 7.5
-of the 20 rounds). ANALYSIS.md, section 3.1, derives the confidentiality and the integrity of a file
+The strength figures come from proofs in [ANALYSIS.md](ANALYSIS.md) that rest on assumptions about
+the two primitives, as the proofs of the standard modes do; the quantum figure, 2^128, is a count of
+Grover's algorithm, not a proof. What the proofs assume is not proved: that HMAC-SHA-256 gives keys
+and tweaks that are independent, and that one ChaCha20 block function under a key used once gives 32
+bytes that cannot be told from random (the published analysis of ChaCha20 is of one key that makes
+many keystream blocks, and it reaches 7.5 of the 20 rounds). ANALYSIS.md, section 3.1, derives the confidentiality and the integrity of a file
 from these two assumptions, for a key file, in both formats. Section 3.2 derives them for each format
 with no loss in the number of keys, from HMAC-SHA-256 as a PRF for many keys at once and the
 permutation of ChaCha20 taken as a random permutation, the model of the analysis of ChaCha20-Poly1305
 for many users; with the salt in the message of every tweak, the bound of format 1.2.0 reaches 1 at a
-work of about 2^254, that of format 1.0.0 at about 2^250. Nobody else has checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names,
-some of them known from their abstracts only, and this project has made no cryptanalysis of ChaCha20
-of its own.
+work of about 2^254, that of format 1.0.0 at about 2^250, if HMAC-SHA-256 under many keys at once
+gives no more than the key search, which no published result bounds. Nobody else has checked these
+derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names, some of them
+known from their abstracts only, and this project has made no cryptanalysis of ChaCha20 of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):
 
