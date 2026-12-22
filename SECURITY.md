@@ -12,7 +12,7 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 ## What is supported
 
-Release 1.2.1 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. The program reads and writes two
+Release 1.2.2 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. The program reads and writes two
 file formats, 1.2.0 and 1.0.0, and writes format 1.2.0 when nothing asks. Both formats are one ChaCha20 layer on 256-bit blocks with a 256-bit tweak per block as its key, HMAC-SHA-256 and a 256-bit
 key; in format 1.2.0 the tweak of a block is also made from the salt of the file. Neither format changes: a change to the
 bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these and announced
