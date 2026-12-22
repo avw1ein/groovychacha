@@ -124,8 +124,12 @@ with no loss in the number of keys, from HMAC-SHA-256 as a PRF for many keys at 
 permutation of ChaCha20 taken as a random permutation, the model of the analysis of ChaCha20-Poly1305
 for many users; with the salt in the message of every tweak, the bound of format 1.2.0 reaches 1 at a
 work of about 2^254, that of format 1.0.0 at about 2^250, if HMAC-SHA-256 under many keys at once
-gives no more than the key search, which no published result bounds. Nobody else has checked these
-derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names, some of them
+gives no more than the key search, which no published result bounds. Section 3.3 derives them for the
+files of format 1.2.0 of any number of key files, with no factor of their number, in a model that takes
+HMAC-SHA-256 for a keyed random function and the permutation of ChaCha20 for a random permutation,
+which neither of them is, against an attacker without a quantum computer; its bound reaches 1 at about
+2^256 evaluations of the two up to 2^44 files in all, and at 2^254.9 for 2^64 files. Nobody else has
+checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names, some of them
 known from their abstracts only, and this project has made no cryptanalysis of ChaCha20 of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):

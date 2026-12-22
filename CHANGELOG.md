@@ -11,6 +11,24 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Documentation
+
+- **ANALYSIS.md, section 3.3**: the bound for the files of format 1.2.0 of many key files, in a model that
+  takes HMAC-SHA-256 for a keyed random function and the permutation of ChaCha20 for a random
+  permutation, with no factor of the number of key files: the terms of the attacker's evaluations of the
+  two reach 1 at about 2^256 evaluations up to 2^44 files in all, at 2^254.9 for 2^64 files and at
+  2^251.2 for 2^96. Its two factors bound the expected largest number of key files that make files with
+  one salt and the expected largest number of blocks at one input of ChaCha20, which files that draw one
+  nonce share; a search at the nonce of the most files gains the second, and no attack known here gains
+  the first. It counts the files that share a salt, within a key file and between key files, and files
+  of format 1.0.0 submitted. The other sections that name the bounds or the search for many keys at once
+  give its figures.
+- **tools/bound_figures.py** checks the figures of sections 2.1 and 3.1 to 3.3, and the union bounds of
+  section 3.3 against the exact distribution of the largest number of equal draws.
+- **tools/toy_format.py** runs format 1.2.0 at toy sizes: the worlds of the derivation of section 3.3 run
+  alike in every run without an event of their lists, and four attacks on the salts and the nonces stay
+  within the terms of the bound.
+
 ## [1.2.1] - 2026-12-21
 
 **The file formats are unchanged**: GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, both read and written,

@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andy van Wezel
+#
+# The format at toy sizes (ANALYSIS.md, section 3.3). It is the model of that section with small numbers in
+# the place of 256, 128 and 96: a keyed random function R with keys and values of k bits in the place of
+# HMAC-SHA-256, and a random permutation pi in the place of the 20 rounds of ChaCha20, on a state of
+# a + k + c + v bits: a field of a bits for the constants, a key of k bits, a counter of c bits and a nonce
+# of v bits. The block function is pi(x) + x, added field by field, and a block of the format is XORed with
+# its first a + k/2 bits, the field of the constants and the first half of the key, as a block of 32 bytes
+# is XORed with the words 0 to 7 of a keystream block. Salts have s bits, and salts and nonces are
+# drawn among the values that are not 0. A key file makes a file of format 1.2.0 as section 1 says: the
+# keys of the salt from R under its key at the messages of the format and the salt (tweak, mac, pad); the
+# tweak of a block from R under the tweak key at a message with the salt and the number of the block; the
+# tweak as the key of the block function, with the number of the block modulo 2^c as the counter and the
+# nonce of the file; and the tag from R under the MAC key over the body, which holds the format, the salt,
+# the nonce and the blocks. A file submitted, of format 1.2.0 or 1.0.0, is checked under the key of the key
+# file that it is submitted to, with the keys of its format, and decrypted if its tag checks. The
+# randomness of a run is drawn value by value from a seed, so that two worlds of the derivation can run
+# on the same randomness and be compared answer by answer.
+#
+# The attacker of parts 1 to 4 makes files with every key file; submits files of other key files,
+# altered files, files of both formats with any salt, and files built from keys that it derived from a
+# guess; evaluates R at the messages of the keys, of the tweaks of both formats and at bodies, under
+# guesses and under values that it got; and calls pi and its inverse at the nonces of the files, with keys
+# that it computed or guessed. There are three salts, three nonces and a counter of one bit, so files share
+# salts within a key file and between key files, files share nonces, key files make the salts of foreign
+# files submitted to them before, and blocks of one file share a counter.
+#
+#   1. Steps 1 to 3 of section 3.3. World 0 with the checks of the files submitted made at the end of the
+#      run runs alike with world 0 until a file passes its check. With R programmed from the first file of
+#      an instance (a key file and a salt that it makes) to rho_j and mu_(j,s), where a point that the
+#      attacker evaluated before keeps its value, it runs alike with world 3 unless one of the events of
+#      the derivation happens: the attacker evaluates R under the key of a key file at a message of format
+#      1.2.0 with a salt that the key file makes, or under the MAC key of an instance at a body of format
+#      1.2.0 with its salt, before or after the key file makes the salt; two key files have one key; two
+#      key files that make one salt have one MAC key for it. The frequency of each event in world 3 is set
+#      beside the count of the derivation for it.
+#   2. Step 4a. World 3 with R programmed from the first file of an instance at its tweaks, to theta_(j,s),
+#      runs alike with world 4a unless the attacker evaluates R under the tweak key of an instance at a
+#      message with its salt, or two key files that make one salt have one tweak key for it.
+#   3. Step 4b. World 4a with pi drawn value by value runs alike with world 4 unless the attacker calls pi
+#      at the state of a block, or its inverse at the value of pi there; two blocks have one state; or pi
+#      draws a value that it has taken: an answer to a call that is the state or the value of a block, or
+#      a value of a block that pi has given before.
+#   4. The checks find a wrong derivation: a world 3 with one function for every salt, an event list of
+#      steps 1 to 3 that counts only the evaluations made after the key file makes the salt, a world 4a
+#      with one function for every file, and step 4b without the event of two blocks with one state each
+#      leave runs that differ without an event of their lists.
+#   5. Attacks in the real and the ideal world, set beside the terms of the bound at these sizes: a key
+#      search at the salt that the most key files make, which stays below q_h/2^k where the bound has
+#      eta q_h/2^k; files submitted to a key file that does not make their salt, one of them of format 1.0.0,
+#      built against the attacker's evaluations, whose exact probability of acceptance stays below
+#      (c + w + 2 + 2m')/2^k; a search for the key of a block at the nonce that the most files have, which
+#      gains the factor delta of the bound; and two files of one key file with one salt, one nonce and one
+#      message, which are one file and reach the term q(q-1)/(2(2^s-1)(2^v-1)).
+#
+# Parts 1 to 3 show that the lists of events are complete at these sizes; what the events cost is the
+# count of the derivation, which they set beside their frequencies for this attacker. Part 5 shows what
+# four attacks reach, not that no attack reaches more. The script needs Python 3 and nothing else, takes
+# no argument and about 15 seconds, and exits with 1 if a check fails. The runs have fixed seeds.
+#
+#   tools/toy_format.py
+
+import hashlib
+import math
+import random
+import sys
+from collections import Counter, defaultdict
+from math import factorial
+
+failed = False
+F12, F10 = "1.2.0", "1.0.0"
+LABELS = ("tweak", "mac", "pad")  # the messages of a format and a salt under K: 38 or 40 bytes in the format
+EXPA = 0x61707865  # the first word of the constants of ChaCha20, "expa"
+
+
+def check(ok, text):
+    global failed
+    if not ok:
+        failed = True
+    print(("  ok    " if ok else "  FAIL  ") + text)
+
+
+def H(*parts):
+    """A uniform 64-bit value for every list of arguments: the randomness of a run, value by value."""
+    return int.from_bytes(hashlib.blake2b(repr(parts).encode(), digest_size=8).digest(), "big")
+
+
+def eta(q, u, n):
+    """The sum of section 3.3 for q draws, at most u of them counted, among n values: eta for the salts,
+    and with the factor of the counter delta for the nonces."""
+    return sum(min(1.0, q**t / (factorial(t) * n ** (t - 1))) for t in range(1, u + 1))
+
+
+class World:
+    """One run of the format. The kind says which world:
+         real    world 0: R and pi, and unseal answers at once
+         defer   world 0 with the check of every file submitted made at the end of the run
+         prog    defer, with R programmed from the first file of an instance (j, s): rho_j at the messages
+                 of format 1.2.0 with s under K_j, mu_(j,s) at the bodies of format 1.2.0 with s under the
+                 MAC key of the instance; a point that the attacker evaluated before keeps its value
+         w3      world 3 of section 3.3: rho_j and mu_(j,s) for the format, R for the attacker
+         w3salt  world 3 with one function for every salt, that of the first key file that makes it
+         prog4a  world 3 with R programmed from the first file of an instance at its tweaks, to theta_(j,s)
+         w4a     world 4a: theta_(j,s) for the tweaks of the format, R for the attacker
+         w4file  world 4a with one function for every file: theta_(j,s) for the first file of an instance,
+                 and a function of its own for every other file
+         w4lazy  world 4a with pi drawn value by value, coupled with world 4
+         w4      world 4, the ideal world: blocks and tags uniform, and pi for the attacker from a
+                 permutation that the files do not touch"""
+
+    def __init__(self, kind, seed, k, a, c, v, s, u):
+        self.kind, self.seed, self.u = kind, seed, u
+        self.k, self.a, self.c, self.v, self.h = k, a, c, v, k // 2
+        self.vk, self.vc, self.vv, self.vs = 1 << k, 1 << c, 1 << v, 1 << s
+        self.vb = 1 << (a + self.h)  # a block: the field of the constants and the first half of the key
+        self.rest = 1 << (self.h + c + v)  # the rest of the state: the second half of the key, counter, nonce
+        self.bits = a + k + c + v
+        self.const = EXPA >> (32 - a)
+        self.K = [H(seed, "K", j) % self.vk for j in range(u)]
+        self.made = []  # a dict for every file made
+        self.makers = defaultdict(list)  # salt -> the key files that make it, in the order of their first file
+        self.born = {}  # (j, s) -> the place in the trace of the first file of the instance
+        self.submitted = []  # (j, body, tag)
+        self.trace = []  # what the attacker sees
+        self.a_R, self.a_pi = [], []  # the attacker's evaluations, with their place in the trace
+        self.seen = {}  # worlds prog and prog4a: the points that the attacker evaluated, with their values
+        self.prog_key, self.prog_mac, self.prog_tw = {}, {}, {}
+        self.fwd, self.bwd = {}, {}  # pi as drawn so far; in world 4 the attacker's permutation only
+        self.mu_lazy = {}
+
+    # The state of the block function and the block that it gives.
+    def state(self, key, ctr, nonce):
+        return (((self.const << self.k | key) << self.c | ctr) << self.v) | nonce
+
+    def head(self, x):
+        """The first a + k/2 bits of a state: the field of the constants and the first half of the key."""
+        return x // self.rest
+
+    def add(self, p, q, sign=1):
+        """Two values of a + k/2 bits, added (or subtracted) field by field: a field of a bits and one of
+        k/2 bits."""
+        hi = ((p >> self.h) + sign * (q >> self.h)) % (1 << self.a)
+        return hi << self.h | (p + sign * q) % (1 << self.h)
+
+    def zof(self, x, y):
+        """The block that the block function gives at the state x when pi(x) = y."""
+        return self.add(self.head(y), self.head(x))
+
+    def yof(self, x, z, rest):
+        """The value y of pi at x for which the block function gives z, with the rest of y."""
+        return self.add(z, self.head(x), -1) * self.rest + rest
+
+    def pi(self, forward, x, name="pi"):
+        """pi (forward) or its inverse at x, drawn value by value."""
+        table, back = (self.fwd, self.bwd) if forward else (self.bwd, self.fwd)
+        if x not in table:
+            val, attempt = H(self.seed, name, forward, x) % (1 << self.bits), 0
+            while val in back:
+                attempt += 1
+                val = H(self.seed, name, forward, x, attempt) % (1 << self.bits)
+            table[x], back[val] = val, x
+        return table[x]
+
+    def keystream(self, T, l, nonce, i):
+        """The block of block l of file i under the key T, with the state x and the value y of pi at it."""
+        x = self.state(T, l % self.vc, nonce)
+        if self.kind in ("w4", "w4lazy"):
+            y = self.yof(x, H(self.seed, "z", i, l) % self.vb, H(self.seed, "rest", i, l) % self.rest)
+            if self.kind == "w4lazy":  # pi at x: its value if it has one, else this y if it is free
+                if x in self.fwd:
+                    y = self.fwd[x]
+                else:
+                    attempt = 0
+                    while y in self.bwd:
+                        attempt += 1
+                        y = H(self.seed, "y", i, l, attempt) % (1 << self.bits)
+                    self.fwd[x], self.bwd[y] = y, x
+        else:
+            y = self.pi(True, x)
+        return self.zof(x, y), x, y
+
+    # The randomness: R, rho_j, mu_(j,s) and theta_(j,s) as functions of the seed.
+    def Rb(self, key, msg):
+        return H(self.seed, "R", key, msg) % self.vk
+
+    def rho(self, j, msg):
+        return H(self.seed, "rho", j, msg) % self.vk
+
+    def mu(self, j, s, body):
+        return H(self.seed, "mu", j, s, body) % self.vk
+
+    def theta(self, j, s, l):
+        return H(self.seed, "theta", j, s, l) % self.vk
+
+    def Rp(self, key, msg):
+        """R of the worlds prog and prog4a: programmed at the points of the instances, except where the
+        attacker evaluated it before."""
+        if (key, msg) in self.seen:
+            return self.seen[(key, msg)]
+        if self.kind == "prog" and msg[1] == F12:
+            if msg[0] == "key" and (key, msg) in self.prog_key:
+                return self.prog_key[(key, msg)]
+            if msg[0] == "body" and (key, msg[2]) in self.prog_mac:
+                return self.mu(self.prog_mac[(key, msg[2])], msg[2], msg)
+        if self.kind == "prog4a" and msg[0] == "block" and msg[1] == F12 and (key, msg[2]) in self.prog_tw:
+            return self.theta(self.prog_tw[(key, msg[2])], msg[2], msg[3])
+        return self.Rb(key, msg)
+
+    # The format. Messages: ("key", format, label, salt), ("block", "1.2.0", salt, number),
+    # ("block", "1.0.0", number) and ("body", format, salt, nonce, blocks).
+    def seal(self, j, message):
+        i = len(self.made)
+        s = 1 + H(self.seed, "salt", i) % (self.vs - 1)
+        nonce = 1 + H(self.seed, "nonce", i) % (self.vv - 1)
+        first = j not in self.makers[s]
+        if first:
+            self.makers[s].append(j)
+            self.born[(j, s)] = len(self.trace)
+            if self.kind == "prog":  # program the points of the instance, unless another key file did
+                for lab in LABELS:
+                    self.prog_key.setdefault((self.K[j], ("key", F12, lab, s)), self.rho(j, ("key", F12, lab, s)))
+                self.prog_mac.setdefault((self.Rp(self.K[j], ("key", F12, "mac", s)), s), j)
+            elif self.kind == "prog4a":
+                self.prog_tw.setdefault((self.rho(j, ("key", F12, "tweak", s)), s), j)
+        if self.kind in ("real", "defer"):
+            tk, mk = (self.Rb(self.K[j], ("key", F12, lab, s)) for lab in LABELS[:2])
+        elif self.kind == "prog":
+            tk, mk = (self.Rp(self.K[j], ("key", F12, lab, s)) for lab in LABELS[:2])
+        else:
+            tk, mk = (self.rho(j, ("key", F12, lab, s)) for lab in LABELS[:2])
+        blocks, io, keys = [], [], []
+        for l, m in enumerate(message):
+            if self.kind in ("w4a", "w4lazy", "w4"):
+                T = self.theta(j, s, l)
+            elif self.kind == "w4file":  # one function for every file: that of the instance for its first
+                T = self.theta(j, s, l) if first else H(self.seed, "theta-file", i, l) % self.vk
+            elif self.kind == "prog4a":
+                T = self.Rp(tk, ("block", F12, s, l))
+            else:
+                T = self.Rb(tk, ("block", F12, s, l))
+            z, x, y = self.keystream(T, l, nonce, i)
+            blocks.append(m ^ z)
+            io.append((x, y))
+            keys.append(T)
+        body = ("body", F12, s, nonce, tuple(blocks))
+        if self.kind in ("real", "defer"):
+            tag = self.Rb(mk, body)
+        elif self.kind == "prog":
+            tag = self.Rp(mk, body)
+        elif self.kind == "w3salt":
+            tag = self.mu(self.makers[s][0], s, body)
+        elif self.kind == "w4lazy":
+            tag = self.mu_lazy.setdefault((j, s, body), H(self.seed, "tag", i) % self.vk)
+        elif self.kind == "w4":
+            tag = H(self.seed, "tag", i) % self.vk
+        else:
+            tag = self.mu(j, s, body)
+        self.made.append({"i": i, "j": j, "s": s, "nonce": nonce, "body": body, "tag": tag, "io": io,
+                          "keys": keys})
+        self.trace.append(("seal", j, body, tag))
+        return body, tag
+
+    def decrypt(self, j, body):
+        f, s, nonce, blocks = body[1:]
+        tk = self.Rb(self.K[j], ("key", f, "tweak", s))
+        message = []
+        for l, block in enumerate(blocks):
+            T = self.Rb(tk, ("block", F12, s, l) if f == F12 else ("block", F10, l))
+            message.append(block ^ self.keystream(T, l, nonce, None)[0])
+        return tuple(message)
+
+    def unseal(self, j, body, tag):
+        self.submitted.append((j, body, tag))
+        answer = "error"
+        if self.kind == "real" and self.Rb(self.Rb(self.K[j], ("key", body[1], "mac", body[2])), body) == tag:
+            answer = ("message", self.decrypt(j, body))
+        self.trace.append(("unseal", j, body, tag, answer))
+        return answer
+
+    def mu3(self, j, s, body):
+        return self.mu(self.makers[s][0] if self.kind == "w3salt" else j, s, body)
+
+    def checks(self):
+        """The check of every file submitted, made at the end of the run."""
+        out = []
+        for j, body, tag in self.submitted:
+            f, s = body[1], body[2]
+            mac = ("key", f, "mac", s)
+            if self.kind in ("real", "defer"):
+                out.append(self.Rb(self.Rb(self.K[j], mac), body) == tag)
+            elif self.kind == "prog":
+                out.append(self.Rp(self.Rp(self.K[j], mac), body) == tag)
+            elif self.kind in ("w4lazy", "w4"):
+                out.append(False)
+            elif f == F12 and j in self.makers[s]:  # world 3: the instance makes the salt, before or after
+                out.append(self.mu3(j, s, body) == tag)
+            else:  # with R, where the MAC key of a key file that makes s stands for the function of its instance
+                mk = self.Rb(self.K[j], mac)
+                owner = next((jj for jj in self.makers[s] if self.rho(jj, mac) == mk), None) if f == F12 else None
+                out.append((self.mu3(owner, s, body) if owner is not None else self.Rb(mk, body)) == tag)
+        return out
+
+    # The attacker's evaluations.
+    def eval_R(self, key, msg):
+        if self.kind in ("prog", "prog4a"):
+            val = self.seen.setdefault((key, msg), self.Rp(key, msg))
+        else:
+            val = self.Rb(key, msg)
+        self.a_R.append((key, msg, val, len(self.trace)))
+        self.trace.append(("R", key, msg, val))
+        return val
+
+    def eval_pi(self, forward, x):
+        val = self.pi(forward, x, "pa" if self.kind in ("w4lazy", "w4") else "pi")
+        self.a_pi.append((forward, x, val))
+        self.trace.append(("pi", forward, x, val))
+        return val
+
+
+def attack(w, seed, steps):
+    """The attacker of parts 1 to 4: its choices depend on its seed and on what it has seen."""
+    rng = random.Random(H(seed, "attacker"))
+    files, got, keys, derived = [], [], [], defaultdict(dict)
+
+    def salt():
+        return 1 + rng.randrange(w.vs - 1)
+
+    def nonce():
+        return 1 + rng.randrange(w.vv - 1)
+
+    def tweak_message():
+        return ("block", F12, salt(), rng.randrange(3)) if rng.random() < 0.7 else ("block", F10, rng.randrange(3))
+
+    for _ in range(steps):
+        r = rng.random()
+        if r < 0.26 or not files:
+            j = rng.randrange(w.u)
+            message = [rng.randrange(w.vb) for _ in range(rng.randint(1, 3))]
+            body, tag = w.seal(j, message)
+            files.append((j, body, tag, message))
+        elif r < 0.46:
+            way = rng.randrange(5)
+            j0, body, tag, _ = files[rng.randrange(len(files))]
+            if way == 0 and w.u > 1:  # a file of another key file
+                j = rng.choice([x for x in range(w.u) if x != j0])
+            elif way == 1:  # an altered file to the key file that made it
+                j, tag = j0, tag ^ 1
+            else:
+                j = rng.randrange(w.u)
+                full = [(g, f, s, d) for (g, f, s), d in sorted(derived.items()) if "tweak" in d and "mac" in d]
+                if way >= 3 and full:  # a file built from keys derived from a guess, in their format
+                    g, f, s, d = full[rng.randrange(len(full))]
+                    nc, blocks = nonce(), []
+                    for l in range(rng.randint(1, 2)):
+                        T = w.eval_R(d["tweak"], ("block", F12, s, l) if f == F12 else ("block", F10, l))
+                        x = w.state(T, l % w.vc, nc)
+                        blocks.append(rng.randrange(w.vb) ^ w.zof(x, w.eval_pi(True, x)))
+                    body = ("body", f, s, nc, tuple(blocks))
+                    tag = w.eval_R(d["mac"], body)
+                else:  # a fresh body of either format with any salt
+                    body = ("body", rng.choice((F12, F10)), salt(), nonce(),
+                            tuple(rng.randrange(w.vb) for _ in range(rng.randint(1, 2))))
+                    tag = rng.randrange(w.vk)
+            if not any((j, body, tag) == (x[0], x[1], x[2]) for x in files):
+                w.unseal(j, body, tag)
+        elif r < 0.80:
+            way = rng.randrange(4)
+            if way == 0:  # a guess of the key of a key file at a message of a format and a salt, or more of one
+                if derived and rng.random() < 0.5:
+                    g, f, s = rng.choice(sorted(derived))
+                else:
+                    g, f, s = rng.randrange(w.vk), rng.choice((F12, F12, F10)), salt()
+                lab = rng.choice(LABELS)
+                derived[(g, f, s)][lab] = w.eval_R(g, ("key", f, lab, s))
+                got.append(derived[(g, f, s)][lab])
+            elif way == 1:  # a guess of a MAC key, at a body made
+                w.eval_R(rng.randrange(w.vk), files[rng.randrange(len(files))][1])
+            elif way == 2 and got:  # under a value got before: a body, a message of a tweak or of a key
+                key, pick = rng.choice(got), rng.randrange(3)
+                msg = (files[rng.randrange(len(files))][1] if pick == 0 else tweak_message() if pick == 1
+                       else ("key", rng.choice((F12, F10)), rng.choice(LABELS), salt()))
+                val = w.eval_R(key, msg)
+                got.append(val)
+                if pick == 1:
+                    keys.append(val)
+            else:  # a guess of a tweak key at a message of a tweak
+                val = w.eval_R(rng.randrange(w.vk), tweak_message())
+                got.append(val)
+                keys.append(val)
+        else:
+            _, body, _, message = files[rng.randrange(len(files))]
+            nc = body[3] if rng.random() < 0.7 else nonce()
+            if rng.random() < 0.6:  # pi at a state with a key that it computed or guessed
+                key = rng.choice(keys) if keys and rng.random() < 0.5 else rng.randrange(w.vk)
+                w.eval_pi(True, w.state(key, rng.randrange(w.vc), nc))
+            else:  # its inverse at a value made from a block of a file, a guess of its key and of the rest
+                l = rng.randrange(len(message))
+                x = w.state(rng.randrange(w.vk), l % w.vc, nc)
+                w.eval_pi(False, w.yof(x, body[4][l] ^ message[l], rng.randrange(w.rest)))
+    return w
+
+
+def events_13(w, after_only=False):
+    """The events of steps 1 to 3 in a run of world 3; with after_only, the evaluations made before the
+    key file makes the salt are left out."""
+    ev = set()
+    for key, msg, _, at in w.a_R:
+        if msg[1] != F12 or msg[0] not in ("key", "body"):
+            continue
+        s = msg[3] if msg[0] == "key" else msg[2]
+        for j in w.makers.get(s, []):
+            if after_only and at < w.born[(j, s)]:
+                continue
+            if msg[0] == "key" and key == w.K[j]:
+                ev.add("key of a key file")
+            if msg[0] == "body" and key == w.rho(j, ("key", F12, "mac", s)):
+                ev.add("MAC key of an instance")
+    if len(set(w.K)) < w.u:
+        ev.add("two key files, one key")
+    for s, js in w.makers.items():
+        if len({w.rho(j, ("key", F12, "mac", s)) for j in js}) < len(js):
+            ev.add("one MAC key for one salt")
+    return ev
+
+
+def other_pairs(w):
+    """The pairs of files of two key files."""
+    return sum(1 for a in range(len(w.made)) for b in range(a) if w.made[a]["j"] != w.made[b]["j"])
+
+
+def counts_13(w):
+    """The counts of the derivation for the events of steps 1 to 3 in a run of world 3, in the form that
+    the derivation takes their expected value: the evaluations times the key files that make the salt,
+    over 2^k, and so on. The bound puts eta, which bounds the expected largest number of these key files,
+    in the place of that number."""
+    c = Counter()
+    for key, msg, _, _ in w.a_R:
+        if msg[1] == F12 and msg[0] == "key":
+            c["key of a key file"] += len(w.makers.get(msg[3], [])) / w.vk
+        elif msg[1] == F12 and msg[0] == "body":
+            c["MAC key of an instance"] += len(w.makers.get(msg[2], [])) / w.vk
+    c["two key files, one key"] = w.u * (w.u - 1) / (2 * w.vk)
+    c["one MAC key for one salt"] = other_pairs(w) / (w.vk * (w.vs - 1))
+    for j, body, tag in w.submitted:
+        f, s = body[1], body[2]
+        if f == F12 and j in w.makers[s]:
+            c["a file submitted passes"] += 1 / w.vk
+        else:
+            keys_tau = {key for key, msg, val, _ in w.a_R if msg == body and val == tag}
+            cc = sum(1 for key, msg, val, _ in w.a_R if msg == ("key", f, "mac", s) and val in keys_tau)
+            mm = len(w.makers[s]) if f == F12 else 0
+            c["a file submitted passes"] += (cc + len(keys_tau) + 2 + 2 * mm) / w.vk
+    return c
+
+
+def events_4a(w):
+    """The events of step 4a in a run of world 4a."""
+    ev = set()
+    for key, msg, _, _ in w.a_R:
+        if msg[0] == "block" and msg[1] == F12 and any(
+                w.rho(j, ("key", F12, "tweak", msg[2])) == key for j in w.makers.get(msg[2], [])):
+            ev.add("tweak key of an instance")
+    for s, js in w.makers.items():
+        if len({w.rho(j, ("key", F12, "tweak", s)) for j in js}) < len(js):
+            ev.add("one tweak key for one salt")
+    return ev
+
+
+def counts_4a(w):
+    c = Counter()
+    for key, msg, _, _ in w.a_R:
+        if msg[0] == "block" and msg[1] == F12:
+            c["tweak key of an instance"] += len(w.makers.get(msg[2], [])) / w.vk
+    c["one tweak key for one salt"] = other_pairs(w) / (w.vk * (w.vs - 1))
+    return c
+
+
+def blocks_of(w):
+    return [(f, l, x, y) for f in w.made for l, (x, y) in enumerate(f["io"])]
+
+
+def events_4b(w):
+    """The events of step 4b in a run of world 4, with the state and the value of pi that world 4a would
+    give every block."""
+    ev = set()
+    bl = blocks_of(w)
+    states = Counter(x for _, _, x, _ in bl)
+    values, value_at = {y for _, _, _, y in bl}, {}
+    if any(n > 1 for n in states.values()):
+        ev.add("two blocks, one state")
+    for _, _, x, y in bl:
+        if value_at.setdefault(y, x) != x:
+            ev.add("a value repeated")
+    for forward, x, val in w.a_pi:
+        if forward:
+            if x in states:
+                ev.add("pi at the state of a block")
+            if val in values:
+                ev.add("a value repeated")
+        else:
+            if x in values:
+                ev.add("pi^-1 at the value of a block")
+            if val in states:
+                ev.add("a value repeated")
+    return ev
+
+
+def counts_4b(w):
+    """The counts of the derivation for the events of step 4b in a run of world 4: a call of pi against
+    the blocks at its counter and nonce, 2^-k each; a pair of blocks with one counter and nonce, 1 for two
+    files of one instance at one number and 2^-k otherwise; a call of the inverse against every block,
+    2^-(k + c + v) each, for the first half of the key and the rest of the value of pi that a block does
+    not show; and 5 sigma (p + sigma) values of pi against the 2^(k/2 + k + c + v) states."""
+    c = Counter()
+    bl = blocks_of(w)
+    at_input = Counter((l % w.vc, f["nonce"]) for f, l, _, _ in bl)
+    for forward, x, _ in w.a_pi:
+        if forward:
+            c["pi at the state of a block"] += at_input[((x >> w.v) % w.vc, x % w.vv)] / w.vk
+        else:
+            c["pi^-1 at the value of a block"] += len(bl) / (w.vk * w.vc * w.vv)
+    for a in range(len(bl)):
+        for b in range(a):
+            fa, la, _, _ = bl[a]
+            fb, lb, _, _ = bl[b]
+            if la % w.vc == lb % w.vc and fa["nonce"] == fb["nonce"]:
+                one = (fa["j"], fa["s"], la) == (fb["j"], fb["s"], lb)
+                c["two blocks, one state"] += 1 if one else 1 / w.vk
+    c["a value repeated"] = 5 * len(bl) * (len(w.a_pi) + len(bl)) / (1 << w.bits)
+    return c
+
+
+def compare(kind_a, kind_b, seeds, sizes, steps, events, with_checks):
+    """Runs the two worlds on the same seeds and returns, for every run, whether they differ, the events
+    of the run of the second world, and the two runs."""
+    out = []
+    for seed in seeds:
+        a = attack(World(kind_a, seed, *sizes), seed, steps)
+        b = attack(World(kind_b, seed, *sizes), seed, steps)
+        differ = a.trace != b.trace or (with_checks and a.checks() != b.checks())
+        out.append((differ, events(b), b, a))
+    return out
+
+
+def shared(w):
+    """Whether the run has two files of one key file with one salt, a salt that two key files make, a key
+    file that makes the salt of a foreign file of format 1.2.0 submitted to it before, two files with one
+    nonce, two files of one key file with one salt and one nonce, and a file whose counter wraps."""
+    one = len({(f["j"], f["s"]) for f in w.made}) < len(w.made)
+    two = any(len(js) > 1 for js in w.makers.values())
+    later, made, foreign = False, defaultdict(set), defaultdict(set)
+    for entry in w.trace:
+        if entry[0] == "seal":
+            j, s = entry[1], entry[2][2]
+            later |= s in foreign[j] and s not in made[j]
+            made[j].add(s)
+        elif entry[0] == "unseal" and entry[2][1] == F12 and entry[2][2] not in made[entry[1]]:
+            foreign[entry[1]].add(entry[2][2])
+    nonce = len({f["nonce"] for f in w.made}) < len(w.made)
+    instance = len({(f["j"], f["s"], f["nonce"]) for f in w.made}) < len(w.made)
+    wraps = any(len(f["io"]) > w.vc for f in w.made)
+    return one, two, later, nonce, instance, wraps
+
+
+def frequencies(runs, counts, names):
+    freq, count = Counter(), Counter()
+    for _, ev, w, _ in runs:
+        for e in ev:
+            freq[e] += 1
+        count.update(counts(w))
+    for e in names:
+        f, c = freq[e] / len(runs), count[e] / len(runs)
+        sd = math.sqrt(max(f, 1 / len(runs)) * (1 - f) / len(runs))
+        check(f <= c + 5 * sd, f"{e}: in {f:.4f} of the runs, count of the derivation {c:.4f}")
+
+
+SIZES = (8, 4, 1, 2, 2, 4)  # k, a, c, v, s, u: keys of 8 bits, constants of 4, a counter of one bit, three
+# nonces, three salts, four key files
+STEPS, RUNS = 40, 1500
+seeds = range(RUNS)
+
+print(f"1. Steps 1 to 3 of section 3.3: k = {SIZES[0]}, a = {SIZES[1]}, a counter of {SIZES[2]} bit, "
+      f"{2**SIZES[3] - 1} nonces, {2**SIZES[4] - 1} salts, {SIZES[5]} key files, {STEPS} queries and evaluations "
+      f"a run, {RUNS} runs")
+deferred = compare("real", "defer", seeds, SIZES, STEPS, lambda w: set(), False)
+bad = accepted_runs = 0
+for differ, _, d, a in deferred:
+    first = next((x for x, e in enumerate(a.trace) if e[0] == "unseal" and e[4] != "error"), None)
+    if first is None:
+        bad += differ or any(d.checks())
+    else:
+        accepted_runs += 1
+        n = sum(1 for e in a.trace[:first] if e[0] == "unseal")
+        bad += not (a.trace[:first] == d.trace[:first] and d.trace[first][4] == "error" and d.checks()[n]
+                    and not any(d.checks()[:n]))
+check(bad == 0, f"world 0 and world 0 with the checks at the end are alike until a file passes its check, in "
+                f"{accepted_runs} runs with such a file, and alike in all answers in the other {RUNS - accepted_runs}")
+runs13 = compare("prog", "w3", seeds, SIZES, STEPS, events_13, True)
+sh = [shared(w) for _, _, w, _ in runs13]
+print(f"        runs with two files of one key file with one salt: {sum(x[0] for x in sh)}; with a salt of two key "
+      f"files: {sum(x[1] for x in sh)}; with a key file that makes the salt of a foreign file submitted to it "
+      f"before: {sum(x[2] for x in sh)}")
+unexplained = sum(1 for differ, ev, _, _ in runs13 if differ and not ev)
+check(unexplained == 0, f"world 0 with R programmed and world 3 differ in {sum(r[0] for r in runs13)} runs, all of them "
+                        f"with an event of the list; {sum(1 for r in runs13 if not r[1])} runs without an event, "
+                        f"alike in all answers and checks")
+freq_runs = [(d, ev | ({"a file submitted passes"} if any(w.checks()) else set()), w, a) for d, ev, w, a in runs13]
+frequencies(freq_runs, counts_13, ("key of a key file", "MAC key of an instance", "two key files, one key",
+                                   "one MAC key for one salt", "a file submitted passes"))
+
+print("2. Step 4a: the same sizes and attacker")
+runs4a = compare("prog4a", "w4a", seeds, SIZES, STEPS, events_4a, True)
+unexplained = sum(1 for differ, ev, _, _ in runs4a if differ and not ev)
+check(unexplained == 0, f"world 3 with R programmed at the tweaks and world 4a differ in {sum(r[0] for r in runs4a)} "
+                        f"runs, all of them with an event of the list; {sum(1 for r in runs4a if not r[1])} runs "
+                        f"without an event, alike in all answers and checks")
+frequencies(runs4a, counts_4a, ("tweak key of an instance", "one tweak key for one salt"))
+
+print("3. Step 4b: the same sizes and attacker")
+runs4b = compare("w4lazy", "w4", seeds, SIZES, STEPS, events_4b, False)
+sh = [shared(w) for _, _, w, _ in runs4b]
+print(f"        runs with two files with one nonce: {sum(x[3] for x in sh)}; with two files of one key file with "
+      f"one salt and one nonce: {sum(x[4] for x in sh)}; with a file whose counter wraps: {sum(x[5] for x in sh)}")
+unexplained = sum(1 for differ, ev, _, _ in runs4b if differ and not ev)
+check(unexplained == 0, f"world 4a with pi drawn value by value and world 4 differ in {sum(r[0] for r in runs4b)} "
+                        f"runs, all of them with an event of the list; {sum(1 for r in runs4b if not r[1])} runs "
+                        f"without an event, alike in all answers")
+frequencies(runs4b, counts_4b, ("pi at the state of a block", "pi^-1 at the value of a block",
+                                "two blocks, one state", "a value repeated"))
+
+print("4. A wrong derivation is found")
+wrong = compare("prog", "w3salt", seeds, SIZES, STEPS, events_13, True)
+odd = [w for differ, ev, w, _ in wrong if differ and not ev]
+check(odd and all(any(len(js) > 1 for js in w.makers.values()) for w in odd),
+      f"a world 3 with one function for every salt, that of the first key file that makes it, differs from world 0 "
+      f"in {len(odd)} runs without an event of the list, each of them with a salt that two key files make")
+late = sum(1 for differ, _, w, _ in runs13 if differ and not events_13(w, after_only=True))
+check(late > 0, f"an event list of steps 1 to 3 without the evaluations made before the key file makes the salt "
+                f"leaves {late} runs that differ unexplained")
+wrong4a = compare("prog4a", "w4file", seeds, SIZES, STEPS, events_4a, True)
+odd = [w for differ, ev, w, _ in wrong4a if differ and not ev]
+check(odd and all(shared(w)[0] for w in odd),
+      f"a world 4a with one function for every file differs from world 3 in {len(odd)} runs without an event of "
+      f"the list, each of them with two files of one key file with one salt")
+n_wrong = sum(1 for differ, ev, _, _ in runs4b if differ and not (ev - {"two blocks, one state"}))
+check(n_wrong > 0, f"step 4b without the event of two blocks with one state leaves {n_wrong} runs that differ "
+                   f"unexplained")
+
+print("5. Attacks, beside the terms of the bound at these sizes")
+
+
+def search(seed, kind, k, a, c, v, s, u, budget):
+    """Key files 0 .. u-1 make one file of one block each, the message 0. The attacker takes the salt that
+    the most key files make, guesses keys 0, 1, 2, ... at its message of mac, checks each guess against
+    the tag of every file with the salt, and confirms a tag that checks by decrypting the block."""
+    w = World(kind, seed, k, a, c, v, s, u)
+    group = defaultdict(list)
+    for j in range(u):
+        body, tag = w.seal(j, [0])
+        group[body[2]].append((body, tag))
+    salt = max(sorted(group), key=lambda x: len(group[x]))
+    files = group[salt]
+    g = evals = 0
+    while evals + 1 + len(files) <= budget:
+        mk = w.eval_R(g, ("key", F12, "mac", salt))
+        evals += 1
+        for body, tag in files:
+            evals += 1
+            if w.eval_R(mk, body) == tag:
+                tk = w.eval_R(g, ("key", F12, "tweak", salt))
+                x = w.state(w.eval_R(tk, ("block", F12, salt, 0)), 0, body[3])
+                if body[4][0] ^ w.zof(x, w.eval_pi(True, x)) == 0:
+                    g += 1
+                    return 1, len(files), g, len(w.a_R), len(w.a_pi), any(w.K[j] < g for j in w.makers[salt])
+        g += 1
+    return 0, len(files), g, len(w.a_R), len(w.a_pi), any(w.K[j] < g for j in w.makers[salt])
+
+
+k, a, c, v, s, u, budget, trials = 12, 6, 1, 3, 3, 8, 512, 4000
+ns = 2**s - 1
+real = [search(seed, "real", k, a, c, v, s, u, budget) for seed in range(trials)]
+ideal = [search(seed, "w4", k, a, c, v, s, u, budget) for seed in range(trials)]
+p1, p0 = sum(r[0] for r in real) / trials, sum(r[0] for r in ideal) / trials
+adv = p1 - p0
+sd = math.sqrt((max(p1, 1 / trials) * (1 - p1) + max(p0, 1 / trials) * (1 - p0)) / trials)
+qh = max(r[3] for r in real + ideal)
+# G guesses fit the budget, J + 1 evaluations each, and one of the J keys is among them
+expected = sum(1 - (1 - (budget // (1 + r[1])) / 2**k) ** r[1] for r in real) / trials
+# in the ideal world, where the attacker's view does not depend on the keys, as in world 3 where the
+# derivation counts the event
+hit = sum(r[5] for r in ideal) / trials
+counted = sum(r[2] * r[1] for r in ideal) / trials / 2**k  # guesses times the key files of the salt, over 2^k
+vn = eta(u, u, ns)
+spread = Counter(r[1] for r in real)
+print(f"        {u} key files with a file each, {ns} salts; key files J at the salt of the most of them: "
+      + ", ".join(f"{m} in {n} runs" for m, n in sorted(spread.items())))
+check(adv < qh / 2**k - 3 * sd and abs(adv - expected) < 5 * sd and adv <= vn * qh / 2**k,
+      f"key search at that salt, q_h at most {qh}: advantage {adv:.4f}, expected {expected:.4f} from "
+      f"1 - (1 - G/2^k)^J with G = q_h/(J + 1) guesses; q_h/2^k = {qh / 2**k:.4f}, eta q_h/2^k = {vn * qh / 2**k:.4f} "
+      f"(eta = {vn:.3f})")
+check(hit <= counted + 5 * sd and hit > 0.8 * counted,
+      f"in the ideal world its guesses meet the key of a key file of the salt in {hit:.4f} of the runs, where the "
+      f"derivation counts {counted:.4f}, each guess against all J key files of the salt; a guess costs J + 1 "
+      f"evaluations of R, so the advantage stays below q_h/2^k")
+
+
+def foreign(seed, k, a, c, v, s, u, way):
+    """Key files 1 .. u-1 make one file each; key file 0 makes none and gets a file with the salt that the
+    most of them make. The attacker evaluates R at the body of the file under every key, and at the
+    message of mac of its format and salt under half of the keys. way 0: a body of format 1.2.0 of its own,
+    with the value that comes most often for the tag; way 1: the file of one of the key files of the salt;
+    way 2: a body of format 1.0.0 of its own, as way 0. Returns the exact probability that key file 0
+    accepts the file, over its key (uniform, not one of the other keys) and the values of R that nobody has
+    evaluated, and the count (c + w + 2 + 2m')/2^k of the derivation."""
+    w = World("real", seed, k, a, c, v, s, u)
+    group = defaultdict(list)
+    for j in range(1, u):
+        body, tag = w.seal(j, [0])
+        group[body[2]].append((body, tag))
+    salt = max(sorted(group), key=lambda x: len(group[x]))
+    fmt = F10 if way == 2 else F12
+    if way == 1:
+        body, tag = group[salt][0]
+        for key in range(w.vk):
+            w.eval_R(key, body)
+    else:
+        body = ("body", fmt, salt, 1 + H(seed, "my nonce") % (w.vv - 1), (H(seed, "my block") % w.vb,))
+        tag = Counter(w.eval_R(key, body) for key in range(w.vk)).most_common(1)[0][0]
+    mac = ("key", fmt, "mac", salt)
+    for key in range(w.vk // 2):
+        w.eval_R(key, mac)
+    known_x = {key: val for key, msg, val, _ in w.a_R if msg == body}  # R at x, as the attacker saw it
+    for f in w.made:  # and as the format evaluated it: the tag of a file with this body
+        if f["body"] == body:
+            known_x.setdefault(w.Rb(w.K[f["j"]], ("key", F12, "mac", salt)), f["tag"])
+    known_m = {key: val for key, msg, val, _ in w.a_R if msg == mac}
+    keys_tau = {key for key, val in known_x.items() if val == tag}
+    fresh_mk = (len(keys_tau) + (w.vk - len(known_x)) / w.vk) / w.vk  # a MAC key that nobody evaluated
+    total, n = 0.0, 0
+    for key in range(w.vk):
+        if key in w.K[1:]:
+            continue
+        n += 1
+        if key in known_m:
+            mk = known_m[key]
+            total += (known_x[mk] == tag) if mk in known_x else 1 / w.vk
+        else:
+            total += fresh_mk
+    a_tau = {key for key, msg, val, _ in w.a_R if msg == body and val == tag}
+    cc = sum(1 for key, val in known_m.items() if val in a_tau)
+    mm = len(w.makers[salt]) if fmt == F12 else 0
+    return total / n, (cc + len(a_tau) + 2 + 2 * mm) / w.vk, cc, len(a_tau), mm
+
+
+k, a, c, v, s, u, trials = 8, 4, 1, 2, 2, 7, 1500
+for way, text in ((0, "a body of format 1.2.0 of its own, the tag that its evaluations give most often"),
+                  (1, "the file of a key file that makes the salt"),
+                  (2, "a body of format 1.0.0 of its own, as the first")):
+    res = [foreign(seed, k, a, c, v, s, u, way) for seed in range(trials)]
+    p, cnt = sum(r[0] for r in res) / trials, sum(r[1] for r in res) / trials
+    check(p <= cnt, f"a file submitted to a key file that does not make its salt, {text}: accepted with probability "
+                    f"{p:.5f}, count (c + w + 2 + 2m')/2^k {cnt:.5f} (c {sum(r[2] for r in res) / trials:.2f}, "
+                    f"w {sum(r[3] for r in res) / trials:.2f}, m' {sum(r[4] for r in res) / trials:.2f} on average)")
+
+
+def shared_nonce(seed, kind, k, a, c, v, s, u, budget):
+    """Key files 0 .. u-1 make one file of one block each, the message 0. The attacker takes the nonce of
+    the most files and calls pi at the state of block 0 with that nonce under the guesses 0, 1, 2, ... of a
+    key; it answers 1 if the block function gives the block of one of those files. Returns the answer, the
+    number of files at the nonce, and whether a guess is the key of one of their blocks."""
+    w = World(kind, seed, k, a, c, v, s, u)
+    group = defaultdict(list)
+    for j in range(u):
+        w.seal(j, [0])
+    for f in w.made:
+        group[f["nonce"]].append(f)
+    nc = max(sorted(group), key=lambda x: len(group[x]))
+    blocks = {f["body"][4][0] for f in group[nc]}
+    met = any(f["keys"][0] < budget for f in group[nc])
+    for g in range(budget):
+        x = w.state(g, 0, nc)
+        if w.zof(x, w.eval_pi(True, x)) in blocks:
+            return 1, len(group[nc]), met
+    return 0, len(group[nc]), met
+
+
+k, a, c, v, s, u, budget, trials = 12, 12, 1, 3, 3, 8, 256, 3000  # blocks of 18 bits: a guess that gives one is the key
+nv = 2**v - 1
+real = [shared_nonce(seed, "real", k, a, c, v, s, u, budget) for seed in range(trials)]
+ideal = [shared_nonce(seed, "w4", k, a, c, v, s, u, budget) for seed in range(trials)]
+p1, p0 = sum(r[0] for r in real) / trials, sum(r[0] for r in ideal) / trials
+adv, met = p1 - p0, sum(r[2] for r in real) / trials
+sd = math.sqrt((max(p1, 1 / trials) * (1 - p1) + max(p0, 1 / trials) * (1 - p0)) / trials)
+expected = sum(1 - (1 - budget / 2**k) ** r[1] for r in real) / trials
+dl = eta(u, u, nv)  # delta for files of one block
+spread = Counter(r[1] for r in real)
+print(f"        {u} files of one block, {nv} nonces; files L at the nonce of the most files: "
+      + ", ".join(f"{m} in {n} runs" for m, n in sorted(spread.items())))
+check(abs(met - expected) < 5 * sd and met > budget / 2**k + 5 * sd and met <= dl * budget / 2**k,
+      f"a search for the key of a block at that nonce, p = {budget} calls of pi: its guesses meet the key of a "
+      f"block in {met:.4f} of the runs, expected {expected:.4f} from 1 - (1 - p/2^k)^L, where one block gives "
+      f"p/2^k = {budget / 2**k:.4f} and the bound counts delta p/2^k = {dl * budget / 2**k:.4f} (delta = {dl:.3f})")
+check(adv > budget / 2**k + 3 * sd and adv <= dl * budget / 2**k,
+      f"its advantage {adv:.4f}, above the {budget / 2**k:.4f} of a search against one block: the factor delta is "
+      f"gained by an attack")
+
+
+def same_header(seed, kind, k, a, c, v, s, q):
+    """One key file makes q files of one block, the message 0. The attacker answers 1 if two of them have
+    one salt and one nonce, and the same block and tag."""
+    w = World(kind, seed, k, a, c, v, s, 1)
+    seen = set()
+    for _ in range(q):
+        body, tag = w.seal(0, [0])
+        if (body, tag) in seen:
+            return 1
+        seen.add((body, tag))
+    return 0
+
+
+k, a, c, v, s, q, trials = 12, 6, 1, 2, 3, 4, 6000
+ns, nv = 2**s - 1, 2**v - 1
+real = sum(same_header(seed, "real", k, a, c, v, s, q) for seed in range(trials)) / trials
+ideal = sum(same_header(seed, "w4", k, a, c, v, s, q) for seed in range(trials)) / trials
+adv, term = real - ideal, q * (q - 1) / (2 * ns * nv)
+exact = 1 - math.prod(1 - i / (ns * nv) for i in range(q))
+sd = math.sqrt(exact * (1 - exact) / trials)
+check(abs(adv - exact) < 5 * sd and adv <= term and adv > 0.8 * term,
+      f"{q} files of one key file, one block and one message, {ns} salts and {nv} nonces: two of them with one salt "
+      f"and one nonce are one file in the real world: advantage {adv:.4f} (expected {exact:.4f}), term "
+      f"q(q-1)/(2(2^s-1)(2^v-1)) {term:.4f}")
+
+sys.exit(1 if failed else 0)
