@@ -13,6 +13,7 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ### Documentation
 
+- **README.md, section 7**: a command that makes a key file with four random keys on Linux and macOS.
 - **ANALYSIS.md, section 3.3**: the bound covers files of format 1.0.0 made, of any number of key files.
   Every file of that format puts the same messages to its tweak key, so the value of HMAC-SHA-256 under
   one guess of a tweak key serves a call of the permutation of ChaCha20 for every file, and a call counts

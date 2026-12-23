@@ -412,7 +412,24 @@ key=sample.key
 
 Examine the file `sample.key` to see how to construct a key file. It's an ASCII file with four 64-bit keys in hexadecimal: four lines of 16 hexadecimal digits, 32 bytes in all, which make the 256-bit key K. Every bit counts. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, spaces and tabs before a key are allowed, and what follows the fourth key is not read. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (section 8).
 
-Fill it with random values, for example from `/dev/urandom` (Linux, macOS) or a password manager; four random keys give the cipher its full 256 bits.
+Fill it with random values; four random keys give the cipher its full 256 bits, and keys typed by hand have far fewer. On Linux and macOS this command makes a key file from `/dev/urandom`:
+
+```sh
+(umask 077; od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n' | fold -w16 | tr a-f A-F > my.key)
+```
+
+`od` reads 32 random bytes and prints them as 64 hexadecimal digits, `tr -d` takes the spaces and line ends out, `fold` cuts the digits into four lines of 16, and the last `tr` makes the letters capitals (the program takes both). `umask 077` gives the new file mode 0600, so that only you can read it, and the parentheses keep the mask of your shell as it is. The file has this form (an example of the form, not a key to use):
+
+```text
+EEEF123E1E098D0E
+0D70EF4FED52530A
+2231B11A32354D37
+7DBAA4EBEBA8CD6B
+```
+
+Give every key file a name of its own: the command replaces a file `my.key` that is already there, and the files encrypted with the old keys cannot be opened after that; a file that is replaced also keeps its old mode. On Windows, take 64 random hexadecimal digits from a password manager and write them as four lines of 16.
+
+Keep the key file where only you can read it, and keep a copy in a safe place: without it the files cannot be opened.
 
 **NEVER use `sample.key` for real data.** It is published together with this program, so anyone can decrypt what you encrypt with it. It is meant for the demonstration in section 1 only.
 
