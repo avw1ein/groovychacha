@@ -199,6 +199,37 @@ vt, _ = eta(8, 8, 7)
 check(f"{float(vt):.2f}" == "3.64", f"the toy: eight key files or files among seven salts or nonces, eta = delta = {float(vt):.4f}")
 check(f"{(512 + 8) / 2**12:.2f}" == "0.13" and f"{float(vt) * (512 + 8) / 2**12:.2f}" == "0.46",
       f"the toy search with q_h at most 520: q_h/2^12 = {(512 + 8) / 2**12:.4f}, eta q_h/2^12 = {float(vt) * 520 / 2**12:.4f}")
+
+def omega(qb):
+    """The factor of p for files of format 1.0.0 (section 3.3): 1 plus the sum over t of
+    min(1, q_b^t / (t! 2^(256 (t-1)))), which bounds the expected largest number of q_b evaluations of R at
+    one message that give one value: (value, bound of the rest of the sum)."""
+    v, rest = eta(qb, None, 2**256)
+    return 1 + v, rest
+
+
+print("        files of format 1.0.0")
+v, rest = omega(2**120)
+check(round(lg(v - 2)) == -17 and rest < Fraction(1, 2**190), f"q_b = 2^120: omega = 2 + 2^{lg(v - 2):.2f}")
+for e, text in ((128, "2.50"), (192, "4.04")):
+    v, rest = omega(2**e)
+    check(f"{float(v + rest):.2f}" == text, f"q_b = 2^{e}: omega = {float(v + rest):.4f}")
+v, rest = omega(2**256)
+check(factorial(57) < 2**256 < factorial(58) and 58 < v + rest < Fraction(581, 10),
+      f"q_b = 2^256: omega = {float(v + rest):.3f}; 57! = 2^{lg(factorial(57)):.2f} is below 2^256 and 58! = "
+      f"2^{lg(factorial(58)):.2f} above it")
+om = omega(2**120)[0]
+for e, level in ((32, "255.0"), (44, "255.0"), (48, "254.4"), (64, "253.9")):
+    de, et = delta(2**e)[0], sum(eta(2**e))
+    worst = max(et, om * de)
+    check(f"{256 - lg(worst):.1f}" == level, f"2^{e} files of format 1.0.0, q_b at most 2^120: 2^256/max(eta, omega delta) = "
+                                             f"2^{256 - lg(worst):.2f}")
+check(f"{(1 + 1 + 32 * 32 / (2 * 2**12)):.3f}" == "2.125" and Fraction(2 * 256, 2**12) == Fraction(1, 8),
+      "the toy: 32 guesses among 2^12 keys give omega = 2.125, and 2 p/2^12 = 0.125 for p = 256")
+q1 = 2**64
+check(abs(lg(Fraction(q1 * (q1 - 1), 2**257)) + 129) < 0.001, "2^64 files of format 1.0.0: q_1(q_1-1)/2^257 = 2^-129")
+check(Fraction(2**60 * 2**128 * 2**128, 2**512) == Fraction(2**60 * 2**128, 2**384),
+      "sigma_1 p q_b/2^512 is sigma_1 p/2^384 at q_b = 2^128")
 print("        section 7.4")
 q = 2**32
 check(round(lg(Fraction(q * q, 2**129))) == -65 and round(lg(Fraction(q * q, 2**225))) == -161,

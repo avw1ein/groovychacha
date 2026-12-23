@@ -11,6 +11,20 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Documentation
+
+- **ANALYSIS.md, section 3.3**: the bound covers files of format 1.0.0 made, of any number of key files.
+  Every file of that format puts the same messages to its tweak key, so the value of HMAC-SHA-256 under
+  one guess of a tweak key serves a call of the permutation of ChaCha20 for every file, and a call counts
+  the factor $\omega$: 2, which an attack gains, and a count of the attacker's evaluations at one message
+  that give one value. The bound reaches 1 at about 2^255 evaluations up to 2^44 files in all, where
+  format 1.2.0 has 2^256.
+- **ANALYSIS.md, section 3.2**: the bounds of both formats count the files that share a salt, at the term
+  of a salt and a nonce drawn twice, 2^-161 for 2^32 files.
+- **tools/bound_figures.py** checks the values of $\omega$ and the levels of format 1.0.0, and
+  **tools/toy_format.py** runs the last step of section 3.3 for files of format 1.0.0 at toy sizes, with
+  an attack that gains the 2 of $\omega$.
+
 ## [1.2.2] - 2026-12-22
 
 **The file formats are unchanged**: GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, both read and written,

@@ -54,11 +54,20 @@
 #      (c + w + 2 + 2m')/2^k; a search for the key of a block at the nonce that the most files have, which
 #      gains the factor delta of the bound; and two files of one key file with one salt, one nonce and one
 #      message, which are one file and reach the term q(q-1)/(2(2^s-1)(2^v-1)).
+#   6. Files of format 1.0.0 made (section 3.3, step 4b). Their tweaks are values of R under the tweak key
+#      at messages that do not hold the salt, in every world. World 4a with pi drawn value by value runs
+#      alike with world 4 unless an event of step 4b happens, for an attacker that makes such files,
+#      guesses tweak keys at the messages of the blocks, and calls pi at the states that its values of R
+#      give with the nonces of the files. The frequency of each event is set beside its count, in which a
+#      call of pi counts 1 + w for a block, w being the keys at which the attacker's evaluations give
+#      the key of the call. An attacker that puts the values of a few guesses to pi with the nonce of
+#      every file gains the factor 2 over one that calls pi under keys of its own.
 #
 # Parts 1 to 3 show that the lists of events are complete at these sizes; what the events cost is the
-# count of the derivation, which they set beside their frequencies for this attacker. Part 5 shows what
-# four attacks reach, not that no attack reaches more. The script needs Python 3 and nothing else, takes
-# no argument and about 15 seconds, and exits with 1 if a check fails. The runs have fixed seeds.
+# count of the derivation, which they set beside their frequencies for this attacker; part 6 does the
+# same for files of format 1.0.0. Parts 5 and 6 show what their attacks reach, not that no attack reaches
+# more. The script needs Python 3 and nothing else, takes no argument and about 18 seconds, and exits
+# with 1 if a check fails. The runs have fixed seeds.
 #
 #   tools/toy_format.py
 
@@ -210,7 +219,37 @@ class World:
 
     # The format. Messages: ("key", format, label, salt), ("block", "1.2.0", salt, number),
     # ("block", "1.0.0", number) and ("body", format, salt, nonce, blocks).
-    def seal(self, j, message):
+    def seal10(self, j, message):
+        """A file of format 1.0.0, in the worlds real, w4lazy and w4. Its keys are those of its salt in
+        format 1.0.0, R under K_j in the real world and rho_j in the others; its tweaks are R under its
+        tweak key at the messages of its blocks, which do not hold the salt, in every world."""
+        i = len(self.made)
+        s = 1 + H(self.seed, "salt", i) % (self.vs - 1)
+        nonce = 1 + H(self.seed, "nonce", i) % (self.vv - 1)
+        key = self.Rb if self.kind == "real" else self.rho
+        tk, mk = (key(self.K[j] if self.kind == "real" else j, ("key", F10, lab, s)) for lab in LABELS[:2])
+        blocks, io, keys = [], [], []
+        for l, m in enumerate(message):
+            T = self.Rb(tk, ("block", F10, l))
+            z, x, y = self.keystream(T, l, nonce, i)
+            blocks.append(m ^ z)
+            io.append((x, y))
+            keys.append(T)
+        body = ("body", F10, s, nonce, tuple(blocks))
+        if self.kind == "real":
+            tag = self.Rb(mk, body)
+        elif self.kind == "w4lazy":
+            tag = self.mu_lazy.setdefault((j, F10, s, body), H(self.seed, "tag", i) % self.vk)
+        else:
+            tag = H(self.seed, "tag", i) % self.vk
+        self.made.append({"i": i, "j": j, "s": (F10, s), "nonce": nonce, "body": body, "tag": tag, "io": io,
+                          "keys": keys, "tk": tk})
+        self.trace.append(("seal", j, body, tag))
+        return body, tag
+
+    def seal(self, j, message, fmt=F12):
+        if fmt == F10:
+            return self.seal10(j, message)
         i = len(self.made)
         s = 1 + H(self.seed, "salt", i) % (self.vs - 1)
         nonce = 1 + H(self.seed, "nonce", i) % (self.vv - 1)
@@ -831,5 +870,115 @@ check(abs(adv - exact) < 5 * sd and adv <= term and adv > 0.8 * term,
       f"{q} files of one key file, one block and one message, {ns} salts and {nv} nonces: two of them with one salt "
       f"and one nonce are one file in the real world: advantage {adv:.4f} (expected {exact:.4f}), term "
       f"q(q-1)/(2(2^s-1)(2^v-1)) {term:.4f}")
+
+
+def attack10(w, seed, steps):
+    """The attacker of part 6: it makes files of format 1.0.0, guesses tweak keys at the messages of the
+    blocks, and calls pi at the states that its values of R, or keys of its own, give with the nonces of
+    the files, and the inverse of pi at values of its own."""
+    rng = random.Random(H(seed, "attacker10"))
+    files, vals = [], []
+    for _ in range(steps):
+        r = rng.random()
+        if r < 0.3 or not files:
+            body, _ = w.seal(rng.randrange(w.u), [rng.randrange(w.vb) for _ in range(rng.randint(1, 3))], F10)
+            files.append(body)
+        elif r < 0.6:
+            l = rng.randrange(3)
+            vals.append((w.eval_R(rng.randrange(w.vk), ("block", F10, l)), l))
+        else:
+            body = files[rng.randrange(len(files))]
+            T, l = vals[rng.randrange(len(vals))] if vals and rng.random() < 0.7 else (rng.randrange(w.vk), rng.randrange(3))
+            if rng.random() < 0.8:
+                w.eval_pi(True, w.state(T, l % w.vc, body[3]))
+            else:
+                w.eval_pi(False, rng.randrange(1 << w.bits))
+    return w
+
+
+def counts_10(w):
+    """The counts of step 4b for files of format 1.0.0 in a run of world 4: a call of pi against the blocks
+    at its counter and nonce, (1 + w)/2^k each, w being the keys at which the attacker evaluates R at the
+    message of the block with the key of the call as the value; a pair of blocks with one counter and nonce,
+    1 for two files of one instance at one number and otherwise 2/2^k, for one tweak key and for one value
+    of R; a call of the inverse against every block, (2^-(k/2) + q_b/2^k) 2^-(k/2 + c + v), q_b being the
+    evaluations of R at the messages of blocks; and the values of pi as in step 4b."""
+    c = Counter()
+    bl = blocks_of(w)
+    gives = Counter((msg[2], val) for _, msg, val, _ in w.a_R if msg[0] == "block" and msg[1] == F10)
+    qb = sum(gives.values())
+    for forward, x, _ in w.a_pi:
+        if forward:
+            key, ctr, nonce = (x >> (w.c + w.v)) % w.vk, (x >> w.v) % w.vc, x % w.vv
+            for f, l, _, _ in bl:
+                if l % w.vc == ctr and f["nonce"] == nonce:
+                    c["pi at the state of a block"] += (1 + gives[(l, key)]) / w.vk
+        else:
+            c["pi^-1 at the value of a block"] += len(bl) * (1 / (1 << w.h) + qb / w.vk) / ((1 << w.h) * w.vc * w.vv)
+    for a in range(len(bl)):
+        for b in range(a):
+            fa, la, _, _ = bl[a]
+            fb, lb, _, _ = bl[b]
+            if la % w.vc == lb % w.vc and fa["nonce"] == fb["nonce"]:
+                one = (fa["j"], fa["s"], la) == (fb["j"], fb["s"], lb)
+                c["two blocks, one state"] += 1 if one else 2 / w.vk
+    c["a value repeated"] = 5 * len(bl) * (len(w.a_pi) + len(bl)) / (1 << w.bits)
+    return c
+
+
+print("6. Files of format 1.0.0 made, step 4b: the sizes of part 1")
+runs10 = []
+for seed in seeds:
+    wa, wb = attack10(World("w4lazy", seed, *SIZES), seed, STEPS), attack10(World("w4", seed, *SIZES), seed, STEPS)
+    runs10.append((wa.trace != wb.trace, events_4b(wb), wb, wa))
+unexplained = sum(1 for differ, ev, _, _ in runs10 if differ and not ev)
+check(unexplained == 0, f"world 4a with pi drawn value by value and world 4 differ in {sum(r[0] for r in runs10)} "
+                        f"runs, all of them with an event of the list; {sum(1 for r in runs10 if not r[1])} runs "
+                        f"without an event, alike in all answers")
+frequencies(runs10, counts_10, ("pi at the state of a block", "pi^-1 at the value of a block",
+                                "two blocks, one state", "a value repeated"))
+
+
+def reuse(seed, kind, k, a, c, v, s, q, g, with_R):
+    """One key file makes q files of one block of format 1.0.0, the message 0. With R, the attacker
+    evaluates R at the message of block 0 under the guesses 0 .. g-1 of a tweak key and calls pi, for every
+    file and every guess, at the state that the value gives with the nonce of the file. Without R, it calls
+    pi for every file at the keys 0 .. g-1. It answers 1 if the block function gives the block of the file.
+    Returns the answer and the number of calls of pi."""
+    w = World(kind, seed, k, a, c, v, s, 1)
+    files = [w.seal(0, [0], F10)[0] for _ in range(q)]
+    keys = sorted({w.eval_R(x, ("block", F10, 0)) for x in range(g)}) if with_R else list(range(g))
+    answer = 0
+    for body in files:
+        for T in keys:
+            x = w.state(T, 0, body[3])
+            if w.zof(x, w.eval_pi(True, x)) == body[4][0]:
+                answer = 1
+    return answer, len(w.a_pi)
+
+
+def lam(q, n):
+    """The expected largest number of q uniform draws among n values that are equal, bounded as eta is."""
+    return sum(min(1.0, q**t / (factorial(t) * n ** (t - 1))) for t in range(1, q + 1))
+
+
+k, a, c, v, s, q, g, trials = 12, 12, 1, 8, 6, 8, 32, 2000  # blocks of 18 bits: a call that gives one has the key
+res = {}
+for with_R in (True, False):
+    real = [reuse(seed, "real", k, a, c, v, s, q, g, with_R) for seed in range(trials)]
+    ideal = [reuse(seed, "w4", k, a, c, v, s, q, g, with_R) for seed in range(trials)]
+    p1, p0 = sum(r[0] for r in real) / trials, sum(r[0] for r in ideal) / trials
+    res[with_R] = (p1 - p0, math.sqrt((max(p1, 1 / trials) * (1 - p1) + max(p0, 1 / trials) * (1 - p0)) / trials),
+                   max(r[1] for r in real))
+(adv_R, sd_R, p_R), (adv_0, sd_0, p_0) = res[True], res[False]
+dl, om = eta(q, q, 2**v - 1), 1 + lam(g, 2**k)
+check(abs(adv_0 - (1 - (1 - g / 2**k) ** q)) < 5 * sd_0 and adv_0 <= dl * p_0 / 2**k,
+      f"{q} files of one block, keys of {k} bits; {g} keys of its own for every file, p = {p_0} calls of pi: "
+      f"advantage {adv_0:.4f}, p/2^k = {p_0 / 2**k:.4f}")
+check(adv_R > adv_0 + 3 * (sd_R + sd_0) and adv_R > 1.6 * adv_0 and adv_R <= om * dl * p_R / 2**k,
+      f"the values of R under {g} guesses of a tweak key for every file, at most {p_R} calls of pi: advantage "
+      f"{adv_R:.4f}, {adv_R / adv_0:.2f} times the other; the bound counts omega delta p/2^k = "
+      f"{om * dl * p_R / 2**k:.4f} (omega = {om:.3f}, delta = {dl:.3f}): the factor 2 of omega is gained by an attack"
+      f", with {g} evaluations of R")
 
 sys.exit(1 if failed else 0)
