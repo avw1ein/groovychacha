@@ -20,7 +20,7 @@ Released under the MIT License (see [LICENSE](LICENSE)).
 
 What each release contains is in [CHANGELOG.md](CHANGELOG.md). See also [VISUALIZATION.md](VISUALIZATION.md) for diagrams of one block going through the cipher, [STRUCTURE.md](STRUCTURE.md) for the code layout, [TESTING.md](TESTING.md) for the tests and how to run them, and [SECURITY.md](SECURITY.md) for the threat model and how to report a problem.
 
-The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attacks in work, data and memory, the key derivation, the phrase, the tweak, ChaCha20, and the choice of the key length and of the hash function. The analysis was done by Claude Fable 5.2, an AI model, from the published literature. It is not an independent review.
+The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attacks in work, data and memory, the key derivation, the phrase, the tweak, ChaCha20, and the choice of the key length and of the hash function. The analysis was done by AI models from the published literature; its latest update was done with Claude Mythos 5.2. It is not an independent review.
 
 ---
 
@@ -220,7 +220,7 @@ What you get, with a key file of random keys:
 
 What you pay:
 
-- **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by Claude Fable 5.2, an AI model. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
+- **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by AI models, its latest update with Claude Mythos 5.2. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7).
 
 If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20 and the key derivation are GroovyChaCha's own.
 
