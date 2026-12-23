@@ -336,6 +336,11 @@ bool same_file(const std::string &a, const std::string &b)
          x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
 }
 
+bool readable_by_others(const std::string &)
+{
+  return false;  // who may read a file is in its access control list, which is not examined
+}
+
 uint64_t available_memory()
 {
   MEMORYSTATUSEX ms;

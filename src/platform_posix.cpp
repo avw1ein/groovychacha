@@ -389,6 +389,12 @@ bool same_file(const std::string &a, const std::string &b)
   return stat(a.c_str(), &s1) == 0 && stat(b.c_str(), &s2) == 0 && s1.st_dev == s2.st_dev && s1.st_ino == s2.st_ino;
 }
 
+bool readable_by_others(const std::string &name)
+{
+  struct stat st;
+  return stat(name.c_str(), &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & (S_IRGRP | S_IROTH)) != 0;
+}
+
 uint64_t available_memory()
 {
   uint64_t avail = UINT64_MAX;

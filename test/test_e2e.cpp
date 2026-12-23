@@ -877,6 +877,32 @@ void same_file()
   passed("input and output that are one file are refused, also through links and other spellings");
 }
 
+// A key file whose mode lets other users read it gives a warning that names it, for encryption and for
+// decryption, and the run goes on; a key file of the user alone gives none.
+void key_file_mode()
+{
+  const std::string key = T("mode.key"), warning = "WARNING: other users can read the key file: " + key + "\n";
+  put(key, get(R("sample.key")));
+  put(T("mode.in"), "mode of a key file");
+  auto both = [&](const std::string &wanted, const std::string &what) {
+    RunResult e = sd_rc(0, act("e", T("mode.in"), T("mode.enc"), key), RunOptions(), "encryption with " + what);
+    RunResult d = sd_rc(0, act("d", T("mode.enc"), T("mode.out"), key), RunOptions(), "decryption with " + what);
+    need(e.err == wanted && d.err == wanted, what + " gave these messages: " + e.err + d.err);
+    need(get(T("mode.out")) == "mode of a key file", what + " gave other data");
+  };
+  if (!set_file_mode(key, 0644)) {
+    both("", "a key file on a system without file modes");
+    skipped("the warning about a key file that others can read (this OS or file system has no file modes)");
+    return;
+  }
+  both(warning, "a key file of mode 0644");
+  need(set_file_mode(key, 0640), "cannot set the mode of a file");
+  both(warning, "a key file of mode 0640");
+  need(set_file_mode(key, 0600), "cannot set the mode of a file");
+  both("", "a key file of mode 0600");
+  passed("a key file that other users can read gives a warning, one of mode 0600 gives none");
+}
+
 void output_replacement()
 {
   // The output is written to a new file that replaces the target: the old content never receives
@@ -1646,6 +1672,7 @@ int main(int argc, char **argv)
   refused_phrases();
   data_is_bytes();
   same_file();
+  key_file_mode();
   output_replacement();
   sources_are_ascii();
   messages_are_utf8();

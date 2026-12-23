@@ -211,6 +211,7 @@ bool has_unnamed_files(const std::string &) { return false; }
 intptr_t make_fifo(const std::string &) { return -1; }
 std::string read_fifo(intptr_t) { return std::string(); }
 bool give_to_other_user(const std::string &) { return false; }
+bool set_file_mode(const std::string &, int) { return false; }
 
 RunResult run_program(const std::string &exe, const std::vector<std::string> &args, const RunOptions &opt)
 {

@@ -166,7 +166,12 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
   if (args.in == args.out || same_file(args.in, args.out) ||
       (!args.keyfile.empty() && same_file(args.keyfile, args.out))) errorexit(6);
 
-  if (!args.keyfile.empty()) readkeyfile(args.keyfile, keys.key);
+  if (!args.keyfile.empty()) {
+    readkeyfile(args.keyfile, keys.key);
+    // A warning, not an error: the keys are read and the run goes on.
+    if (readable_by_others(args.keyfile))
+      write_message(MSG_ERR, "WARNING: other users can read the key file: " + args.keyfile + "\n");
+  }
 
   Buf d = readfile(args.in);
   if (args.encrypt) {

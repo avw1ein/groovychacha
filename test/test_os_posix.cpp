@@ -203,6 +203,12 @@ bool give_to_other_user(const std::string &name)
   return stat(name.c_str(), &st) == 0 && st.st_uid == other;
 }
 
+bool set_file_mode(const std::string &name, int mode)
+{
+  struct stat st;
+  return chmod(name.c_str(), (mode_t)mode) == 0 && stat(name.c_str(), &st) == 0 && (st.st_mode & 0777) == (mode_t)mode;
+}
+
 #ifdef __linux__
 namespace {
 

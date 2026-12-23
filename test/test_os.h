@@ -78,6 +78,9 @@ std::string read_fifo(intptr_t reader);
 // Makes another user the owner of the file: by itself when the process may (root), else through sudo
 // when that asks no password. False if neither works.
 bool give_to_other_user(const std::string &name);
+// Sets the mode of the file (0644). False where the OS has no such thing (Windows) or the file system
+// does not keep it.
+bool set_file_mode(const std::string &name, int mode);
 
 // A program run with a terminal for standard input, output and error, as a person would use it: a
 // pseudo-terminal on POSIX, a pseudo-console (ConPTY) on Windows.

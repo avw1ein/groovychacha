@@ -11,6 +11,12 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Added
+
+- **A warning about a key file that other users can read**, on Linux and macOS: the program names the file on
+  stderr and goes on, with the same exit code. On Windows the access list of the file is not examined and
+  there is no warning.
+
 ### Changed
 
 - **The output is flushed to the disk before it replaces the target**, on Linux and macOS with the directory

@@ -50,6 +50,9 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n);
 bool close_file(FileHandle f);
 // True if both names exist and are one file (also through links and different spellings).
 bool same_file(const std::string &a, const std::string &b);
+// True if the mode of the file lets users other than its owner read it. False where the OS does not
+// say so in the mode of a file (Windows), and for anything that is no regular file.
+bool readable_by_others(const std::string &name);
 
 // The memory the process could still use, in bytes, with its own limits taken into account;
 // UINT64_MAX if the OS does not tell.
