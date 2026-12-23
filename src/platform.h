@@ -38,13 +38,15 @@ FileHandle open_output(const std::string &name);
 // before that (a signal, Ctrl+C), the temporary file is removed with it. On Linux the file has no
 // name until close_file.
 FileHandle open_output(const std::string &name, std::string &temp_name);
-// Replaces target atomically with temp_name. false if the replacement failed.
+// Replaces target atomically with temp_name and, on POSIX, flushes the directory to the disk. false if the
+// replacement failed.
 bool commit_output(const std::string &temp_name, const std::string &target);
 // Removes a temporary output. Used after write or close failure.
 void remove_output(const std::string &temp_name);
 // Writes all n bytes; false if that is not possible.
 bool write_output(FileHandle f, const uint8_t *p, size_t n);
 // Closes the file; false if that reports an error (it matters for a file that was written).
+// The temporary file of an output is flushed to the disk first, and false is returned if that fails.
 bool close_file(FileHandle f);
 // True if both names exist and are one file (also through links and different spellings).
 bool same_file(const std::string &a, const std::string &b);

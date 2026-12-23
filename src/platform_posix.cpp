@@ -172,6 +172,7 @@ struct PendingOutput {
   volatile sig_atomic_t named;  // temp is the name of this file: the handler removes it
   bool unnamed;                 // unnamed_fd is a file that waits for its name
   int unnamed_fd;
+  int fd;                       // the temporary file that is being written, -1 if none; valid while armed is set
   struct sigaction old[OUTPUT_SIGNAL_COUNT];
   bool hooked[OUTPUT_SIGNAL_COUNT];
 };
@@ -204,6 +205,7 @@ void unguard_output()
   pending_output.armed = 0;
   pending_output.named = 0;
   pending_output.unnamed = false;
+  pending_output.fd = -1;
   for (int i = 0; i < OUTPUT_SIGNAL_COUNT; i++)
     if (pending_output.hooked[i]) sigaction(OUTPUT_SIGNALS[i], &pending_output.old[i], nullptr);
 }
@@ -279,6 +281,7 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
   if (fd >= 0) {
     pending_output.unnamed_fd = fd;
     pending_output.unnamed = true;
+    pending_output.fd = fd;
     guard_output(temp_name, false);
     return fd;
   }
@@ -295,6 +298,7 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
     return NO_FILE;
   }
   fcntl(fd, F_SETFD, FD_CLOEXEC);
+  pending_output.fd = fd;
   guard_output(temp_name, true);
   return fd;
 }
@@ -302,6 +306,15 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
 bool commit_output(const std::string &temp_name, const std::string &target)
 {
   if (temp_name.empty() || rename(temp_name.c_str(), target.c_str()) != 0) return false;
+  pending_output.named = 0;  // the name is gone: a signal has nothing to remove
+  // The directory too, so that the new name is on the disk. Best effort: the file is complete and in place.
+  const size_t slash = target.rfind('/');
+  const std::string dir = slash == std::string::npos ? "." : slash == 0 ? "/" : target.substr(0, slash);
+  int d = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (d >= 0) {
+    fsync(d);
+    close(d);
+  }
   unguard_output();
   return true;
 }
@@ -320,6 +333,7 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n)
     if (k < 0) {
       if (errno == EINTR) continue;
       if (pending_output.unnamed && pending_output.unnamed_fd == (int)f) pending_output.unnamed = false;  // incomplete: it gets no name
+      if (pending_output.fd == (int)f) pending_output.fd = -1;  // and is not flushed
       return false;
     }
     off += (size_t)k;
@@ -327,9 +341,33 @@ bool write_output(FileHandle f, const uint8_t *p, size_t n)
   return true;
 }
 
+namespace {
+
+// The data of the output must be on the disk before the file gets its name and replaces the target: a
+// rename that reaches the disk before the data leaves an empty or partial output after a power failure.
+bool flush_file(int fd)
+{
+#ifdef __APPLE__
+  if (fcntl(fd, F_FULLFSYNC) == 0) return true;  // fsync alone leaves the data in the cache of the drive
+#endif
+  for (;;) {
+    if (fsync(fd) == 0) return true;
+    if (errno != EINTR) return errno == EINVAL;  // EINVAL: this file system cannot flush, which is no failed write
+  }
+}
+
+}  // namespace
+
 bool close_file(FileHandle f)
 {
   bool ok = true;
+  if (pending_output.armed && pending_output.fd == (int)f) {
+    pending_output.fd = -1;
+    if (!flush_file((int)f)) {
+      ok = false;
+      pending_output.unnamed = false;  // not on the disk: it gets no name
+    }
+  }
 #ifdef O_TMPFILE
   if (pending_output.unnamed && pending_output.unnamed_fd == (int)f) {
     // The complete output gets its temporary name. linkat never replaces a file, so a name that is

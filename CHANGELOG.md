@@ -11,6 +11,13 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+### Changed
+
+- **The output is flushed to the disk before it replaces the target**, on Linux and macOS with the directory
+  after it, so that a power failure right after a run does not leave an empty or partial file under the name of
+  the output. An output that cannot be flushed is error 2, and the target stays as it is. A device or a FIFO as
+  output is written to as it is.
+
 ### Documentation
 
 - **README.md, section 7**: a command that makes a key file with four random keys on Linux and macOS.

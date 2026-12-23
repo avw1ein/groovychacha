@@ -474,13 +474,17 @@ does a release with a macOS binary, which asks for the record of such a run. Wha
   1.0.0. The ChaCha20 keystream alone (the `info:`
   line of `primitives`) runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about
   7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s with Argon2id (2 GiB, 1 pass, 4 lanes); the
-  peak memory with a phrase is 2.0 GiB. The interop step logs the time of every file.
+  peak memory with a phrase is 2.0 GiB. The flush of the output to the disk is not in these times: it adds
+  about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB, on ext4 on an NVMe drive (the medians of 9
+  runs, with and without the flush). The interop step logs the time of every file.
 
 ## 8. What the tests cannot show
 
 - that the construction is secure: the tests show that the code computes the format as it is written down
   and keeps its secrets; the strength of the format is the subject of [ANALYSIS.md](ANALYSIS.md), and nobody
   else has reviewed the construction;
+- that the output survives a power failure: no test cuts the power. That the data is flushed before the file
+  gets its name and replaces the target is seen by hand, with `strace -e trace=fsync,linkat,rename`;
 - that the program stops with error 10 when the echo of a terminal cannot be switched off: the
   pseudo-terminals of the tests never refuse it;
 - that `mlock` of the 2 GiB table succeeds on a small machine: it fails silently, and the `requirelock` test

@@ -208,6 +208,7 @@ namespace {
 
 // The handle of the temporary file of an output that is being written and is marked to go with it.
 HANDLE pending_output = INVALID_HANDLE_VALUE;
+HANDLE temp_output = INVALID_HANDLE_VALUE;  // the same file, also where the mark cannot be set: close_file flushes it
 
 // Marks a file to be deleted when its last handle is closed, or takes the mark away. With the mark a
 // process that is ended while it writes (Ctrl+C, a closed console, the task manager) leaves no
@@ -261,6 +262,7 @@ FileHandle open_output(const std::string &name, std::string &temp_name)
     HANDLE h = CreateFileW(wt.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
       temp_name = candidate;
+      temp_output = h;
       if (delete_on_close(h, true)) pending_output = h;  // best effort: a file system without it keeps the file, as remove_output expects
       return (FileHandle)h;
     }
@@ -297,10 +299,16 @@ bool close_file(FileHandle f)
 {
   // From here on the temporary output stays: commit_output moves it over the target or remove_output
   // deletes it. If the mark cannot be taken away the file goes with the handle, and the write has failed.
+  // The data must be on the disk before the file replaces the target; a file that cannot be flushed keeps
+  // its mark.
   bool kept = true;
+  if ((HANDLE)f == temp_output) {
+    temp_output = INVALID_HANDLE_VALUE;
+    kept = FlushFileBuffers((HANDLE)f) != 0;
+  }
   if ((HANDLE)f == pending_output) {
     pending_output = INVALID_HANDLE_VALUE;
-    kept = delete_on_close((HANDLE)f, false);
+    kept = kept && delete_on_close((HANDLE)f, false);
   }
   return CloseHandle((HANDLE)f) != 0 && kept;
 }
