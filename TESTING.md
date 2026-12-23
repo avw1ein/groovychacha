@@ -47,6 +47,7 @@ process, since every phrase run takes the 2 GiB of Argon2. The test presets run 
 | `ct_branches` | [ct_branches.sh](tools/ct_branches.sh) | Label `constant-time`: the conditional branches and divisions per function of the binary, as a report (the functions of ChaCha20, the hashes, `ct_equal`, `hex_digit`, `GroovyChaChaCipher`, `pad32`, `derive_keys`, the phrase normaliser); `hex_digit` must have no branch, and no function of the phrase normaliser may hold a division instruction. x86-64 and arm64; a cross build reads the arm64 binary with the objdump of the target |
 | `ct_timing` | [ct_timing.cpp](test/ct_timing.cpp) | Option `-DGROOVYCHACHA_TIMING_TESTS=ON`, label `constant-time`: a dudect-style Welch t-test of the MAC compare, the hex decoder, ChaCha20 (`chacha20_blocks` with zero or random keys, the portable code and the vector code), the cipher with its tweaks on zero or random data and the key derivation in both formats, HMAC-SHA-256, the canonical form of a phrase, the UTF-8 of a line of a Windows console, and `unseal` of a container whose tag is wrong in the first or in the last byte, in both formats; a deliberate early-exit compare must be detected. `RUN_SERIAL`: nothing else of its build runs beside it |
 | `unicode_check` | [unicode_conformance.cpp](test/unicode_conformance.cpp) | Option `-DGROOVYCHACHA_REGENERATE_UNICODE=<dir>` after `tools/fetch_ucd.sh <dir>`: the committed tables are what the generator makes of the data files, and the complete `NormalizationTest.txt` passes through the program's own normaliser, with every result equal to that of the plain normaliser of the tests, for the file, for every code point and for 20000 random strings and 20000 random lines |
+| `fuzz_parsers`, `fuzz_parsers_detects_a_fault` | [fuzz_parsers.cpp](test/fuzz_parsers.cpp) | Option `-DGROOVYCHACHA_FUZZ=ON`, Clang on Linux: libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer runs for 60 seconds over the code that reads what others made: `low2high`, `unseal` and `canonical_phrase` on random bytes, and the round trips in both formats through `high2low` and `low2high` and through `seal` and `unseal`, which must give the data back. It starts from `hello.gcha`, the files of `test/format-1.0.0/` and `test/format-1.2.0/` and five short texts, and keeps the inputs that reach new code in the build directory for the next run. The control, the same with a read one byte past the data, must be found |
 | interop | `test_e2e --interop-make/--interop-check` | Files made by each build open with every other build: locally x86-64 and arm64, and s390x and x86-64 (the test `interop` of the preset `s390x`, [interop_test.cmake](cmake/interop_test.cmake)); on the runners Linux, macOS and Windows on both architectures (section 6) |
 
 The local check list. Each line is one build in a directory of its own under `build/`; all of them must
@@ -73,6 +74,7 @@ CMake run made with another generator is deleted once (`rm -rf build/<dir>`): th
 | static, x86-64 | `cmake --preset ci -B build/static -DGROOVYCHACHA_STATIC=ON && cmake --build build/static && ctest --test-dir build/static --output-on-failure -V` | the program as it is released, a static PIE; the preloaded scan is left out |
 | static, arm64 | `cmake --preset arm64 -B build/arm64-static -DGROOVYCHACHA_STATIC=ON && cmake --build build/arm64-static && QEMU_LD_PREFIX=/usr/aarch64-linux-gnu ctest --test-dir build/arm64-static --output-on-failure -V` | the arm64 release binary |
 | sanitizers | `cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON && cmake --build build/sanitize && ctest --test-dir build/sanitize --output-on-failure -V` | AddressSanitizer and UndefinedBehaviorSanitizer over the whole `e2e`, without the residue scan and the address-space limit; Valgrind does not run a sanitized binary, so `ct_valgrind` is not built |
+| fuzzer | `cmake --preset ci -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DGROOVYCHACHA_FUZZ=ON -DGROOVYCHACHA_BUILD_TESTS=OFF && cmake --build build/fuzz && ctest --test-dir build/fuzz -R fuzz_parsers --output-on-failure -V` | `fuzz_parsers` and its control; no workflow runs it |
 | `debug` | `cmake --preset debug && cmake --build --preset debug && ctest --preset debug` | the Debug build: no optimisation, warnings are errors, no `_FORTIFY_SOURCE` |
 | constant time | `for cxx in g++ clang++; do for o in 0 2 3; do d=build/ct-$cxx-O$o; cmake --preset ci -B $d -DCMAKE_CXX_COMPILER=$cxx -DGROOVYCHACHA_OPT_LEVEL=$o && cmake --build $d && ctest --test-dir $d -L constant-time --output-on-failure -V; done; done` | `ct_valgrind` and `ct_branches` with both compilers at `-O0`, `-O2` and `-O3` (section 5) |
 | Unicode | `tools/fetch_ucd.sh build/ucd && cmake --preset ci -B build/unicode -DGROOVYCHACHA_REGENERATE_UNICODE=$PWD/build/ucd && cmake --build build/unicode && ctest --test-dir build/unicode -R unicode_check --output-on-failure` | `check_unicode`: needs the network once, for the files of unicode.org |
@@ -94,9 +96,9 @@ the arm64 build. Both must still generate before a release.
 - **Every detector has a control.** A scanner or a harness is shown something it must find before its
   silence is believed: the residue scanner finds a mark that is there (a shell that holds it, a plain
   copy on the heap, one in the dead stack), `ct_valgrind` must catch a deliberate leak, `ct_timing` an
-  early-exit compare, `ct_branches` must see a division somewhere in the binary, the terminal harness must
-  get the usage text back, the comparison with the plain normaliser must see a difference where there is
-  one.
+  early-exit compare, the fuzzer a read past the end of its input, `ct_branches` must see a division somewhere
+  in the binary, the terminal harness must get the usage text back, the comparison with the plain
+  normaliser must see a difference where there is one.
 - **Test sources are ASCII.** Non-ASCII text is built from code points (`utf8({...})`, `B({...})`), and
   `test_e2e` checks that `src`, `tools`, `test`, `cmake` and the build files are ASCII with LF line endings,
   so that every compiler and every checkout sees the same bytes (labels in them are hashed into keys).
@@ -432,6 +434,7 @@ does a release with a macOS binary, which asks for the record of such a run. Wha
 | portable | the comparison of the portable and the vector ChaCha20 |
 | static | the preloaded scan is left out (the scan binary scans) |
 | sanitizers | the residue scan, error 7 with too little memory, the stack scrub test and the locking tests; `ct_valgrind` is not built |
+| fuzzer | only `fuzz_parsers` and `fuzz_parsers_detects_a_fault` are built and run |
 | `arm64` under QEMU | error 7 with too little memory, `secret_map`, a kill while the output is written (QEMU has no seccomp filter); the preloaded scan, `ct_valgrind` and `ct_timing` are left out |
 | `s390x` under QEMU | `secret_map`, the comparison of the portable and the vector ChaCha20 (the build has the portable ChaCha20 only); only `primitives` and `interop` run |
 | `mingw-x86_64` | nothing runs: the Windows code is compiled and linked, and its hardening is read |
@@ -483,6 +486,8 @@ does a release with a macOS binary, which asks for the record of such a run. Wha
 - that the construction is secure: the tests show that the code computes the format as it is written down
   and keeps its secrets; the strength of the format is the subject of [ANALYSIS.md](ANALYSIS.md), and nobody
   else has reviewed the construction;
+- that no input breaks a parser: `fuzz_parsers` runs for a minute on inputs of at most 4096 bytes, and its
+  inputs do not go through the Argon2 of a phrase;
 - that the output survives a power failure: no test cuts the power. That the data is flushed before the file
   gets its name and replaces the target is seen by hand, with `strace -e trace=fsync,linkat,rename`;
 - that the program stops with error 10 when the echo of a terminal cannot be switched off: the

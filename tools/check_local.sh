@@ -33,6 +33,7 @@ BUILDS=(
   "s390x|cmake --preset s390x|ctest --preset s390x -j 2|1|ci"
   "mingw-x86_64|cmake --preset mingw-x86_64|cmake -DBINARY=build/mingw-x86_64/groovychacha.exe -DCOMPILER_ID=GNU -P cmake/check_hardening.cmake|0|"
   "sanitize|cmake --preset ci -B build/sanitize -DGROOVYCHACHA_SANITIZE=ON|ctest --test-dir build/sanitize --output-on-failure -V -j 4|1|"
+  "fuzz|cmake --preset ci -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DGROOVYCHACHA_FUZZ=ON -DGROOVYCHACHA_BUILD_TESTS=OFF|ctest --test-dir build/fuzz -R fuzz_parsers --output-on-failure -V -j 2|0|"
   "debug|cmake --preset debug|ctest --preset debug -j 4|1|"
   "ct-g++-O0|cmake --preset ci -B build/ct-g++-O0 -DCMAKE_CXX_COMPILER=g++ -DGROOVYCHACHA_OPT_LEVEL=0|ctest --test-dir build/ct-g++-O0 -L constant-time --output-on-failure -V -j 4|0|"
   "ct-g++-O2|cmake --preset ci -B build/ct-g++-O2 -DCMAKE_CXX_COMPILER=g++ -DGROOVYCHACHA_OPT_LEVEL=2|ctest --test-dir build/ct-g++-O2 -L constant-time --output-on-failure -V -j 4|0|"

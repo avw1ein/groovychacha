@@ -52,6 +52,7 @@ option(GROOVYCHACHA_STATIC "Linux: link the program statically (a static PIE: no
 option(GROOVYCHACHA_CODESIGN "macOS: sign the program with the hardened runtime and without entitlements (STRUCTURE.md section 12)" ON)
 set(GROOVYCHACHA_CODESIGN_IDENTITY "-" CACHE STRING "macOS: the codesign identity; - is an ad hoc signature, a Developer ID name signs for distribution")
 option(GROOVYCHACHA_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC and Clang)" OFF)
+option(GROOVYCHACHA_FUZZ "Clang on Linux: add fuzz_parsers, which feeds random bytes to the code that reads the e-mail text, the container and the phrase for a minute (libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer)" OFF)
 option(GROOVYCHACHA_SIMD "Build the vector code of ChaCha20 (AVX2 on x86-64, NEON on arm64), which the program uses where the CPU can run it; OFF builds the portable ChaCha20 only" ON)
 set(GROOVYCHACHA_REGENERATE_UNICODE "" CACHE PATH
     "Directory with the Unicode data files of the pinned version (tools/fetch_ucd.sh fills it); adds the targets regenerate_unicode and check_unicode and the test unicode_check")
@@ -213,6 +214,58 @@ if(GROOVYCHACHA_BASH AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND NOT G
     DEPENDS groovychacha
     COMMENT "Writing groovychacha.cdx.json"
     VERBATIM)
+endif()
+
+# The fuzzer (TESTING.md section 1), independent of the other tests. It compiles the sources of the
+# library itself: libFuzzer and the sanitizers need their instrumentation in every one of them.
+if(GROOVYCHACHA_FUZZ)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "GROOVYCHACHA_FUZZ is for Clang on Linux (libFuzzer), not for a cross build")
+  endif()
+  enable_testing()
+  set(FUZZ_FLAGS -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+  add_executable(fuzz_parsers test/fuzz_parsers.cpp ${GROOVYCHACHA_CORE_SOURCES})
+  # The control: the same with a fault in it that the fuzzer must find.
+  add_executable(fuzz_control test/fuzz_parsers.cpp ${GROOVYCHACHA_CORE_SOURCES})
+  target_compile_definitions(fuzz_control PRIVATE GROOVYCHACHA_FUZZ_CONTROL)
+  foreach(target fuzz_parsers fuzz_control)
+    target_include_directories(${target} PRIVATE src)
+    target_compile_options(${target} PRIVATE ${FUZZ_FLAGS} -fno-omit-frame-pointer -U_FORTIFY_SOURCE)
+    target_link_options(${target} PRIVATE ${FUZZ_FLAGS})
+  endforeach()
+
+  # The seeds: the fixtures behind the byte that chooses the case (2 is 50, case 0, and so on), and a
+  # short text for each of the other cases, in both formats where the case writes (181 and 182 are 5 and
+  # 6 with the high bit). What the fuzzer finds goes to corpus/, for the next run.
+  set(FUZZ_DIR ${CMAKE_BINARY_DIR}/fuzz)
+  file(MAKE_DIRECTORY ${FUZZ_DIR}/seeds ${FUZZ_DIR}/corpus ${FUZZ_DIR}/control)
+  file(GLOB FUZZ_FIXTURES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hello.gcha
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.0.0/* ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.2.0/*)
+  foreach(case 2 3)
+    file(WRITE ${FUZZ_DIR}/case-${case} ${case})
+    foreach(fixture ${FUZZ_FIXTURES})
+      string(REPLACE "/" "-" name ${fixture})  # both directories have files of the same names
+      execute_process(COMMAND cat ${FUZZ_DIR}/case-${case} ${CMAKE_CURRENT_SOURCE_DIR}/${fixture}
+        OUTPUT_FILE ${FUZZ_DIR}/seeds/${case}-${name} RESULT_VARIABLE failed)
+      if(failed)
+        message(FATAL_ERROR "cannot write the seeds of the fuzzer")
+      endif()
+    endforeach()
+  endforeach()
+  string(ASCII 181 text_100)
+  string(ASCII 182 data_100)
+  file(WRITE ${FUZZ_DIR}/seeds/4-phrase "4a phrase of more than twenty characters")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text "5some data for the e-mail text")
+  file(WRITE ${FUZZ_DIR}/seeds/6-data "6some data for the container")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text-100 "${text_100}some data for the e-mail text")
+  file(WRITE ${FUZZ_DIR}/seeds/6-data-100 "${data_100}some data for the container")
+
+  # -close_fd_mask=2 silences the error messages of the program, not those of the fuzzer.
+  add_test(NAME fuzz_parsers COMMAND fuzz_parsers -max_len=4096 -close_fd_mask=2 -max_total_time=60
+    -artifact_prefix=${FUZZ_DIR}/ ${FUZZ_DIR}/corpus ${FUZZ_DIR}/seeds)
+  add_test(NAME fuzz_parsers_detects_a_fault COMMAND fuzz_control -max_len=64 -close_fd_mask=2 -max_total_time=60
+    -artifact_prefix=${FUZZ_DIR}/control/)
+  set_tests_properties(fuzz_parsers_detects_a_fault PROPERTIES PASS_REGULAR_EXPRESSION "heap-buffer-overflow")
 endif()
 
 if(GROOVYCHACHA_BUILD_TESTS AND GROOVYCHACHA_BIG_ENDIAN_TEST)

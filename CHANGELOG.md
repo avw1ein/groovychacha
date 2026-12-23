@@ -16,6 +16,9 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 - **A warning about a key file that other users can read**, on Linux and macOS: the program names the file on
   stderr and goes on, with the same exit code. On Windows the access list of the file is not examined and
   there is no warning.
+- **A fuzzer for the parsers**, `test/fuzz_parsers.cpp`, with `-DGROOVYCHACHA_FUZZ=ON` (Clang on Linux): libFuzzer
+  with both sanitizers over the e-mail text, the container and the phrase, in both formats.
+  `tools/check_local.sh` runs it for a minute as its build `fuzz`.
 
 ### Changed
 
