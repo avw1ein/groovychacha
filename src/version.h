@@ -4,7 +4,7 @@
 #pragma once
 
 // The program. Changes with every release.
-#define PACKAGE_VERSION "1.2.2"
+#define PACKAGE_VERSION "1.2.3"
 
 // The file formats, each named after the release that introduced it. The name of a format is hashed
 // into its keys and written in its e-mail tags, and its magic starts every container, so changing

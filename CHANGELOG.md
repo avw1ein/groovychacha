@@ -11,6 +11,11 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-25
+
+**The file formats are unchanged**: GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, both read and written,
+format 1.2.0 when nothing asks.
+
 ### Added
 
 - **A warning about a key file that other users can read**, on Linux and macOS: the program names the file on

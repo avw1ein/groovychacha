@@ -1,4 +1,4 @@
-# GroovyChaCha 1.2.2: software structure and flow
+# GroovyChaCha 1.2.3: software structure and flow
 
 This document describes how the program is built and how data moves through it. For the cryptographic reasoning see [ANALYSIS.md](ANALYSIS.md); for usage see [README.md](README.md); for diagrams of one block passing through the cipher see [VISUALIZATION.md](VISUALIZATION.md); for the tests, the local check list and what the tests cannot show see [TESTING.md](TESTING.md); for the threat model and how to report a problem see [SECURITY.md](SECURITY.md); for what each release contains see [CHANGELOG.md](CHANGELOG.md).
 
