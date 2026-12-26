@@ -1,6 +1,7 @@
 build/
 *.key
 !sample.key
+!sample512.key
 hello.txt
 *.out
 .groovychacha.tmp.*

@@ -11,12 +11,13 @@
 //
 // In scope: ChaCha20 (the portable code, and the vector code where the build and the CPU have it),
 // SHA-256, SHA-512, HMAC, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
-// file and from a phrase through Argon2i, the cipher with its tweaks, padding, and seal, the key file parts in both formats
-// (1.0.0 and 1.2.0, whose tweaks also hold the salt, which is public). The canonical form of a phrase (the
+// file and from a phrase through Argon2i, the cipher with its tweaks or its keys of the blocks, padding, and seal, the
+// key file parts in the three formats (1.0.0; 1.2.0, whose tweaks also hold the salt, which is public; 1.3.0, whose
+// keys of the blocks hold the salt and whose tweak key the nonces, both public). The canonical form of a phrase (the
 // UTF-8 check, the normalisation, the count of its characters), with the phrase secret: only whether the
 // phrase can be used and how long its canonical form is are made public.
 // Out of scope, by design (STRUCTURE.md section 12): Argon2id in phrase mode (data-dependent addressing),
-// and what runs after authentication (unpad32 branches on the length, which is public).
+// and what runs after authentication (unpad32 and unpad64 branch on the length, which is public).
 //
 // Plaintext and keys are marked undefined; whatever is meant to be public, a ciphertext, a tag, the
 // outcome of a comparison, is declassified before the program looks at it.
@@ -208,11 +209,65 @@ int main(int argc, char **argv)
     declassify(km.mackey, sizeof km.mackey);
   }
 
-  // The whole seal with a secret key file and secret plaintext (no Argon2id: key file mode), in both formats.
-  for (Format format : { FORMAT_100, FORMAT_120 }) {
+  // The same in format 1.3.0: eight secret key lines, the tweak key of the salt and the three nonces,
+  // keys A and B and key C of the blocks (from a block of either parity, also as the first), pad64, the
+  // tag of HMAC-SHA-512 and its compare, the decryption.
+  {
     KeyInput in;
     in.usephrase = false;
-    for (int n = 0; n < NL; n++) fill(in.key[n], 8, (uint8_t)(7 * n + 4));
+    in.nkeys = NL_130;
+    for (int n = 0; n < NL_130; n++) fill(in.key[n], 8, (uint8_t)(13 * n + 3));
+    uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+    fill(salt, sizeof salt, 23);
+    fill(nonces, sizeof nonces, 24);
+    secret(in.key, sizeof in.key);
+    KeyMaterial130 km = derive_keys_130(in, salt, nonces, KEYFILE_KDF);
+
+    GroovyChaChaCipher130 c(km.tweakkey, nonces, salt);
+    Buf plain(1000);  // sixteen blocks after padding: two batches
+    fill(plain.data(), plain.size(), 35);
+    Buf data = plain;
+    pad64(data, km.lenmask);  // the length byte is masked with a secret
+    secret(data.data(), data.size());
+    c.crypt(data.data(), data.size());
+    uint8_t ab[64], u[64];
+    c.keys_ab(5, ab);
+    c.keys_c(2, u);
+    declassify(ab, sizeof ab);
+    declassify(u, sizeof u);
+    declassify(data.data(), data.size());  // a ciphertext is public
+    uint8_t odd[3 * BLOCK_LEN_130];  // blocks 1 to 3: the first takes key C from the second half
+    fill(odd, sizeof odd, 36);
+    secret(odd, sizeof odd);
+    c.crypt(odd, sizeof odd, 1);
+    declassify(odd, sizeof odd);
+    uint8_t tag[TAG_LEN_130], again[TAG_LEN_130];
+    Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), tag);
+    declassify(tag, sizeof tag);
+
+    Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), again);
+    volatile bool same = ct_equal(tag, again, TAG_LEN_130);
+    declassify((void *)&same, sizeof same);
+    expect(same, "tag compare, format 1.3.0");
+    Buf back = data;
+    c.crypt(back.data(), back.size());
+    declassify(back.data(), back.size());
+    declassify(&km.lenmask, 1);
+    unpad64(back, km.lenmask);
+    expect(back == plain, "key file round trip, format 1.3.0");
+    declassify(in.key, sizeof in.key);
+    declassify(km.tweakkey, sizeof km.tweakkey);
+    declassify(km.mackey, sizeof km.mackey);
+  }
+
+  // The whole seal with a secret key file and secret plaintext (no Argon2id: key file mode), in the three
+  // formats, each with the key file of its size.
+  for (Format format : { FORMAT_100, FORMAT_120, FORMAT_130 }) {
+    const FormatInfo &f = format_info(format);
+    KeyInput in;
+    in.usephrase = false;
+    in.nkeys = f.keys;
+    for (int n = 0; n < in.nkeys; n++) fill(in.key[n], 8, (uint8_t)(7 * n + 4));
     secret(in.key, sizeof in.key);
     Buf d(1000);
     fill(d.data(), d.size(), 45);
@@ -220,7 +275,7 @@ int main(int argc, char **argv)
     seal(d, in, format, KEYFILE_KDF);
     declassify(d.data(), d.size());
     declassify(in.key, sizeof in.key);
-    expect(d.size() == HDR_LEN + 1024 + TAG_LEN, "sealed size");
+    expect(d.size() == f.hdr_len + 1024 + f.tag_len, "sealed size");
   }
 
   // Argon2i in phrase mode (a small table, so that Valgrind stays quick): with a secret phrase no branch and no
@@ -247,6 +302,30 @@ int main(int argc, char **argv)
     declassify(in.phrase.data(), in.phrase.size());
     expect(memcmp(km.tweakkey, want.tweakkey, 32) == 0 &&
            memcmp(km.mackey, want.mackey, 32) == 0 && km.lenmask == want.lenmask, "Argon2i key derivation");
+  }
+  // The same in format 1.3.0: 64 bytes of Argon2i output, the 32-byte salt and the nonces.
+  {
+    const uint8_t phrase[] = "a secret phrase of twenty+ characters";
+    uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+    fill(salt, sizeof salt, 55);
+    fill(nonces, sizeof nonces, 56);
+    const KdfParams small = { 10, 3, 2, KDF_ARGON2I };
+    KeyInput open;
+    open.usephrase = true;
+    open.phrase.assign(phrase, phrase + sizeof phrase - 1);
+    KeyMaterial130 want = derive_keys_130(open, salt, nonces, small);
+
+    KeyInput in;
+    in.usephrase = true;
+    in.phrase.assign(phrase, phrase + sizeof phrase - 1);
+    secret(in.phrase.data(), in.phrase.size());
+    KeyMaterial130 km = derive_keys_130(in, salt, nonces, small);
+    declassify(km.tweakkey, sizeof km.tweakkey);
+    declassify(km.mackey, sizeof km.mackey);
+    declassify(&km.lenmask, 1);
+    declassify(in.phrase.data(), in.phrase.size());
+    expect(memcmp(km.tweakkey, want.tweakkey, sizeof km.tweakkey) == 0 &&
+           memcmp(km.mackey, want.mackey, sizeof km.mackey) == 0 && km.lenmask == want.lenmask, "Argon2i key derivation, format 1.3.0");
   }
 
   // The canonical form of a phrase, with the line secret. phrase_scan is all of canonical_phrase but
@@ -300,7 +379,7 @@ int main(int argc, char **argv)
   }
 
   if (fails) return 1;
-  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-256, HMAC, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal in both formats; "
+  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-256, SHA-512, HMAC, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal in the three formats; "
        "nor on the phrase in its canonical form and in the UTF-8 of a console line");
   return 0;
 }

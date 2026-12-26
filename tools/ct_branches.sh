@@ -25,7 +25,7 @@ MUST_BE_BRANCHFREE="_Z9hex_digith"
 # The functions of src/text.cpp that work on a phrase: none of them may divide. Those of its unnamed
 # namespace have an L in their name with gcc and none with clang.
 NO_DIVISION='canonical_phrase|phrase_scan|ct_sort|merge_exchange|_Z9normalizeR|N_1L?9decomposeE|N_1L?7composeE|N_1L?15combining_classE|N_1L?9ignorableE|N_1L?4foldE|N_1L?6encodeE|N_1L?6gatherE|N_1L?6div588E|N_1L?5div28E|N_1L?5sel64E|N_1L?6beforeE'
-REPORT="chacha20|Sha256|Hmac256|Sha512|Hmac512|Blake2b|blake2b_long|ct_equal|hex_digit|GroovyChaChaCipher|pad32|derive_keys|$NO_DIVISION"
+REPORT="chacha20|Sha256|Hmac256|Sha512|Hmac512|Blake2b|blake2b_long|ct_equal|hex_digit|GroovyChaChaCipher|pad32|pad64|derive_keys|$NO_DIVISION"
 
 OBJDUMP=${OBJDUMP:-objdump}
 if ! command -v "$OBJDUMP" >/dev/null 2>&1; then echo "ct_branches: no objdump, nothing checked"; exit 0; fi

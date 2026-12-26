@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Andy van Wezel
 //
 // libFuzzer entry for the code that reads what others made: the e-mail text, the container, the phrase
-// (TESTING.md section 1). The first byte chooses the case and, for the cases that write, the format.
+// (TESTING.md section 1). The first byte b chooses the case, b % 5, and the format, b / 5 % 3: the one the
+// cases that write write, and the one whose number of keys the cases that read are given.
 // AddressSanitizer and UndefinedBehaviorSanitizer watch every run, and a round trip that gives other
 // data is a trap.
 //
@@ -30,20 +31,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     (void)p[n];
   }
 #endif
-  const Format format = (sel & 0x80) ? FORMAT_100 : FORMAT_120;
+  static const Format formats[] = { FORMAT_100, FORMAT_120, FORMAT_130 };
+  const Format format = formats[sel / 5 % 3];
+  const int keys = format_info(format).keys;
   try {
-    switch ((sel & 0x7f) % 5) {
+    switch (sel % 5) {
       case 0: {
         Buf in(d, d + n);
         Format tagged;
         Buf o = low2high(in, "x", &tagged);
         KeyInput k;
+        k.nkeys = keys;
         unseal(o, k, &tagged);
         break;
       }
       case 1: {
         Buf in(d, d + n);
         KeyInput k;
+        k.nkeys = keys;
         unseal(in, k);
         break;
       }
@@ -63,6 +68,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
       case 4: {
         Buf in(d, d + n), c(in);
         KeyInput k;
+        k.nkeys = keys;
         memset(k.key, 7, sizeof k.key);
         seal(c, k, format, KEYFILE_KDF);
         unseal(c, k);

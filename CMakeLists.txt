@@ -235,9 +235,10 @@ if(GROOVYCHACHA_FUZZ)
     target_link_options(${target} PRIVATE ${FUZZ_FLAGS})
   endforeach()
 
-  # The seeds: the fixtures behind the byte that chooses the case (2 is 50, case 0, and so on), and a
-  # short text for each of the other cases, in both formats where the case writes (181 and 182 are 5 and
-  # 6 with the high bit). What the fuzzer finds goes to corpus/, for the next run.
+  # The seeds: the fixtures behind the byte that chooses the case and the format (b % 5 and b / 5 % 3: the
+  # digit 2 is 50, case 0 in format 1.2.0, and so on), and a short text for each of the other cases, in
+  # each format where the case writes (63 and 64 are cases 3 and 4 in 1.0.0, 58 and 59 in 1.3.0). What
+  # the fuzzer finds goes to corpus/, for the next run.
   set(FUZZ_DIR ${CMAKE_BINARY_DIR}/fuzz)
   file(MAKE_DIRECTORY ${FUZZ_DIR}/seeds ${FUZZ_DIR}/corpus ${FUZZ_DIR}/control)
   file(GLOB FUZZ_FIXTURES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hello.gcha
@@ -253,13 +254,17 @@ if(GROOVYCHACHA_FUZZ)
       endif()
     endforeach()
   endforeach()
-  string(ASCII 181 text_100)
-  string(ASCII 182 data_100)
+  string(ASCII 63 text_100)
+  string(ASCII 64 data_100)
+  string(ASCII 58 text_130)
+  string(ASCII 59 data_130)
   file(WRITE ${FUZZ_DIR}/seeds/4-phrase "4a phrase of more than twenty characters")
   file(WRITE ${FUZZ_DIR}/seeds/5-text "5some data for the e-mail text")
   file(WRITE ${FUZZ_DIR}/seeds/6-data "6some data for the container")
   file(WRITE ${FUZZ_DIR}/seeds/5-text-100 "${text_100}some data for the e-mail text")
   file(WRITE ${FUZZ_DIR}/seeds/6-data-100 "${data_100}some data for the container")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text-130 "${text_130}some data for the e-mail text")
+  file(WRITE ${FUZZ_DIR}/seeds/6-data-130 "${data_130}some data for the container")
 
   # -close_fd_mask=2 silences the error messages of the program, not those of the fuzzer.
   add_test(NAME fuzz_parsers COMMAND fuzz_parsers -max_len=4096 -close_fd_mask=2 -max_total_time=60
