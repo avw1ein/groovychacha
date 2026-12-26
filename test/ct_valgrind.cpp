@@ -10,7 +10,7 @@
 // Run alone the program only exercises the same code and prints ok.
 //
 // In scope: ChaCha20 (the portable code, and the vector code where the build and the CPU have it),
-// SHA-256, HMAC, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
+// SHA-256, SHA-512, HMAC, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
 // file and from a phrase through Argon2i, the cipher with its tweaks, padding, and seal, the key file parts in both formats
 // (1.0.0 and 1.2.0, whose tweaks also hold the salt, which is public). The canonical form of a phrase (the
 // UTF-8 check, the normalisation, the count of its characters), with the phrase secret: only whether the
@@ -32,6 +32,7 @@
 #include "container.h"
 #include "keys.h"
 #include "sha256.h"
+#include "sha512.h"
 #include "groovychacha_cipher.h"
 #include "text.h"
 
@@ -114,6 +115,21 @@ int main(int argc, char **argv)
     uint8_t longout[200];
     blake2b_long(longout, sizeof longout, msg, 100);
     declassify(longout, sizeof longout);
+  }
+
+  // SHA-512 and HMAC-SHA-512 over secret input; HMAC with a secret key of 64 bytes.
+  {
+    uint8_t msg[300], key[64], out[64];
+    fill(msg, sizeof msg, 3);
+    fill(key, sizeof key, 5);
+    secret(msg, sizeof msg);
+    secret(key, sizeof key);
+    Sha512 s;
+    s.update(msg, sizeof msg);
+    s.final(out);
+    declassify(out, sizeof out);
+    Hmac512(key, sizeof key).mac(msg, sizeof msg, out);
+    declassify(out, sizeof out);
   }
 
   // The MAC compare: a secret on either side; the outcome is the one thing that may become public.

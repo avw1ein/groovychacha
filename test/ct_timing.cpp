@@ -34,6 +34,7 @@
 #include "container.h"
 #include "keys.h"
 #include "sha256.h"
+#include "sha512.h"
 #include "groovychacha_cipher.h"
 #include "test_os.h"
 #include "text.h"
@@ -220,6 +221,24 @@ int main(int argc, char **argv)
     msg = rmsg;
     check("Hmac256, zero key or random key", [&](int cls) { memcpy(key, cls ? rkey : zkey, 32); }, [&] {
       for (int i = 0; i < 20; i++) Hmac256(key, 32).mac(msg.data(), 512, out);
+      sink = out[0];
+    }, 2000 * scale);
+  }
+
+  // HMAC-SHA-512: zero or random message, zero or random key.
+  {
+    uint8_t zkey[64] = {}, rkey[64], key[64], out[64];
+    random_bytes(rkey, 64);
+    std::vector<uint8_t> zmsg(512, 0), rmsg(512), msg(512);
+    random_bytes(rmsg.data(), 512);
+    memcpy(key, rkey, 64);
+    check("Hmac512, zero or random message", [&](int cls) { msg = cls ? rmsg : zmsg; }, [&] {
+      for (int i = 0; i < 20; i++) Hmac512(key, 64).mac(msg.data(), 512, out);
+      sink = out[0];
+    }, 2000 * scale);
+    msg = rmsg;
+    check("Hmac512, zero key or random key", [&](int cls) { memcpy(key, cls ? rkey : zkey, 64); }, [&] {
+      for (int i = 0; i < 20; i++) Hmac512(key, 64).mac(msg.data(), 512, out);
       sink = out[0];
     }, 2000 * scale);
   }

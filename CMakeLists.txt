@@ -110,6 +110,7 @@ set(GROOVYCHACHA_CORE_SOURCES
   src/keys.cpp
   ${GROOVYCHACHA_PLATFORM_SOURCE}
   src/sha256.cpp
+  src/sha512.cpp
   src/text.cpp)
 
 # The vector code of ChaCha20: one file per architecture. AVX2 is not in the x86-64 baseline, so its

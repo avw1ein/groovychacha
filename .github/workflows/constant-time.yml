@@ -30,6 +30,7 @@ on:
     paths:
       - 'src/chacha20*'
       - 'src/sha256.*'
+      - 'src/sha512.*'
       - 'src/blake2b.*'
       - 'src/kdf.*'
       - 'src/common.*'

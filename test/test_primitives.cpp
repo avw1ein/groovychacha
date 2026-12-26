@@ -21,6 +21,7 @@
 #include "platform.h"
 #include "groovychacha_cipher.h"
 #include "sha256.h"
+#include "sha512.h"
 #include "test_os.h"
 #include "text.h"
 #include "text_reference.h"
@@ -112,6 +113,15 @@ static std::string sha256(const std::string &m)
   s.update((const uint8_t *)m.data(), m.size());
   s.final(o);
   return hex(o, 32);
+}
+
+static std::string sha512(const std::string &m)
+{
+  Sha512 s;
+  uint8_t o[64];
+  s.update((const uint8_t *)m.data(), m.size());
+  s.final(o);
+  return hex(o, 64);
 }
 
 static std::string a2(const char *pw, const char *salt, uint32_t m, uint32_t t, uint32_t p, uint32_t variant = KDF_ARGON2ID)
@@ -323,6 +333,24 @@ int main()
   const std::string longmsg = "Test Using Larger Than Block-Size Key - Hash Key First";
   Hmac256(Buf(131, 0xaa).data(), 131).mac((const uint8_t *)longmsg.data(), longmsg.size(), mac256);
   check("hmac-sha256 rfc4231 #6", hex(mac256, 32), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+
+  // SHA-512 (format 1.3.0): the same tests, with the two-block example of FIPS 180-4 for SHA-512.
+  check("sha512 empty", sha512(""),
+        "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
+  check("sha512 abc", sha512("abc"),
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+  check("sha512 two blocks", sha512("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
+        "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909");
+  check("sha512 a million a", sha512(std::string(1000000, 'a')),
+        "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
+
+  uint8_t mac512[64];
+  Hmac512((const uint8_t *)"Jefe", 4).mac((const uint8_t *)msg.data(), msg.size(), mac512);
+  check("hmac-sha512 rfc4231 #2", hex(mac512, 64),
+        "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737");
+  Hmac512(Buf(131, 0xaa).data(), 131).mac((const uint8_t *)longmsg.data(), longmsg.size(), mac512);
+  check("hmac-sha512 rfc4231 #6", hex(mac512, 64),
+        "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598");
 
   // Argon2id: the RFC 9106 vector (with secret and associated data) and the reference
   // implementation's test vectors (phc-winner-argon2, src/test.c, version 0x13).
