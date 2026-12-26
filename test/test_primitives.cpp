@@ -555,7 +555,7 @@ int main()
   // cipher instance, which is what keeps every block a single use of its own ChaCha20 key.
   {
     KeyInput ki;
-    memcpy(ki.key, key, sizeof ki.key);
+    memcpy(ki.key, key, sizeof key);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf f1 = msg, f2 = msg;
@@ -617,7 +617,7 @@ int main()
     memcpy(junk.data(), MAGIC_100, 4);
     junk[4] = 21; junk[5] = 1; junk[6] = 4; junk[7] = 0;
     KeyInput ki;
-    memcpy(ki.key, key, sizeof ki.key);
+    memcpy(ki.key, key, sizeof key);
     if (exit_code([&] { unseal(junk, ki); }) != 13) { puts("FAIL: unseal of garbage does not throw ExitError 13"); fails++; }
     if (exit_code([] { errorexit(14); }) != 14) { puts("FAIL: errorexit does not throw its code"); fails++; }
   }
@@ -649,7 +649,7 @@ int main()
   // container cut short.
   {
     KeyInput ki;
-    memcpy(ki.key, key, sizeof ki.key);
+    memcpy(ki.key, key, sizeof key);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
@@ -838,8 +838,8 @@ int main()
   // every container, and error 13 with nothing decrypted for a changed byte and for the other key.
   {
     KeyInput ki, other;
-    memcpy(ki.key, key, sizeof ki.key);
-    memcpy(other.key, key, sizeof other.key);
+    memcpy(ki.key, key, sizeof key);
+    memcpy(other.key, key, sizeof key);
     other.key[NL - 1][7] ^= 1;
     for (Format fmt : { FORMAT_100, FORMAT_120 })
     for (size_t n : { 0, 1, 31, 32, 300 }) {
@@ -971,14 +971,14 @@ int main()
     uint8_t salt[SALT_LEN];
     randbytes(salt, SALT_LEN);
     KeyInput ki;
-    memcpy(ki.key, key, sizeof ki.key);
+    memcpy(ki.key, key, sizeof key);
     const KeyMaterial base = derive_keys(ki, salt, KEYFILE_KDF, FORMAT_100);
     auto shares_a_key = [&](const KeyMaterial &o) {
       return !memcmp(o.tweakkey, base.tweakkey, 32) || !memcmp(o.mackey, base.mackey, 32);
     };
     for (int bit = 0; bit < KEY_LEN * 8; bit += 3) {
       KeyInput alt;
-      memcpy(alt.key, key, sizeof alt.key);
+      memcpy(alt.key, key, sizeof key);
       alt.key[bit / 64][bit / 8 % 8] ^= (uint8_t)(0x80 >> (bit % 8));
       if (shares_a_key(derive_keys(alt, salt, KEYFILE_KDF, FORMAT_100))) { printf("FAIL: key bit %d leaves a key as it was\n", bit); fails++; }
     }
@@ -1004,7 +1004,7 @@ int main()
   // the message anywhere in the container.
   {
     KeyInput ki;
-    memcpy(ki.key, key, sizeof ki.key);
+    memcpy(ki.key, key, sizeof key);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
@@ -1042,7 +1042,7 @@ int main()
     const char *good = "; comment\n\n  0001020304050607 trailing words\n\t08090A0B0C0D0E0F\n"
                        "1011121314151617\n; no newline after the last key\n1819202122232425";
     std::string f = write_temp(good);
-    uint8_t k[NL][8];
+    uint8_t k[NL_130][8];
     readkeyfile(f, k);
     if (k[0][0] != 0x00 || k[0][7] != 0x07 || k[1][0] != 0x08 || k[1][7] != 0x0F || k[3][0] != 0x18 || k[3][7] != 0x25)
       { puts("FAIL: key file parsed wrongly"); fails++; }
@@ -1057,7 +1057,7 @@ int main()
       std::string text = c.first;
       for (int i = 0; i < c.more; i++) text += "0001020304050607\n";
       f = write_temp(text);
-      uint8_t kk[NL][8];
+      uint8_t kk[NL_130][8];
       if (exit_code([&] { readkeyfile(f, kk); }) != 5) { puts("FAIL: faulty key file accepted"); fails++; }
       remove_file(f);
     }
@@ -1070,13 +1070,13 @@ int main()
       text += std::string(14, '0') + "\n";
       for (int i = 1; i < NL; i++) text += "0001020304050607\n";
       f = write_temp(text);
-      uint8_t kk[NL][8] = {};
+      uint8_t kk[NL_130][8] = {};
       int rc = exit_code([&] { readkeyfile(f, kk); });
       remove_file(f);
       int want = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
       if (want < 0 ? rc != 5 : (rc != -1 || kk[0][0] != want)) { printf("FAIL: key file digit 0x%02X\n", c); fails++; }
     }
-    uint8_t kk[NL][8];
+    uint8_t kk[NL_130][8];
     if (exit_code([&] { readkeyfile("/nonexistent/groovychacha.key", kk); }) != 1) { puts("FAIL: missing key file is not error 1"); fails++; }
   }
 
@@ -1107,10 +1107,10 @@ int main()
     const std::string crlf = replace_all(lf, "\n", "\r\n"), cr = replace_all(lf, "\n", "\r");
     const std::string variants[] = { lf, crlf, cr, "\xEF\xBB\xBF" + lf, "\xEF\xBB\xBF" + crlf,
                                      utf16(lf, true), utf16(crlf, true), utf16(crlf, false), utf16(cr, false) };
-    uint8_t first[NL][8];
+    uint8_t first[NL_130][8];
     for (size_t i = 0; i < sizeof variants / sizeof variants[0]; i++) {
       std::string f = write_temp(variants[i]);
-      uint8_t k[NL][8] = {};
+      uint8_t k[NL_130][8] = {};
       int rc = exit_code([&] { readkeyfile(f, k); });
       remove_file(f);
       if (i == 0) memcpy(first, k, sizeof first);

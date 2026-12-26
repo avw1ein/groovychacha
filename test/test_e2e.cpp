@@ -506,12 +506,12 @@ void command_line()
   // The usage text names the release, every word and every variable.
   r = sd({});
   need(r.code == 3, "the usage text came with exit code " + str(r.code));
-  for (const std::string &word : { std::string("GroovyChaCha " PACKAGE_VERSION), std::string("Usage:"), std::string("[format=1.0.0|1.2.0]"),
+  for (const std::string &word : { std::string("GroovyChaCha " PACKAGE_VERSION), std::string("Usage:"), std::string("[format=1.0.0|1.2.0|1.3.0]"),
                                    std::string("[argon2i|argon2id]"), std::string("[requirelock]"), std::string("GROOVYCHACHA_FORMAT=1.0.0"),
-                                   std::string("GROOVYCHACHA_ARGON2I=1"), std::string("GROOVYCHACHA_ARGON2ID=1"), std::string("format 1.2.0 or 1.0.0"),
+                                   std::string("GROOVYCHACHA_ARGON2I=1"), std::string("GROOVYCHACHA_ARGON2ID=1"), std::string("format 1.3.0, 1.2.0 or 1.0.0"),
                                    "Without the word or the variable: " + unasked.substr(13) + "." })
     need(r.out.find(word) != std::string::npos, "the usage text does not have " + word + ": " + r.out);
-  passed("the usage text names the release, the words, the variables, both formats and the one written when nothing asks");
+  passed("the usage text names the release, the words, the variables, every format and the one written when nothing asks");
 }
 
 // Both formats: the word and the variable that ask for one, which goes first, what a file of each format
@@ -1373,7 +1373,7 @@ void residue_with(const Scanner &sc, const std::string &nfc, const std::string &
     core("the key bytes of the phrase", [&] {
       const SecretBuf k = argon2(KDF_ARGON2ID, (const uint8_t *)phrase.data(), phrase.size(), (const uint8_t *)sealed.data() + 8, SALT_LEN,
                                  1u << ARGON2ID_KDF.logm, ARGON2ID_KDF.t, ARGON2ID_KDF.p, KEY_LEN, nullptr, 0, nullptr, 0, false);
-      memcpy(keys.key, k.data(), sizeof keys.key);
+      memcpy(keys.key, k.data(), KEY_LEN);
     });
     marks = marks_of(T("p5.bin"), keys, rin);
     marks.push_back(mask(&keys.key[0][0], 16));

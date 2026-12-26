@@ -20,3 +20,7 @@ static const char MAGIC_100[4] = { 'G', 'C', 1, 0x00 };
 // Format 1.2.0: format 1.0.0 with the salt in the message of every tweak.
 #define FORMAT_NAME_120 "GroovyChaCha 1.2.0"
 static const char MAGIC_120[4] = { 'G', 'C', 1, 0x20 };
+// Format 1.3.0: three ChaCha20 streams on a 512-bit block, each with a 256-bit key per block and a nonce of
+// its own, under a 512-bit key, with HMAC-SHA-512 for every key and the tag.
+#define FORMAT_NAME_130 "GroovyChaCha 1.3.0"
+static const char MAGIC_130[4] = { 'G', 'C', 1, 0x30 };

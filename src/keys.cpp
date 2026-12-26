@@ -8,6 +8,7 @@
 #include "kdf.h"
 #include "platform.h"
 #include "sha256.h"
+#include "sha512.h"
 #include "text.h"
 
 namespace {
@@ -43,16 +44,25 @@ KeyMaterial::~KeyMaterial()
   wipe(&lenmask, sizeof lenmask);  // not a plain store: the compiler drops one to an object that ends here
 }
 
+KeyMaterial130::~KeyMaterial130()
+{
+  wipe(tweakkey, sizeof tweakkey);
+  wipe(mackey, sizeof mackey);
+  wipe(&lenmask, sizeof lenmask);
+}
+
 // The file is read through readsecretfile, so no stdio buffer holds a copy of the key text, and the
 // SecretBuf keeps it in locked memory and wipes it on every path out of here, errors included. Lines
-// may end in LF, CR LF or CR.
-void readkeyfile(const std::string &name, uint8_t key[NL][8])
+// may end in LF, CR LF or CR. A key file of four keys may go on with any text, as sample.key does: only
+// a fifth line that is a key makes it a key file of eight.
+int readkeyfile(const std::string &name, uint8_t key[NL_130][8])
 {
   SecretBuf f = readsecretfile(name);
   f.resize(decode_text(f.data(), f.size()));
   const size_t size = f.size();
   size_t pos = 0;
-  for (int n = 0; n < NL; n++) {
+  int n = 0;
+  for (; n < NL_130; n++) {
     size_t tok = 0, len = 0;
     while (pos < size) {
       size_t end = pos;
@@ -65,15 +75,22 @@ void readkeyfile(const std::string &name, uint8_t key[NL][8])
       if (t > s && f[s] != ';') { tok = s; len = t - s; break; }
     }
     errarg = name;  // never echo key material
-    if (len != 16) errorexit(5);
-    uint32_t bad = 0;
-    for (int i = 0; i < 16; i += 2) {
-      uint32_t hi = hex_digit(f[tok + i]), lo = hex_digit(f[tok + i + 1]);
-      bad |= hi | lo;
-      key[n][i / 2] = (uint8_t)((hi << 4) | lo);
+    uint32_t bad = 0x100;
+    if (len == 16) {
+      bad = 0;
+      for (int i = 0; i < 16; i += 2) {
+        uint32_t hi = hex_digit(f[tok + i]), lo = hex_digit(f[tok + i + 1]);
+        bad |= hi | lo;
+        key[n][i / 2] = (uint8_t)((hi << 4) | lo);
+      }
     }
-    if (bad & 0x100) errorexit(5);
+    if (bad & 0x100) {
+      if (n != NL) errorexit(5);
+      wipe(key[NL], (NL_130 - NL) * sizeof key[0]);  // what was decoded of a line that is no key
+      break;
+    }
   }
+  return n;
 }
 
 namespace {
@@ -144,6 +161,26 @@ void labelled(const Hmac256 &prf, const char *label, size_t label_len, const uin
   prf.mac(msg, label_len + SALT_LEN, out);
 }
 
+// HMAC-SHA-512 under K of the label, the salt of format 1.3.0 and the extra bytes.
+void labelled_130(const Hmac512 &prf, const char *label, size_t label_len, const uint8_t *salt, const uint8_t *extra, size_t extra_len,
+                  uint8_t out[64])
+{
+  uint8_t msg[32 + SALT_LEN_130 + STREAMS_130 * NONCE_LEN];
+  memcpy(msg, label, label_len);
+  memcpy(msg + label_len, salt, SALT_LEN_130);
+  if (extra_len) memcpy(msg + label_len + SALT_LEN_130, extra, extra_len);
+  prf.mac(msg, label_len + SALT_LEN_130 + extra_len, out);
+}
+
+// Error 5 unless the key fits the format: a phrase fits every format, a key file only those of its size.
+void check_keys(const KeyInput &in, Format format)
+{
+  const FormatInfo &f = format_info(format);
+  if (in.usephrase || in.nkeys == f.keys) return;
+  errarg = in.keyfile + " (format " + f.version + " needs " + (f.keys == NL_130 ? "eight" : "four") + " keys)";
+  errorexit(5);
+}
+
 }  // namespace
 
 // The labels are the name of the format and a word, so the keys are outputs of one PRF under K at
@@ -153,6 +190,7 @@ void labelled(const Hmac256 &prf, const char *label, size_t label_len, const uin
 // tweak of a block is its ChaCha20 key (groovychacha_cipher.h). A phrase gives K as 32 bytes of Argon2 output.
 KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf, Format format)
 {
+  check_keys(in, format);
   const char *name = format_info(format).name;
   const size_t name_len = strlen(name);
   static_assert(sizeof FORMAT_NAME_100 == 19 && sizeof FORMAT_NAME_120 == 19, "a label is a name of 18 characters and a word");
@@ -175,6 +213,39 @@ KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams
     labelled(prf, tweak, name_len + 6, salt, km.tweakkey);
     labelled(prf, mac, name_len + 4, salt, km.mackey);
     labelled(prf, pad, name_len + 4, salt, out);
+    km.lenmask = out[0];
+  }
+  wipe(K, sizeof K);
+  wipe(out, sizeof out);
+  return km;
+}
+
+// The keys of format 1.3.0 are made as those of the other formats, with HMAC-SHA-512 for HMAC-SHA-256: the
+// tweak key is HMAC(K, "GroovyChaCha 1.3.0 tweak" | salt | nonce A | nonce B | nonce C), the MAC key
+// HMAC(K, "GroovyChaCha 1.3.0 mac" | salt), and the mask of the length byte the first byte of
+// HMAC(K, "GroovyChaCha 1.3.0 pad" | salt). Every message is one SHA-512 block with its padding. A phrase
+// gives K as 64 bytes of Argon2 output, with the settings of the other formats and the salt of the file
+// as the salt of Argon2.
+KeyMaterial130 derive_keys_130(const KeyInput &in, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
+{
+  check_keys(in, FORMAT_130);
+  static const char tweak[] = FORMAT_NAME_130 " tweak", mac[] = FORMAT_NAME_130 " mac", pad[] = FORMAT_NAME_130 " pad";
+  KeyMaterial130 km;
+  uint8_t K[KEY_LEN_130], out[64];
+  if (in.usephrase) {
+    SecretBuf dk = argon2(kdf.variant, in.phrase.data(), in.phrase.size(), salt, SALT_LEN_130, 1u << kdf.logm, kdf.t, kdf.p, sizeof K,
+                          nullptr, 0, nullptr, 0, in.require_lock);
+    memcpy(K, dk.data(), sizeof K);
+    wipe(dk.data(), dk.size());
+  } else {
+    static_assert(sizeof K == sizeof in.key, "K is the eight keys of a key file");
+    memcpy(K, in.key, sizeof K);
+  }
+  {
+    const Hmac512 prf(K, sizeof K);
+    labelled_130(prf, tweak, sizeof tweak - 1, salt, nonces, STREAMS_130 * NONCE_LEN, km.tweakkey);
+    labelled_130(prf, mac, sizeof mac - 1, salt, nullptr, 0, km.mackey);
+    labelled_130(prf, pad, sizeof pad - 1, salt, nullptr, 0, out);
     km.lenmask = out[0];
   }
   wipe(K, sizeof K);

@@ -83,9 +83,9 @@ Buf low2high(const Buf &in, const std::string &name, Format *format)
   text.resize(decode_text((uint8_t *)&text[0], text.size()));
   errarg = name;
 
-  // The first BEGIN line of either format says which format the text is; its END line must name the same.
+  // The first BEGIN line of any format says which format the text is; its END line must name the same.
   size_t pos = std::string::npos;
-  for (Format f : { FORMAT_100, FORMAT_120 }) {
+  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130 }) {
     const size_t at = find_tag(text, 0, begin_tag(f));
     if (at < pos) { pos = at; *format = f; }
   }

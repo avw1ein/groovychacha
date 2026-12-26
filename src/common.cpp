@@ -13,8 +13,9 @@ std::string errarg;
 namespace {
 
 const FormatInfo FORMATS[] = {
-  { FORMAT_NAME_100, "1.0.0", MAGIC_100, false },
-  { FORMAT_NAME_120, "1.2.0", MAGIC_120, true },
+  { FORMAT_NAME_100, "1.0.0", MAGIC_100, false, NL, SALT_LEN, 1, BLOCK_LEN, HDR_LEN, TAG_LEN },
+  { FORMAT_NAME_120, "1.2.0", MAGIC_120, true, NL, SALT_LEN, 1, BLOCK_LEN, HDR_LEN, TAG_LEN },
+  { FORMAT_NAME_130, "1.3.0", MAGIC_130, true, NL_130, SALT_LEN_130, STREAMS_130, BLOCK_LEN_130, HDR_LEN_130, TAG_LEN_130 },
 };
 
 }  // namespace
@@ -26,14 +27,14 @@ const FormatInfo &format_info(Format format)
 
 bool format_of_magic(const uint8_t *p, Format *format)
 {
-  for (Format f : { FORMAT_100, FORMAT_120 })
+  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130 })
     if (memcmp(p, FORMATS[f].magic, 4) == 0) { *format = f; return true; }
   return false;
 }
 
 bool format_of_version(const std::string &v, Format *format)
 {
-  for (Format f : { FORMAT_100, FORMAT_120 })
+  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130 })
     if (v == FORMATS[f].version) { *format = f; return true; }
   return false;
 }
@@ -55,7 +56,7 @@ void report_error(int numer)
     case 10: m = "ERROR#10: Argument missing: " + a + "\nType groovychacha for help.\n"; break;
     case 11: m = "ERROR#11: Can't find end of code in: " + a + "\n"; break;
     case 12: m = "ERROR#12: CRC error in: " + a + "\n"; break;
-    case 13: m = "ERROR#13: Authentication failed (wrong key, or data damaged or not in the " FORMAT_NAME_100 " or " FORMAT_NAME_120 " format).\n"; break;
+    case 13: m = "ERROR#13: Authentication failed (wrong key, or data damaged or not in the " FORMAT_NAME_100 ", " FORMAT_NAME_120 " or " FORMAT_NAME_130 " format).\n"; break;
     case 14: m = "ERROR#14: System random generator failed.\n"; break;
     case 15: m = "ERROR#15: Can't lock the 2 GiB in RAM (requirelock or GROOVYCHACHA_REQUIRE_LOCK=1 is set).\n"; break;
     default: return;

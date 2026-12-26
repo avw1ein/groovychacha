@@ -35,30 +35,33 @@ void usage()
   write_message(MSG_OUT,
     "GroovyChaCha " PACKAGE_VERSION " Copyright (C) by Andy van Wezel 2026\n\n"
     "Usage: groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile\n"
-    "                [format=1.0.0|1.2.0] [argon2i|argon2id] [requirelock]\n"
+    "                [format=1.0.0|1.2.0|1.3.0] [argon2i|argon2id] [requirelock]\n"
     " e            Encryption.\n"
     " d            Decryption.\n"
     " em           Encryption to e-mail message.\n"
     " dm           Decryption from e-mail message.\n"
     " infile       Data to be en/decrypted.\n"
     " outfile      Result of en/decryption.\n"
-    " keyfile      Contains the four keys.\n"
+    " keyfile      Contains the keys: eight for format 1.3.0, four for formats 1.2.0 and 1.0.0.\n"
     " phrase       Prompt for a phrase (20 to 1000 characters, 2 GiB of memory).\n"
-    " format=1.0.0, format=1.2.0\n"
-    "              Optional, when encrypting: the file format to write (or GROOVYCHACHA_FORMAT=1.0.0\n"
-    "              or =1.2.0). Without the word or the variable: " + unasked + ". Releases 1.0.0 to 1.1.1\n"
-    "              read format 1.0.0 only. A word goes before the variable. Decryption needs no\n"
-    "              word: the file says which format it is.\n"
+    " format=1.0.0, format=1.2.0, format=1.3.0\n"
+    "              Optional, when encrypting: the file format to write (or GROOVYCHACHA_FORMAT=1.0.0,\n"
+    "              =1.2.0 or =1.3.0). Without the word or the variable: " + unasked + ". Releases 1.0.0\n"
+    "              to 1.1.1 read format 1.0.0 only, releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0.\n"
+    "              A word goes before the variable. Decryption needs no word: the file says which\n"
+    "              format it is.\n"
     " argon2i, argon2id\n"
     "              Optional, when encrypting with phrase: how the phrase becomes keys. Argon2i\n"
     "              (the default; GROOVYCHACHA_ARGON2I=1) is for a machine shared with untrusted code,\n"
     "              Argon2id (GROOVYCHACHA_ARGON2ID=1) is about four times faster. A word goes before\n"
     "              a variable. Decryption needs no word.\n"
     " requirelock  Optional, with phrase: stop (error 15) if the 2 GiB cannot be locked in RAM.\n\n"
-    "*GroovyChaCha encrypts textfiles or executables in format 1.2.0 or 1.0.0: ChaCha20 on\n"
-    " 256-bit blocks, every block with its own 256-bit tweak as its key, under a 256-bit key.\n"
-    " In format 1.2.0 the message of every tweak also holds the salt of the file.\n"
-    " Output is authenticated (HMAC-SHA-256).\n"
+    "*GroovyChaCha encrypts textfiles or executables in format 1.3.0, 1.2.0 or 1.0.0.\n"
+    " Format 1.3.0: three ChaCha20 streams on 512-bit blocks, every block with three 256-bit\n"
+    " keys of its own, under a 512-bit key. Output is authenticated (HMAC-SHA-512).\n"
+    " Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit\n"
+    " tweak as its key, under a 256-bit key; in format 1.2.0 the message of every tweak also\n"
+    " holds the salt of the file. Output is authenticated (HMAC-SHA-256).\n"
     "*GroovyChaCha is free software released under the MIT License (see the LICENSE file),\n"
     " and provided as is. Andy van Wezel makes no claims and offers no warranties\n"
     " of any sort with GroovyChaCha.\n"
@@ -167,7 +170,8 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
       (!args.keyfile.empty() && same_file(args.keyfile, args.out))) errorexit(6);
 
   if (!args.keyfile.empty()) {
-    readkeyfile(args.keyfile, keys.key);
+    keys.nkeys = readkeyfile(args.keyfile, keys.key);
+    keys.keyfile = args.keyfile;
     // A warning, not an error: the keys are read and the run goes on.
     if (readable_by_others(args.keyfile))
       write_message(MSG_ERR, "WARNING: other users can read the key file: " + args.keyfile + "\n");

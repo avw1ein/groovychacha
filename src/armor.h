@@ -9,6 +9,6 @@
 // name the format, which is that of the container in `in`.
 Buf high2low(const Buf &in, Format format);
 
-// Inverse of high2low for a text of either format; *format is the one that its BEGIN and END lines
+// Inverse of high2low for a text of any format; *format is the one that its BEGIN and END lines
 // name. `name` is only used in error messages.
 Buf low2high(const Buf &in, const std::string &name, Format *format);

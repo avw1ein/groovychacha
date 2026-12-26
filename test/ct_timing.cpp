@@ -199,7 +199,7 @@ int main(int argc, char **argv)
     in.usephrase = false;
     uint8_t zkey[NL * 8] = {}, rkey[NL * 8];
     random_bytes(rkey, sizeof rkey);
-    check(("derive_keys, zero or random key file" + in_format).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof in.key); }, [&] {
+    check(("derive_keys, zero or random key file" + in_format).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof zkey); }, [&] {
       for (int i = 0; i < 5; i++) {
         const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, format);
         sink = km.lenmask;
