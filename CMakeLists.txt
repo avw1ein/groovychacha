@@ -236,17 +236,24 @@ if(GROOVYCHACHA_FUZZ)
   endforeach()
 
   # The seeds: the fixtures behind the byte that chooses the case and the format (b % 5 and b / 5 % 3: the
-  # digit 2 is 50, case 0 in format 1.2.0, and so on), and a short text for each of the other cases, in
-  # each format where the case writes (63 and 64 are cases 3 and 4 in 1.0.0, 58 and 59 in 1.3.0). What
-  # the fuzzer finds goes to corpus/, for the next run.
+  # digit 2 is 50, case 0 in format 1.2.0, and so on; the fixtures of 1.3.0 behind 7 and 8, cases 0 and 1
+  # in 1.3.0, which give them the eight keys of the format), and a short text for each of the other
+  # cases, in each format where the case writes (63 and 64 are cases 3 and 4 in 1.0.0, 58 and 59 in
+  # 1.3.0). What the fuzzer finds goes to corpus/, for the next run.
   set(FUZZ_DIR ${CMAKE_BINARY_DIR}/fuzz)
   file(MAKE_DIRECTORY ${FUZZ_DIR}/seeds ${FUZZ_DIR}/corpus ${FUZZ_DIR}/control)
   file(GLOB FUZZ_FIXTURES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hello.gcha
     ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.0.0/* ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.2.0/*)
-  foreach(case 2 3)
+  file(GLOB FUZZ_FIXTURES_130 RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.3.0/*)
+  foreach(case 2 3 7 8)
     file(WRITE ${FUZZ_DIR}/case-${case} ${case})
-    foreach(fixture ${FUZZ_FIXTURES})
-      string(REPLACE "/" "-" name ${fixture})  # both directories have files of the same names
+    if(case LESS 7)
+      set(fixtures ${FUZZ_FIXTURES})
+    else()
+      set(fixtures ${FUZZ_FIXTURES_130})
+    endif()
+    foreach(fixture ${fixtures})
+      string(REPLACE "/" "-" name ${fixture})  # the directories have files of the same names
       execute_process(COMMAND cat ${FUZZ_DIR}/case-${case} ${CMAKE_CURRENT_SOURCE_DIR}/${fixture}
         OUTPUT_FILE ${FUZZ_DIR}/seeds/${case}-${name} RESULT_VARIABLE failed)
       if(failed)

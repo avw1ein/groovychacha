@@ -293,6 +293,21 @@ void golden_files(const std::string &phrase, const std::string &utf8_phrase)
         with_stdin(phrase + "\n"));
   need(get(T("h4.txt")) == hello_txt, "Argon2id phrase fixture of 1.2.0 decrypts to something else");
   passed("files of format 1.2.0 decrypt (binary, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
+
+  // Written when format 1.3.0 was frozen and never regenerated, from the text of hello.gcha, in the same
+  // way, the binary file with the key file of eight keys: the two phrase files without a name for the KDF
+  // hold Argon2i.
+  sd_ok(act("d", R("test/format-1.3.0/hello.bin"), T("i1.txt"), R("sample512.key")), "binary fixture of 1.3.0 does not decrypt");
+  need(get(T("i1.txt")) == hello_txt, "binary fixture of 1.3.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.3.0/hello-phrase.gcha"), T("i2.txt"), "phrase"), "phrase fixture of 1.3.0 does not decrypt", with_stdin(phrase + "\n"));
+  need(get(T("i2.txt")) == hello_txt, "phrase fixture of 1.3.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.3.0/hello-utf8-phrase.gcha"), T("i3.txt"), "phrase"), "non-ASCII phrase fixture of 1.3.0 does not decrypt",
+        with_stdin(utf8_phrase + "\n"));
+  need(get(T("i3.txt")) == hello_txt, "non-ASCII phrase fixture of 1.3.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.3.0/hello-argon2id-phrase.gcha"), T("i4.txt"), "phrase"), "Argon2id phrase fixture of 1.3.0 does not decrypt",
+        with_stdin(phrase + "\n"));
+  need(get(T("i4.txt")) == hello_txt, "Argon2id phrase fixture of 1.3.0 decrypts to something else");
+  passed("files of format 1.3.0 decrypt (binary with the key file of eight keys, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
 }
 
 void round_trips(const Shape &f)
