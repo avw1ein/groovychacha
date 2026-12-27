@@ -273,10 +273,13 @@ if(GROOVYCHACHA_FUZZ)
   file(WRITE ${FUZZ_DIR}/seeds/5-text-130 "${text_130}some data for the e-mail text")
   file(WRITE ${FUZZ_DIR}/seeds/6-data-130 "${data_130}some data for the container")
 
-  # -close_fd_mask=2 silences the error messages of the program, not those of the fuzzer.
+  # -close_fd_mask=2 silences the error messages of the program, not those of the fuzzer. The control ends
+  # at its first find, which takes a few thousand runs as a rule and some tens of thousands at most: a second
+  # or two on an idle machine. Its ten minutes are for a busy one, where the runs are slower and one of them
+  # can stall for more than a minute.
   add_test(NAME fuzz_parsers COMMAND fuzz_parsers -max_len=4096 -close_fd_mask=2 -max_total_time=60
     -artifact_prefix=${FUZZ_DIR}/ ${FUZZ_DIR}/corpus ${FUZZ_DIR}/seeds)
-  add_test(NAME fuzz_parsers_detects_a_fault COMMAND fuzz_control -max_len=64 -close_fd_mask=2 -max_total_time=60
+  add_test(NAME fuzz_parsers_detects_a_fault COMMAND fuzz_control -max_len=64 -close_fd_mask=2 -max_total_time=600
     -artifact_prefix=${FUZZ_DIR}/control/)
   set_tests_properties(fuzz_parsers_detects_a_fault PROPERTIES PASS_REGULAR_EXPRESSION "heap-buffer-overflow")
 endif()
