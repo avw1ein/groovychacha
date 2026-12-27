@@ -27,6 +27,7 @@ on:
     branches: ['**']
     paths-ignore:  # the documents; the same list as in tools/ci_record.sh
       - '**.md'
+      - 'doc/**'
       - '.github/skills/**'
       - '.claude/**'
       - 'LICENSE'

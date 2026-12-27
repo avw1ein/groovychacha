@@ -1,6 +1,6 @@
 ---
 name: make-release
-description: Make a GroovyChaCha release. Use when asked to make, cut, publish or tag a release, bump the version, or "release X.Y.Z". Knows the two separate versions (program version vs file format versions; the program reads and writes three formats, 1.0.0, 1.2.0 and 1.3.0), the files each one touches, how a format is added next to the others, the local checks, the release commit on a branch whose build workflow must pass before the merge, the tag-triggered release workflow on the Linux, macOS and Windows runners (x86-64 and arm64) with its interop check, SBOMs, attestations and checksums, and what to do when something fails.
+description: Make a GroovyChaCha release. Use when asked to make, cut, publish or tag a release, bump the version, or "release X.Y.Z". Knows the two separate versions (program version vs file format versions; the program reads and writes three formats, 1.0.0, 1.2.0 and 1.3.0), the files each one touches, how a format is added next to the others, the local checks, the release commit on a branch whose build workflow must pass before the merge, the tag-triggered release workflow on the Linux, macOS and Windows runners (x86-64 and arm64) with its interop check, SBOMs, attestations and checksums, the book (a new one, or that of an earlier release: CI_BOOK), and what to do when something fails.
 ---
 
 # Making a GroovyChaCha release
@@ -14,9 +14,11 @@ later, ad hoc signed with the hardened runtime, not notarized), and `groovychach
 linked in, not signed); opens the files of every binary with every other (`interop`, the macOS binary on
 `macos-26` and on `macos-15-intel`, so both of its slices); makes a CycloneDX SBOM (`.cdx.json`) for each,
 attests the build provenance and the SBOM of each binary, and creates the GitHub Release in the public
-repository `avw1ein/groovychacha` with the five binaries, the five SBOMs and `SHA256SUMS`. With the repository
-variable `CI_MACOS` set to `false` the macOS binary is left out: four binaries and four SBOMs, and the notes
-say so.
+repository `avw1ein/groovychacha` with the five binaries, the five SBOMs, the book and `SHA256SUMS`. With the
+repository variable `CI_MACOS` set to `false` the macOS binary is left out: four binaries and four SBOMs, and
+the notes say so. The book is `groovychacha-X.Y.Z-book.pdf`, built from the tagged commit and attested, when the
+repository variable `CI_BOOK` is not `false`; with `CI_BOOK` false the release carries the book of the latest
+earlier release that has one, unchanged and under its own name, and the notes say so.
 
 Every check before the push runs on the local machine (`tools/check_local.sh`). The release commit goes on a
 branch; its push runs [build.yml](../../workflows/build.yml) (and `constant-time.yml` and `unicode.yml` when
@@ -96,7 +98,12 @@ and the lengths of its salt, nonces, block, header and tag.
    `build.yml` with macOS for its code; a release without one has four binaries and four SBOMs, and its
    notes say that it has no macOS binary (the runner-driven-development skill, "With or without macOS").
    Each brief carries the answer as its line `macOS: yes | no`, and the monitor sets the variable.
-6. **Go-ahead for the irreversible part** (section 5). If the request already says to publish, that is it.
+6. **With or without a new book?** Ask together with the question about macOS, for the branch run and for
+   the tag. A new book (`CI_BOOK` unset or `true`) is built by `book.yml` on the push of the branch and by
+   the release from the tagged commit; without one, `book.yml` does nothing and the release carries the book
+   of the latest earlier release (and stops if there is none). Each brief carries the answer as its line
+   `Book: yes | no`, and the monitor sets `CI_BOOK` (the skill update-book has the book).
+7. **Go-ahead for the irreversible part** (section 5). If the request already says to publish, that is it.
 
 ## 2. Pre-flight checks (stop and report on any failure)
 
@@ -106,7 +113,7 @@ and the lengths of its salt, nonces, block, header and tag.
   are both empty.
 - The tools: g++ and clang++, cmake 3.21 or newer, ninja, valgrind (with `valgrind/memcheck.h`),
   g++-aarch64-linux-gnu, g++-s390x-linux-gnu, g++-mingw-w64-x86-64, qemu-user with qemu-user-binfmt, binutils
-  for aarch64 (objdump), and free memory for the phrase tests: 2.5 GiB for each that runs at once
+  for aarch64 (objdump), pandoc and LuaLaTeX for the book (doc/README.md), and free memory for the phrase tests: 2.5 GiB for each that runs at once
   (`tools/check_local.sh` shares out what there is).
 
 ## 3. Prepare the release commit (no format added)
@@ -125,32 +132,48 @@ and the lengths of its salt, nonces, block, header and tag.
    beginning with a bold line on the file formats: unchanged, or which format is added (then also that the
    older formats are unchanged and still read and written, and which earlier releases cannot read the files
    of the added one).
-4. Nothing else carries the version: the usage banner, the test of the usage text and the SBOM read
-   `PACKAGE_VERSION`.
-5. Run the whole local check list of TESTING.md section 1 from a clean tree (`rm -rf build`, then
+4. Nothing else carries the version: the usage banner, the test of the usage text, the SBOM and the title
+   page of the book read `PACKAGE_VERSION`.
+5. Bring the book in step (the skill update-book has the steps). The new section of `CHANGELOG.md` goes into
+   `doc/book/81-release-history.md` as the first section after `Unreleased`,
+   `## Version X.Y.Z (YYYY-MM-DD) {#sec:cl-X-Y-Z}`, with its subsections as `### Documentation {-}` and its
+   text in the terms of the book (`@sec:` references, no names of Markdown documents in running text).
+   `doc/book/build.sh check` lists it and everything else that the documents changed since the book was
+   last brought in step; then `doc/book/build.sh sync`, after which `check` must report that the book is
+   in step, and `doc/book/build.sh pdf`. Look at the title page:
+
+   ```sh
+   pdftotext -l 1 build/book/GroovyChaCha.pdf - | grep -E 'Version X\.Y\.Z'
+   ```
+
+   The release workflow builds the book again from the tagged commit when `CI_BOOK` says so, and stops when
+   it is not in step with the documents.
+6. Run the whole local check list of TESTING.md section 1 from a clean tree (`rm -rf build`, then
    `tools/check_local.sh`; it runs every build at once, the interop between the x86-64 and arm64 builds and
    the s390x build among them, and the timing test last). Every build must pass; a skipped part must be one
    that TESTING.md names as skipped on this machine.
-6. Commit only the intended files, on the branch, with a message such as `Release X.Y.Z` and the co-author
+7. Commit only the intended files (the chapters and `doc/book/sources.tsv` among them), on the branch, with a message such as `Release X.Y.Z` and the co-author
    trailer. Not on `main`: a release commit there is code that no run has passed, and it costs a whole run
    of `build.yml` of its own.
 
 ## 4. Push the branch, let it pass, and merge it into main
 
-The brief for the runner monitor, as its `Do:` line, with `build` (and `constant-time` and `unicode` when the
-branch changes their files) as the workflows to expect and a time budget of 90 minutes:
+The brief for the runner monitor, as its `Do:` line, with `build` and `book` (and `constant-time` and
+`unicode` when the branch changes their files) as the workflows to expect and a time budget of 90 minutes;
+with `Book: no`, `book` runs and does nothing:
 
 ```text
-Push the branch <branch> (git push origin <branch>) and watch the runs that the push starts (build, and
-constant-time or unicode if they start). When all of them have succeeded, merge the branch into main
+Push the branch <branch> (git push origin <branch>) and watch the runs that the push starts (build and
+book, and constant-time or unicode if they start). When all of them have succeeded, merge the branch into main
 without a merge commit (git push origin <branch>:main; it is refused if main has moved: then report that
 and stop) and watch the runs that this push starts. The jobs of build and constant-time should be skipped
 (the summary of their job gate says that this code passed before); report for each run whether they were.
+Report the lines Title and Pages of the summary of the book run.
 ```
 
 After the report, bring the local `main` up to date (`git checkout main && git merge --ff-only origin/main`).
 Fix a failure forward with a normal commit on the branch and a new hand-off. Do not tag until `build.yml` has
-passed the code of the release commit.
+passed the code of the release commit, and, with a new book, `book.yml` its documents.
 
 A release dry run is needed only when `release.yml`, or a build command of the release, changed since the
 last release: the five release builds are in `build.yml` with the same commands. Then the monitor starts it on
@@ -184,8 +207,8 @@ with this `Do:` line, `release` as the workflow to expect and a time budget of 9
 
 ```text
 The owner has given the go-ahead for release X.Y.Z. Push the tag vX.Y.Z (git push origin vX.Y.Z) and
-watch the release run of the tag (the line macOS: of the brief says what CI_MACOS must be before the
-push). When it has succeeded, run the commands of section 6 of
+watch the release run of the tag (the lines macOS: and Book: of the brief say what CI_MACOS and CI_BOOK
+must be before the push). When it has succeeded, run the commands of section 6 of
 .github/skills/make-release/SKILL.md and report the names of the assets, the result of sha256sum -c, the
 result of each gh attestation verify, the banner line, and the decryption of hello.gcha by both binaries. If the run fails, report the tail of its log,
 and do nothing else: delete no tag and no release.
@@ -195,7 +218,8 @@ When the push of the tag is refused to the monitor (a permission check of the to
 pushes nothing else; the owner pushes the tag (`git push origin vX.Y.Z`), and a new brief has the monitor
 watch the run that exists and verify the release.
 
-The workflow then: reads `CI_MACOS` once (the summary of `prepare` names the choice); checks that the tagged
+The workflow then: reads `CI_MACOS` and `CI_BOOK` once (the summary of `prepare` names the choices, and the
+book that the release carries); checks that the tagged
 commit is on `main`, that `build.yml` passed its code (the record of `tools/ci_record.sh`: `build`, or
 without macOS also `build-nomacos`), that the tag is `v` + `PACKAGE_VERSION` and that `CHANGELOG.md` has a section for the
 version (`prepare`); builds natively on each runner (`build`):
@@ -205,8 +229,11 @@ MSVC (`-DGROOVYCHACHA_WERROR=ON`, with `GROOVYCHACHA_EXPECT_DIT=1` on arm64); ru
 banner names the version, makes the interop files and the SBOM with `tools/gen_sbom.sh`; opens the interop
 files of all five binaries on each runner, the macOS binary on an arm64 and an Intel Mac (`interop`; without
 macOS four binaries on four runners); attests the build provenance and the SBOM of each
-binary (`attest`, one job per file, `actions/attest` without and with `sbom-path`); and, when all of that
-succeeded, verifies the attestations, writes `SHA256SUMS` over the binaries and the SBOMs and runs
+binary (`attest`, one job per file, `actions/attest` without and with `sbom-path`); with a new book checks
+that it is in step with the documents, builds it on `ubuntu-24.04`, checks that its PDF title and its title
+page name the version (`book`) and attests its build provenance (`attest-book`), and without a new book
+downloads the book of the earlier release and checks its attestation (`book`); and, when all of that
+succeeded, verifies the attestations, writes `SHA256SUMS` over the binaries, the SBOMs and the book and runs
 `gh release create --verify-tag --notes-file` with the changelog section (`publish`).
 
 ## 6. Verify the release
@@ -214,12 +241,14 @@ succeeded, verifies the attestations, writes `SHA256SUMS` over the binaries and 
 The runner monitor runs these as part of its brief of section 5; you read the output in its report.
 
 ```sh
-gh release view vX.Y.Z --json url,assets --jq '.url, (.assets[].name)'   # 11 assets: 5 binaries, 5 SBOMs, SHA256SUMS; without macOS 9
+gh release view vX.Y.Z --json url,assets --jq '.url, (.assets[].name)'   # 12 assets: 5 binaries, 5 SBOMs, the book, SHA256SUMS; without macOS 10
 d=$(mktemp -d) && gh release download vX.Y.Z --dir "$d" && (cd "$d" && sha256sum -c SHA256SUMS)
 for f in linux-x86_64 linux-arm64 macos-universal windows-x86_64.exe windows-arm64.exe; do   # without macOS, leave out macos-universal
   gh attestation verify "$d/groovychacha-X.Y.Z-$f" --repo avw1ein/groovychacha                                              # build provenance
   gh attestation verify "$d/groovychacha-X.Y.Z-$f" --repo avw1ein/groovychacha --predicate-type https://cyclonedx.org/bom   # SBOM
 done
+b=$(cd "$d" && ls groovychacha-*-book.pdf)                                       # groovychacha-X.Y.Z-book.pdf, or the book of an earlier release
+gh attestation verify "$d/$b" --repo avw1ein/groovychacha && pdfinfo "$d/$b" | grep '^Title'   # build provenance; GroovyChaCha X.Y.Z for a new book
 for a in x86_64 arm64; do cmake -DBINARY="$d/groovychacha-X.Y.Z-windows-$a.exe" -DCOMPILER_ID=MSVC -P cmake/check_hardening.cmake; done
 chmod +x "$d"/groovychacha-X.Y.Z-linux-* && "$d/groovychacha-X.Y.Z-linux-x86_64" 2>&1 | head -n 1                  # GroovyChaCha X.Y.Z
 "$d/groovychacha-X.Y.Z-linux-x86_64" act=dm in=hello.gcha out="$d/hello.txt" key=sample.key && head -n 3 "$d/hello.txt"
@@ -234,7 +263,7 @@ qemu-aarch64 -cpu max "$d/groovychacha-X.Y.Z-linux-arm64" act=dm in=hello.gcha o
 - **The run fails before the release is created** (the `publish` job creates it; `attest` may already have
   attested files of a release that never appears, which is harmless): nothing is published. If the cause is
   the commit, delete the tag (`git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z`, by a brief for the
-  monitor), fix it with a normal commit on a branch and start again at section 3, step 5. A job that no runner took is
+  monitor), fix it with a normal commit on a branch and start again at section 3, step 6. A job that no runner took is
   restarted by the monitor by its rule for runners that do not come.
 - **The release exists** (even a bad one): never move or reuse the tag; users may have the files. Fix the
   notes with `gh release edit vX.Y.Z --notes-file <section>`. A wrong binary gets a new patch release.

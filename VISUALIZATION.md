@@ -1,4 +1,4 @@
-# GroovyChaCha 1.2.3 in pictures: one block
+# GroovyChaCha 1.3.0 in pictures: one block
 
 GroovyChaCha writes and reads three file formats, GroovyChaCha 1.3.0, GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.3.0 when nothing asks. In formats 1.2.0 and 1.0.0, blocks of 32 bytes are each XORed with the first half of one ChaCha20 keystream block under its own key, the tweak of the block. They differ in the name in their labels and tag lines, in their magic, and in the message of a tweak, which in format 1.2.0 also holds the salt of the file. In format 1.3.0, blocks of 64 bytes are each XORed with three whole ChaCha20 keystream blocks, one of each of three streams with nonces of their own, each under a key of its own for that block, and every key comes from a key of 512 bits through HMAC-SHA-512. The three formats are frozen: a change to any of them needs a new format name and magic.
 

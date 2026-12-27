@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andy van Wezel
+#
+# Builds the book (doc/README.md) on a push of a branch that changes the documents, the manuscript or the
+# version, and by hand. It checks that the book is in step with the documents (doc/book/build.sh check),
+# builds GroovyChaCha.pdf and keeps it as the artifact book of the run, so that the book of a branch can be
+# read before a release; a release builds its own (release.yml).
+#
+# The book is built when the repository variable CI_BOOK is not false (unset: it is); a run started by
+# hand follows the variable too. With CI_BOOK false the run does nothing and says so in its summary.
+#
+# The runner installs pandoc (the release of the line below, checked against its SHA-256), LuaLaTeX with
+# latexmk and the KOMA-Script classes, and the fonts Latin Modern and DejaVu: the list of doc/README.md.
+# The Mermaid diagrams come from doc/book/figures; a diagram without its figure stops the build.
+
+name: book
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '**.md'
+      - 'doc/**'
+      - 'src/version.h'
+      - 'LICENSE'
+      - 'LICENSE.Unicode'
+      - '.github/workflows/book.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: book-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  book:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The book of this run
+        id: switch
+        env:
+          CI_BOOK: ${{ vars.CI_BOOK }}
+        run: |
+          book=$(tools/ci_record.sh book "$CI_BOOK")
+          echo "book=$book" >> "$GITHUB_OUTPUT"
+          if [ "$book" = true ]; then
+            echo "The book: built (CI_BOOK is not false)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The book: not built (CI_BOOK is false)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: The book must be in step with the documents
+        if: steps.switch.outputs.book == 'true'
+        run: doc/book/build.sh check
+
+      - name: pandoc, LuaLaTeX and the fonts
+        if: steps.switch.outputs.book == 'true'
+        run: |
+          curl -fsSLO https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          echo "4db8bad3d9f8451a3d52171664f3c58b08af6450fbd54a28dd05f6b00b0bbb04  pandoc-3.7.0.2-1-amd64.deb" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./pandoc-3.7.0.2-1-amd64.deb \
+            texlive-luatex texlive-latex-recommended texlive-latex-extra latexmk lmodern fonts-lmodern \
+            fonts-dejavu poppler-utils
+          rm pandoc-3.7.0.2-1-amd64.deb
+
+      - name: Build the book
+        if: steps.switch.outputs.book == 'true'
+        run: |
+          doc/book/build.sh pdf
+          pdfinfo build/book/GroovyChaCha.pdf | grep -E '^(Title|Pages):' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.switch.outputs.book == 'true'
+        with:
+          name: book
+          path: build/book/GroovyChaCha.pdf

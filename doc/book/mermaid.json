@@ -1,0 +1,11 @@
+{
+  "theme": "neutral",
+  "themeVariables": {
+    "fontFamily": "DejaVu Sans, sans-serif",
+    "fontSize": "15px"
+  },
+  "flowchart": { "useMaxWidth": false, "rankSpacing": 32, "nodeSpacing": 28, "padding": 8 },
+  "sequence": { "useMaxWidth": false, "actorMargin": 24, "messageMargin": 26, "boxMargin": 6, "width": 120 },
+  "class": { "useMaxWidth": false },
+  "state": { "useMaxWidth": false }
+}

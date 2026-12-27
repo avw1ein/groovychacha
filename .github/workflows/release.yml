@@ -4,8 +4,8 @@
 # Publishes a release when a version tag such as v1.2.0 is pushed. It builds and tests the program on
 # the five targets it is released for, each on a runner of its own system and architecture, checks that
 # the files of every binary open with every other, makes a CycloneDX SBOM for each binary, attests the
-# build provenance of each binary and its SBOM, and attaches the binaries, the SBOMs and SHA256SUMS to a
-# GitHub Release. The text of the release is the section of CHANGELOG.md for the version.
+# build provenance of each binary and its SBOM, and attaches the binaries, the SBOMs, the book and
+# SHA256SUMS to a GitHub Release. The text of the release is the section of CHANGELOG.md for the version.
 #
 #   groovychacha-X.Y.Z-linux-x86_64        Linux, x86-64, a static PIE: it needs no library of the system
 #   groovychacha-X.Y.Z-linux-arm64         Linux, arm64, the same
@@ -13,14 +13,16 @@
 #                                      with the hardened runtime, not notarized
 #   groovychacha-X.Y.Z-windows-x86_64.exe  Windows 10 or later, x86-64 (MSVC, the C++ runtime is linked in); not signed
 #   groovychacha-X.Y.Z-windows-arm64.exe   Windows 10 or later, arm64, the same
+#   groovychacha-V-book.pdf                the book (doc/README.md): V is X.Y.Z for a new book, or the version of
+#                                      the earlier release whose book this release carries (CI_BOOK below)
 #
 # The attestations, and how to verify them:
 #
-#   build provenance   gh attestation verify <binary> --repo avw1ein/groovychacha
+#   build provenance   gh attestation verify <file> --repo avw1ein/groovychacha       (binaries and book)
 #   SBOM               gh attestation verify <binary> --repo avw1ein/groovychacha --predicate-type https://cyclonedx.org/bom
 #
-# Started by hand (Run workflow) it is a dry run: it builds, tests and makes the SBOMs, keeps them as
-# artifacts, and publishes and attests nothing.
+# Started by hand (Run workflow) it is a dry run: it builds, tests and makes the SBOMs and the book, keeps
+# them as artifacts, and publishes and attests nothing.
 #
 # The build workflow (build.yml) must have passed the code of the tagged commit: the job prepare looks
 # for its record (tools/ci_record.sh: the fingerprint of every file but the documents, so a commit that
@@ -31,6 +33,12 @@
 # macos of a dry run overrides it. A release with macOS needs the record build (build.yml passed with
 # its macOS jobs); a release without macOS has four binaries and four SBOMs, accepts the record build or
 # build-nomacos, and its notes say that it has no macOS binary.
+#
+# Every release carries a book. When the repository variable CI_BOOK is not false (unset: it is), the
+# job book builds a new one from the tagged commit, after checking that it is in step with the documents
+# (doc/book/build.sh check), and attest-book attests its build provenance. When CI_BOOK is false, the
+# release carries the book of the latest earlier release that has one, unchanged and under its own name,
+# after checking its attestation; a release without an earlier book stops. A dry run follows CI_BOOK too.
 
 name: release
 
@@ -63,6 +71,9 @@ jobs:
       attest: ${{ steps.targets.outputs.attest }}
       labels: ${{ steps.targets.outputs.labels }}
       count: ${{ steps.targets.outputs.count }}
+      book: ${{ steps.book.outputs.book }}
+      book_file: ${{ steps.book.outputs.file }}
+      book_from: ${{ steps.book.outputs.from }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,10 +140,48 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # A new book (CI_BOOK), or the book of the latest earlier release that has one.
+      - name: The book
+        id: book
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_BOOK: ${{ vars.CI_BOOK }}
+          version: ${{ steps.version.outputs.version }}
+        run: |
+          book=$(tools/ci_record.sh book "$CI_BOOK")
+          echo "book=$book" >> "$GITHUB_OUTPUT"
+          if [ "$book" = true ]; then
+            echo "file=groovychacha-$version-book.pdf" >> "$GITHUB_OUTPUT"
+            echo "The book: a new one, built from this commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          file="" from=""
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 \
+                         --json tagName --jq '.[].tagName'); do
+            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+            file=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+                     --jq '.assets[].name | select(test("^groovychacha-[0-9]+\\.[0-9]+\\.[0-9]+-book\\.pdf$"))' | head -n 1)
+            if [ -n "$file" ]; then from=$tag; break; fi
+          done
+          if [ -z "$file" ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "CI_BOOK is false and no earlier release has a book: release with CI_BOOK unset or true" >&2
+              exit 1
+            fi
+            echo "(dry run: CI_BOOK is false and no earlier release has a book)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The book: $file of $from, unchanged (CI_BOOK is false)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+
       - name: The changelog must describe this version
         env:
           version: ${{ steps.version.outputs.version }}
           macos: ${{ steps.targets.outputs.macos }}
+          book: ${{ steps.book.outputs.book }}
+          book_file: ${{ steps.book.outputs.file }}
+          book_from: ${{ steps.book.outputs.from }}
         run: |
           mkdir notes
           awk -v v="$version" '
@@ -160,6 +209,14 @@ jobs:
             fi
             echo "Check a download against \`SHA256SUMS\` and with"
             echo "\`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`, or build from source."
+            echo ""
+            if [ "$book" = true ]; then
+              echo "\`$book_file\` is the book: the program, the scheme, its analysis, the code and the tests in one"
+              echo "document."
+            elif [ -n "$book_file" ]; then
+              echo "\`$book_file\` is the book of release ${book_from#v}, which this release carries unchanged: the"
+              echo "program, the scheme, its analysis, the code and the tests in one document, as of that release."
+            fi
             echo ""
             echo "Full changelog: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md"
           } >> notes/notes.md
@@ -342,8 +399,99 @@ jobs:
           subject-path: dist/${{ env.FILE }}
           sbom-path: dist/${{ env.FILE }}.cdx.json
 
+  # The book: built here from the tagged commit, or the book of an earlier release (prepare names it),
+  # whose attestation is checked before it is carried on.
+  book:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read  # the attestation of an earlier book
+    env:
+      FILE: ${{ needs.prepare.outputs.book_file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.prepare.outputs.book == 'true'
+
+      - name: The book must be in step with the documents
+        if: needs.prepare.outputs.book == 'true'
+        run: doc/book/build.sh check
+
+      # pandoc of the release named here, checked against its SHA-256; LuaLaTeX and the fonts of
+      # doc/README.md. The same as in book.yml.
+      - name: pandoc, LuaLaTeX and the fonts
+        if: needs.prepare.outputs.book == 'true'
+        run: |
+          curl -fsSLO https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          echo "4db8bad3d9f8451a3d52171664f3c58b08af6450fbd54a28dd05f6b00b0bbb04  pandoc-3.7.0.2-1-amd64.deb" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./pandoc-3.7.0.2-1-amd64.deb \
+            texlive-luatex texlive-latex-recommended texlive-latex-extra latexmk lmodern fonts-lmodern \
+            fonts-dejavu poppler-utils
+          rm pandoc-3.7.0.2-1-amd64.deb
+
+      # The title of the PDF and its title page name the version of src/version.h, which prepare
+      # checked against the tag.
+      - name: Build the book
+        if: needs.prepare.outputs.book == 'true'
+        env:
+          version: ${{ needs.prepare.outputs.version }}
+        run: |
+          doc/book/build.sh pdf
+          title=$(pdfinfo build/book/GroovyChaCha.pdf | sed -n 's/^Title: *//p')
+          page=$(pdftotext -l 1 build/book/GroovyChaCha.pdf - | grep -c "^Version $version\$" || true)
+          echo "title: $title; title page names $version: $page"
+          if [ "$title" != "GroovyChaCha $version" ] || [ "$page" != 1 ]; then
+            echo "the book does not name the version $version" >&2
+            exit 1
+          fi
+          mkdir book
+          cp build/book/GroovyChaCha.pdf "book/$FILE"
+
+      - name: The book of an earlier release
+        if: needs.prepare.outputs.book != 'true' && needs.prepare.outputs.book_file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ needs.prepare.outputs.book_from }}
+        run: |
+          gh release download "$FROM" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --dir book
+          gh attestation verify "book/$FILE" --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.prepare.outputs.book_file != ''
+        with:
+          name: release-book
+          path: book
+
+  # The build provenance of a new book; the book has no SBOM. A book of an earlier release keeps the
+  # attestation of that release, which the job book checked.
+  attest-book:
+    needs: [prepare, build, interop, book]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.book == 'true'
+        with:
+          name: release-book
+          path: book
+      - name: Attest the build provenance of the book
+        if: needs.prepare.outputs.book == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        env:
+          NODE_OPTIONS: '--max-http-header-size=32768'
+        with:
+          subject-path: book/${{ needs.prepare.outputs.book_file }}
+      - name: An earlier book keeps its attestation
+        if: needs.prepare.outputs.book != 'true'
+        run: echo "The book is ${{ needs.prepare.outputs.book_file }} of ${{ needs.prepare.outputs.book_from }}, attested by that release."
+
   publish:
-    needs: [prepare, build, interop, attest]
+    needs: [prepare, build, interop, attest, book, attest-book]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -353,7 +501,7 @@ jobs:
         with:
           name: changelog-notes
           path: notes
-      # The files of every target that prepare named (five, or four without macOS).
+      # The files of every target that prepare named (five, or four without macOS), and the book.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
@@ -365,7 +513,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for file in dist/groovychacha-*; do
-            case "$file" in *.cdx.json) continue ;; esac
+            case "$file" in
+              *.cdx.json) continue ;;
+              *-book.pdf) gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"; continue ;;
+            esac
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --predicate-type https://cyclonedx.org/bom
           done
@@ -374,11 +525,13 @@ jobs:
         env:
           count: ${{ needs.prepare.outputs.count }}
           macos: ${{ needs.prepare.outputs.macos }}
+          book_file: ${{ needs.prepare.outputs.book_file }}
         run: |
           cd dist
           ls -l
           [ "$(ls groovychacha-*.cdx.json | wc -l)" = "$count" ] || { echo "expected $count SBOMs" >&2; exit 1; }
-          [ "$(ls groovychacha-* | grep -vc '\.cdx\.json$')" = "$count" ] || { echo "expected $count binaries" >&2; exit 1; }
+          [ "$(ls groovychacha-* | grep -v '\.cdx\.json$' | grep -vc -- '-book\.pdf$')" = "$count" ] || { echo "expected $count binaries" >&2; exit 1; }
+          [ "$(ls groovychacha-*-book.pdf | wc -l)" = 1 ] && [ -f "$book_file" ] || { echo "expected the book $book_file" >&2; exit 1; }
           if [ "$macos" = true ]; then
             ls groovychacha-*-macos-universal > /dev/null || { echo "the macOS binary is missing" >&2; exit 1; }
           elif ls groovychacha-*-macos-* > /dev/null 2>&1; then

@@ -1,4 +1,4 @@
-# GroovyChaCha 1.2.3: tests and verification
+# GroovyChaCha 1.3.0: tests and verification
 
 What is tested, how, why each test is built the way it is, and what the tests cannot show. For the
 code layout see [STRUCTURE.md](STRUCTURE.md); for the cryptographic reasoning, [ANALYSIS.md](ANALYSIS.md);
@@ -8,7 +8,8 @@ cross builds under QEMU user mode, and the Windows code compiled and linked with
 [tools/check_local.sh](tools/check_local.sh) runs all of it at once. Then the GitHub workflows run it on Linux,
 macOS and Windows runners of both architectures: [build.yml](.github/workflows/build.yml) on every push of
 code to a branch, [constant-time.yml](.github/workflows/constant-time.yml) and [unicode.yml](.github/workflows/unicode.yml) when
-a push of a branch changes their files, and [release.yml](.github/workflows/release.yml), which builds the five release binaries
+a push of a branch changes their files, [book.yml](.github/workflows/book.yml), which checks that the book is in step with the
+documents and builds it ([doc/README.md](doc/README.md)), and [release.yml](.github/workflows/release.yml), which builds the five release binaries
 natively, runs the whole `ctest` on them and opens the files of each with every other before it publishes
 them (section 7 has the runners). Windows and macOS code runs only there; the macOS code is compiled there
 too, since the local machine has no macOS SDK. The *Rules* of
@@ -433,7 +434,13 @@ repository variable `CI_MACOS` is unset or anything but `false`; the input `maco
 overrides it, and the summary of the first job of a run says which it was. A run without macOS leaves the
 record `build-nomacos` or `constant-time-nomacos`, so its logs say nothing about macOS: macOS code
 (`__APPLE__`, the platform layer, the presets `universal` and `ci` on a Mac) needs a run with macOS, and so
-does a release with a macOS binary, which asks for the record of such a run. What to look at:
+does a release with a macOS binary, which asks for the record of such a run.
+
+The book (`book.yml`, and the job `book` of `release.yml`) is built when the repository variable `CI_BOOK` is
+unset or anything but `false`; a run started by hand follows it too. The summary of the run says which, and
+gives the title and the number of pages of the PDF, which the run keeps as its artifact `book`. Its build
+stops on a manuscript that is not in step with the documents, a reference without a target, a link to a
+file or a diagram without its figure; it runs no test of the program. What to look at:
 
 - **The `ok:`, `info:` and `skipped:` lines.** `ctest -V` (the presets do it) keeps them in the output, and
   `ctest --output-on-failure` shows the output of a failed test. A single test runs with
@@ -464,7 +471,7 @@ does a release with a macOS binary, which asks for the record of such a run. Wha
   residue test several times after a change near `scrub_stack` (section 3).
 - **Runner labels.** Every label is pinned, never `*-latest` for a build: `ubuntu-24.04`, `ubuntu-24.04-arm`,
   `macos-26` (arm64), `macos-15-intel`, `windows-2025-vs2026` and `windows-11-arm` for `build.yml` and
-  `constant-time.yml`, `ubuntu-24.04` for `unicode.yml`; `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
+  `constant-time.yml`, `ubuntu-24.04` for `unicode.yml` and the book; `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
   release builds (the glibc that the static binaries carry) and the same static builds in `build.yml`, with
   the same two macOS and two Windows labels; `ubuntu-latest` for the jobs that build nothing. The macOS
   runners are slow and scarce, so a run waits longer for them. The images behind a label are rebuilt weekly with newer tools; a push is what shows such a

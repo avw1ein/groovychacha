@@ -54,6 +54,7 @@ set(GROOVYCHACHA_CODESIGN_IDENTITY "-" CACHE STRING "macOS: the codesign identit
 option(GROOVYCHACHA_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC and Clang)" OFF)
 option(GROOVYCHACHA_FUZZ "Clang on Linux: add fuzz_parsers, which feeds random bytes to the code that reads the e-mail text, the container and the phrase for a minute (libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer)" OFF)
 option(GROOVYCHACHA_SIMD "Build the vector code of ChaCha20 (AVX2 on x86-64, NEON on arm64), which the program uses where the CPU can run it; OFF builds the portable ChaCha20 only" ON)
+option(GROOVYCHACHA_BOOK "Add the targets book, which builds the book GroovyChaCha.pdf from the manuscript in doc/book into book/ of the build directory (needs pandoc and LuaLaTeX), and book_check, which lists the sections of the documents that changed since the book was written (doc/README.md)" OFF)
 set(GROOVYCHACHA_REGENERATE_UNICODE "" CACHE PATH
     "Directory with the Unicode data files of the pinned version (tools/fetch_ucd.sh fills it); adds the targets regenerate_unicode and check_unicode and the test unicode_check")
 
@@ -201,6 +202,24 @@ if(GROOVYCHACHA_REGENERATE_UNICODE)
     COMMAND unicode_conformance ${UCD}/NormalizationTest.txt
     DEPENDS gen_unicode unicode_conformance
     COMMENT "Checking src/unicode_tables.h against the Unicode data"
+    VERBATIM)
+endif()
+
+# The book: GroovyChaCha.pdf, set from the manuscript in doc/book (doc/README.md). The release workflow
+# builds it for a release, so this is never part of a normal build.
+if(GROOVYCHACHA_BOOK)
+  find_program(GROOVYCHACHA_BOOK_BASH bash REQUIRED)
+  set(GROOVYCHACHA_BOOK_BUILD ${CMAKE_COMMAND} -E env BOOK_BUILD=${CMAKE_BINARY_DIR}/book
+      ${GROOVYCHACHA_BOOK_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/doc/book/build.sh)
+  add_custom_target(book
+    COMMAND ${GROOVYCHACHA_BOOK_BUILD} pdf
+    COMMENT "Building the book"
+    USES_TERMINAL
+    VERBATIM)
+  add_custom_target(book_check
+    COMMAND ${GROOVYCHACHA_BOOK_BUILD} check
+    COMMENT "Checking the book against the documents"
+    USES_TERMINAL
     VERBATIM)
 endif()
 

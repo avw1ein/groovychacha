@@ -1,0 +1,260 @@
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 Andy van Wezel
+%
+% Layout of the GroovyChaCha book. The text is in the chapter files next to this file; build.sh turns them
+% into body.tex with pandoc and filter.lua, and writes version.tex. Run with LuaLaTeX (build.sh pdf).
+\documentclass[a4paper,11pt,twoside=false,open=any,numbers=noenddot,headings=small,parskip=half-,toc=flat]{scrbook}
+
+\input{version.tex}
+
+\usepackage[a4paper,textwidth=150mm,top=27mm,bottom=31mm,headsep=8mm,footskip=12mm]{geometry}
+\usepackage[british]{babel}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+% Signs that Latin Modern Roman lacks (arrows, the circled plus, box drawing in running text) come
+% from Latin Modern Math and the DejaVu fonts.
+\directlua{luaotfload.add_fallback("bookfallback", {"Latin Modern Math:mode=node;", "DejaVu Serif:mode=node;", "DejaVu Sans:mode=node;", "DejaVu Sans Mono:mode=node;"})}
+\setmainfont{Latin Modern Roman}[RawFeature={fallback=bookfallback}]
+\setsansfont{Latin Modern Sans}[RawFeature={fallback=bookfallback}]
+\setmonofont{DejaVu Sans Mono}[Scale=0.80]
+\setmathfont{Latin Modern Math}
+\usepackage{microtype}
+\linespread{1.04}
+
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{float}
+\usepackage{pdflscape}
+\usepackage{longtable,booktabs,array,calc}
+\usepackage{footnotehyper}
+\usepackage{fvextra}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{scrlayer-scrpage}
+\usepackage[hidelinks,unicode,pdfusetitle,bookmarksnumbered,bookmarksdepth=2]{hyperref}
+\usepackage[nameinlink,noabbrev]{cleveref}
+
+% What pandoc's output expects from its template.
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\makesavenoteenv{longtable}
+\newcounter{none}
+
+% Numbering: chapter, section, subsection. The contents list chapters and sections.
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+\crefname{part}{part}{parts}
+\crefname{chapter}{chapter}{chapters}
+\crefname{appendix}{appendix}{appendices}
+\crefname{section}{section}{sections}
+\crefname{subsection}{section}{sections}
+\crefname{subsubsection}{section}{sections}
+\Crefname{subsection}{Section}{Sections}
+\Crefname{subsubsection}{Section}{Sections}
+% A list that names a section and a subsection is one list: "sections 2 and 4.2".
+\crefalias{subsection}{section}
+\crefalias{subsubsection}{section}
+
+% Running head: the chapter on the left, the page on the right.
+\clearpairofpagestyles
+\automark[chapter]{chapter}
+\ihead{\headmark}
+\ohead{\pagemark}
+\setkomafont{pageheadfoot}{\normalfont\small\itshape}
+\setkomafont{pagenumber}{\normalfont\small}
+\renewcommand*{\chapterpagestyle}{empty}
+\KOMAoptions{headsepline=0.3pt}
+\setkomafont{disposition}{\normalfont\bfseries}
+\RedeclareSectionCommand[beforeskip=0pt,afterskip=1.6\baselineskip,font=\huge]{chapter}
+\renewcommand*{\chapterformat}{\thechapter\enskip}
+\setkomafont{partnumber}{\normalfont\Large}
+\setkomafont{part}{\normalfont\Huge\bfseries}
+
+% Tables are set a size smaller, with a little air between the rows.
+\AtBeginEnvironment{longtable}{\small}
+\renewcommand{\arraystretch}{1.18}
+\setlength{\LTpre}{\medskipamount}
+\setlength{\LTpost}{\medskipamount}
+
+% A heading stays with the table that it introduces (filter.lua gives \BookKeepTable after the
+% heading and the short paragraph that may follow it). No page may break between the heading and the
+% head of the table, and when the head and the first row do not fit, longtable does not break the
+% page under the heading: the page breaks before the heading, which goes to the next page with the
+% table. A mark before the head of each table tells the output routine whether the table has begun on
+% the page that it ships: only then does that page end with the foot of the table and the next one
+% begin with its head.
+\makeatletter
+\newif\ifbook@keep
+\newcount\book@tables
+\newmarks\book@tablemark
+\newcommand*{\BookKeepTable}{\nopagebreak\global\book@keeptrue}
+\newcommand*{\book@ifbegun}{%
+  \edef\book@a{\botmarks\book@tablemark}\edef\book@b{\the\book@tables}%
+  \ifx\book@a\book@b\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi}
+\ExplSyntaxOn
+\cs_new_protected:Npn \__book_patch:Nnn #1#2#3
+  {
+    \tl_if_in:NnTF #1 {#2} { \tl_greplace_once:Nnn #1 {#2} {#3} }
+      { \PackageError{book}{longtable~has~changed:~\token_to_str:N #1~cannot~be~patched}{} }
+  }
+\__book_patch:Nnn \LT@start { \penalty \z@ \vskip \LTpre }
+  { \penalty \ifbook@keep \@M \else \z@ \fi \vskip \LTpre }
+\__book_patch:Nnn \LT@start { \penalty 9999 } { \penalty \ifbook@keep \@M \else 9999 \fi }
+\__book_patch:Nnn \LT@start { \vfil \break } { \ifbook@keep \else \vfil \break \fi }
+\__book_patch:Nnn \LT@start { \ifvoid \LT@firsthead \copy \LT@head }
+  {
+    \global \book@keepfalse
+    \global \advance \book@tables \@ne
+    \marks \book@tablemark { \the \book@tables } \nobreak
+    \ifvoid \LT@firsthead \copy \LT@head
+  }
+\ExplSyntaxOff
+\let\book@LToutput\LT@output
+\def\LT@output{%
+  \ifnum\outputpenalty<-\@Mi
+    \expandafter\book@LToutput
+  \else
+    \expandafter\book@ifbegun\expandafter\book@LToutput\expandafter\book@LTbefore
+  \fi}
+% The page breaks before the table: it goes out without the foot, and the next page gets no head.
+% It is filled with \vfil: glue that shrinks without end stops the marks of older LaTeX kernels.
+\def\book@LTbefore{%
+  \setbox\@cclv\vbox{\unvbox\@cclv\vfil}%
+  \@makecol
+  \csname @expl@@@mark@update@singlecol@structures@@\endcsname
+  \@outputpage
+  \global\vsize\@colroom}
+\makeatother
+\setlength{\tabcolsep}{4.5pt}
+\captionsetup{font=small,labelfont=bf,format=hang}
+
+% A figure with a number may take nearly a whole page.
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{2}
+\setcounter{totalnumber}{3}
+
+% Lists.
+\setlist{topsep=0.3\baselineskip,partopsep=0pt}
+\setlist[itemize]{leftmargin=1.4em}
+\setlist[enumerate]{leftmargin=1.8em}
+
+% Text that does not fit is rather set loose than into the margin.
+\emergencystretch=3em
+\tolerance=1200
+\hbadness=3000
+\vbadness=10000
+\raggedbottom
+\urlstyle{same}
+\Urlmuskip=0mu plus 2mu
+
+% Code: commands and file contents (BookCode), and the text diagrams, whose size the filter sets.
+\definecolor{bookrule}{gray}{0.62}
+\DefineVerbatimEnvironment{BookCode}{Verbatim}{fontsize=\fontsize{10pt}{12pt}\selectfont,
+  breaklines=true,breakanywhere=true,breaksymbolleft={},frame=leftline,framerule=1.2pt,framesep=3mm,
+  rulecolor=\color{bookrule},xleftmargin=2mm}
+\DefineVerbatimEnvironment{BookArt}{Verbatim}{}
+
+% A text diagram that is wider than the type area is set in this box and centred on the page.
+\newsavebox{\bookartbox}
+
+% A diagram: \BookFit measures it at its scale and, when it does not fit on the rest of the page,
+% makes it smaller, down to the share #4 of its size, if that keeps it on this page; \BookGraphic
+% sets it. #3 is the room that a caption takes. \BookKeepFrom comes before a heading that introduces
+% the diagram (filter.lua; #1 is section, subsection or subsubsection, and empty for a paragraph in
+% bold, which has no space of its own above it) and notes how full the page is, without the space
+% above the heading, which a new page drops. \BookFit then keeps the heading,
+% the short paragraph under it and the diagram on one page when they fit on this page or on the
+% next, where the diagram may be set smaller, down to the share #4 again; otherwise the page may
+% break before the diagram.
+\newlength{\bookfigheight}
+\newlength{\bookfrom}
+\newif\ifbookkeepfig
+\newcommand*{\BookKeepFrom}[1]{%
+  \par
+  \begingroup
+    \skip0=\ifcsname scr@#1@beforeskip\endcsname\csname scr@#1@beforeskip\endcsname\else 0pt\fi\relax
+    \ifdim\skip0<0pt \skip0=-\skip0 \fi
+    \global\bookfrom=\dimexpr\pagetotal+\skip0\relax
+  \endgroup
+  \global\bookkeepfigtrue}
+\newcommand{\BookFit}[4]{%
+  \par
+  \setbox0=\hbox{\adjustbox{scale=#1,max width=\linewidth,max totalheight=0.86\textheight}{\includegraphics{#2}}}%
+  \global\bookfigheight=\dimexpr\ht0+\dp0\relax
+  \dimen0=\maxdimen
+  \ifdim\pagetotal>0pt
+    \dimen0=\dimexpr\pagegoal-\pagetotal-#3-2.5\baselineskip\relax
+    \ifdim\bookfigheight>\dimen0
+      \ifdim\dimen0>#4\bookfigheight \global\bookfigheight=\dimen0 \fi
+    \fi
+  \fi
+  \ifbookkeepfig
+    \global\bookkeepfigfalse
+    \ifdim\bookfigheight>\dimen0
+      % the headings, the paragraph and the diagram on the next page
+      \dimen2=\dimexpr\pagetotal-\bookfrom\relax
+      \ifdim\dimen2<0pt \dimen2=\pagetotal \fi
+      \dimen0=\dimexpr\textheight-\dimen2-#3-\topsep-\partopsep-\parskip-0.5\baselineskip\relax
+      \ifdim\bookfigheight>\dimen0
+        \ifdim\dimen0>#4\bookfigheight \global\bookfigheight=\dimen0 \fi
+      \fi
+    \fi
+    \ifdim\bookfigheight>\dimen0 \penalty\csname @beginparpenalty\endcsname \else \nopagebreak \fi
+  \fi}
+% A diagram on a turned page under a heading takes the room that the heading leaves.
+\newlength{\bookroom}
+\newcommand*{\BookTurnedRoom}{%
+  \par
+  \global\bookroom=\dimexpr\pagegoal-\pagetotal-3\baselineskip\relax
+  \ifdim\bookroom>0.84\textheight \global\bookroom=0.84\textheight \fi}
+\newcommand{\BookGraphic}[1]{\resizebox{!}{\bookfigheight}{\includegraphics{#1}}}
+
+\hypersetup{pdftitle={GroovyChaCha \groovychachaversion},pdfauthor={Andy van Wezel},
+  pdfsubject={File encryption with ChaCha20 and keys of its own for every block: the program, the scheme, its analysis and its code}}
+
+\begin{document}
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{38mm}
+{\fontsize{44pt}{50pt}\selectfont\bfseries GroovyChaCha\par}
+\vspace{9mm}
+{\LARGE The program, the scheme and its analysis\par}
+\vspace{22mm}
+{\Large Andy van Wezel\par}
+\vfill
+{\large Version \groovychachaversion\par}
+\vspace{2mm}
+{\large \groovychachadate\par}
+\vspace{12mm}
+\end{titlepage}
+
+\thispagestyle{empty}
+\vspace*{\fill}
+{\small
+\noindent GroovyChaCha \groovychachaversion, \groovychachadate.
+
+\noindent Copyright \textcopyright{} Andy van Wezel, 2026.
+
+\noindent The program and this book are released under the MIT License, of which
+\cref{sec:licence-mit} has the text. The Unicode data that the program carries is under the Unicode
+License, in \cref{sec:licence-unicode}.
+
+\noindent The source code, the releases and the documents that this book is made from are at
+\url{https://github.com/avw1ein/groovychacha}.
+
+\noindent This is a hobby project. Nobody has reviewed the scheme, and the program comes without
+warranty of any kind (\cref{sec:rd-10}).
+
+\noindent Set with Lua\LaTeX{} in Latin Modern and DejaVu Sans Mono.
+\par}
+\clearpage
+
+\tableofcontents
+
+\input{body.tex}
+
+\end{document}

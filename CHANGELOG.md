@@ -11,6 +11,8 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
 **Format GroovyChaCha 1.3.0 is added**, and encryption writes it when nothing asks. Formats 1.2.0 and 1.0.0
 are unchanged and still read and written (`format=1.2.0`, `format=1.0.0`). Releases 1.0.0 to 1.2.3 cannot
 read files of format 1.3.0: error 13, and error 8 for an e-mail message. Format 1.3.0 takes a key file of
@@ -48,6 +50,20 @@ eight keys; never give one to a release before 1.3.0, which reads its first four
   implementation; the round trips, the block tests (with a changed salt, nonce and tag), the residue scan,
   the constant-time checks, the fuzzer, whose first byte chooses among the three formats, and the interop
   between the builds (thirteen cases, three more of them made with `format=1.2.0`), in every format.
+- **The book.** Everything that the documents say, as one PDF that stands alone and reads from start to
+  end: the program, the scheme, its analysis, the code and the tests. Its text is a manuscript of its own in
+  `doc/book`, a chapter to a file, set with pandoc and LuaLaTeX by `doc/book/build.sh`; with
+  `-DGROOVYCHACHA_BOOK=ON` the targets `book` and `book_check` run it. `doc/book/build.sh check` lists the
+  sections of the documents that changed since they were carried into the book. `doc/README.md` describes
+  the manuscript and its build.
+- **Every release carries the book.** With the repository variable `CI_BOOK` unset or `true`, the release
+  workflow checks that the book is in step with the documents, builds it from the tagged commit and attaches
+  it as `groovychacha-X.Y.Z-book.pdf`, with its SHA-256 in `SHA256SUMS` and an attestation of its build
+  provenance. With `CI_BOOK` false, the release carries the book of the latest earlier release that has one,
+  unchanged, and its notes say so.
+- **The workflow `book.yml`** checks that the book is in step with the documents and builds it on a push of a
+  branch that changes the documents, the manuscript or the version, when `CI_BOOK` is not `false`; the PDF is
+  the artifact `book` of the run.
 
 ### Changed
 

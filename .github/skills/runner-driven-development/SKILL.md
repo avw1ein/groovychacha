@@ -1,31 +1,32 @@
 ---
 name: runner-driven-development
-description: Push to GitHub and start, watch and read runs of the GroovyChaCha workflows (build, constant-time, unicode, release) on their Linux, macOS and Windows runners (x86-64 and arm64). Use before any git push, any tag, any run of a workflow in .github/workflows (a push that starts build.yml, a release dry run or a release), when editing a workflow, when macOS or Windows code has to be verified, or when a run fails. Gives the split between the model that writes the code and the runner monitor (a subagent on a small model such as Claude Haiku that alone pushes, starts and watches runs and reports the result), the cost rules, the brief, the rules and commands of the monitor, and which documents to update.
+description: Push to GitHub and start, watch and read runs of the GroovyChaCha workflows (build, constant-time, unicode, book, release) on their Linux, macOS and Windows runners (x86-64 and arm64). Use before any git push, any tag, any run of a workflow in .github/workflows (a push that starts build.yml, a release dry run or a release), when editing a workflow, when macOS or Windows code has to be verified, or when a run fails. Gives the split between the model that writes the code and the runner monitor (a subagent on a small model such as Claude Haiku that alone pushes, starts and watches runs and reports the result), the cost rules, the brief, the rules and commands of the monitor, and which documents to update.
 ---
 
 # Working with the runners
 
-GroovyChaCha has four workflows, on Linux, macOS and Windows runners of both architectures, with pinned labels:
+GroovyChaCha has five workflows, on Linux, macOS and Windows runners of both architectures, with pinned labels:
 
 | Workflow | Starts on | Jobs | Runners |
 |---|---|---|---|
 | [build.yml](../../workflows/build.yml) | a push of a branch that changes more than documents; by hand | 21: gate, Linux gcc and clang, arm64, static (2, on Ubuntu 22.04 as in the release), portable ChaCha20, sanitizers, macOS universal (arm64 and Intel), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds), record; without macOS (`CI_MACOS`) 17, interop 5 x 5 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 | [constant-time.yml](../../workflows/constant-time.yml) | a push of a branch that changes the code it checks; by hand | 21: gate, Valgrind (2 architectures x 2 compilers x 3 levels, Linux), timing (6), sanitizers on macOS arm64, record; without macOS 18 | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 | [unicode.yml](../../workflows/unicode.yml) | a push of a branch that changes the text code or its tables; by hand | 1 | `ubuntu-24.04` |
-| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | prepare, build (5), interop (6: the universal macOS binary on both Macs), attest (5), publish; without macOS 4, 4 and 4 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [book.yml](../../workflows/book.yml) | a push of a branch that changes a document, `doc/`, `src/version.h` or the licences; by hand | 1: the check that the book is in step and its build, or nothing when `CI_BOOK` is `false` | `ubuntu-24.04` |
+| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | prepare, build (5), interop (6: the universal macOS binary on both Macs), book, attest (5), attest-book, publish; without macOS 4, 4 and 4 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `ubuntu-24.04`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 
 What starts what:
 
 | Push | Runs |
 |---|---|
-| documents only (`*.md`, `.github/skills/`, `.claude/`, `LICENSE`) | nothing |
-| code on a branch | `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files |
+| documents only (`*.md`, `doc/`, `.github/skills/`, `.claude/`, `LICENSE`) | `book.yml` when it changes a document, `doc/` or the licences; otherwise nothing |
+| code on a branch | `build.yml`, and `constant-time.yml` and `unicode.yml` when it changes their files, and `book.yml` when it changes a document or `src/version.h` |
 | a merge into `main` of a branch that passed | the job gate of `build.yml` and `constant-time.yml`, which skips the rest (the code passed before); `unicode.yml` when the merge changes its files |
 | a tag `vX.Y.Z` | `release.yml` only, which publishes only code that `build.yml` passed |
 
 The skip is the record of `tools/ci_record.sh`: a run of `build.yml` or `constant-time.yml` whose jobs all
 pass leaves an artifact `ci-pass-<workflow>-<fingerprint>` (kept 90 days), the fingerprint being the
-SHA-256 of every file of the commit but the documents (`src/version.h` and the workflows included). The job
+SHA-256 of every file of the commit but the documents and `doc/` (`src/version.h` and the workflows included). The job
 gate of a later run looks for it; a run started by hand runs everything. So code goes to a branch first
 and is merged when it passed; a commit made on `main` is code that no run has passed, and costs a whole run.
 
@@ -40,6 +41,16 @@ only the record of a run with macOS. Before every hand-off of a push or a tag, a
 without macOS?": code that touches macOS (`__APPLE__`, the platform layer, the presets `universal` and
 `ci` on a Mac, the macOS parts of the workflows) goes with macOS, and so does a release that is to have a
 macOS binary. The brief carries the answer, and the monitor sets the variable before it pushes.
+
+**With or without a new book.** The repository variable `CI_BOOK` switches the book: in `book.yml` its
+check and build (without a new book the run does nothing), in `release.yml` whether the release builds a
+new book from the tagged commit or carries the book of the latest earlier release that has one, unchanged
+(a release without an earlier book then stops). Unset or anything but `false`: a new book. There is no
+input that overrides it: a run started by hand follows the variable too. Before every hand-off of a push
+that changes a document, `doc/` or `src/version.h`, and of a tag, ask the owner "with or without a new
+book?" together with the question about macOS. The brief carries the answer, and the monitor sets the
+variable before it pushes. The skill update-book ([../update-book/SKILL.md](../update-book/SKILL.md)) has
+the book itself.
 
 macOS code runs and compiles only on the macOS runners: the local machine has no macOS SDK. Windows code
 runs only on the Windows runners; on the local machine the preset `mingw-x86_64` compiles and links it, and
@@ -77,7 +88,7 @@ GitHub Copilot reads and Claude Code imports through `CLAUDE.md`, has the same r
 - Code goes to a branch, and to `main` by a merge after the branch passed: `git push origin <branch>:main`
   (a fast-forward; refused when `main` has moved, and then the branch takes `main` in and runs again). The
   push of `main` then finds the record of the branch run and skips the jobs. Documents may go to `main`
-  directly: they start nothing.
+  directly: they start nothing but `book.yml`, one Linux job.
 - One push for one batch. Every push of code costs the 21 jobs of `build.yml`, four of them on macOS and
   six on Windows, and up to 21 more of `constant-time.yml`, three of them on macOS: the local check list
   (`tools/check_local.sh`) passes first, and code, tests and documents go in the same push. A second push
@@ -128,7 +139,9 @@ Do: <push <branch> | push <branch>, and when its runs passed merge it (git push 
      release>.
 macOS: <yes | no>. Before the first push, set the variable: gh variable set CI_MACOS --body <true | false>
      --repo avw1ein/groovychacha, and check it with gh variable get CI_MACOS --repo avw1ein/groovychacha.
-Expect these workflows for the commit: <build | build, constant-time, unicode | release (dry run) | release>.
+Book: <yes | no>. Before the first push, set the variable: gh variable set CI_BOOK --body <true | false>
+     --repo avw1ein/groovychacha, and check it with gh variable get CI_BOOK --repo avw1ein/groovychacha.
+Expect these workflows for the commit: <build | build, constant-time, unicode, book | book | release (dry run) | release>.
 Watch them with the loop of rule 3: ref <branch | main | vX.Y.Z>, event <push | workflow_dispatch>, want <n>.
 Attempts of the whole run: <1 | 2>.
 In the logs, report every line that matches: FAIL|error|skipped:|info:<|more patterns>.
@@ -137,8 +150,9 @@ Time budget: <60> minutes from now. Follow the rules of the monitor. Change no f
 
 ### The rules of the monitor
 
-1. Change no file, make no commit, create no tag, and push only what the brief names. Set `CI_MACOS` only
-   to the value of the brief, before the push, and not while a run of the brief is queued or running. A workflow is
+1. Change no file, make no commit, create no tag, and push only what the brief names. Set `CI_MACOS` and
+   `CI_BOOK` only to the values of the brief, before the push, and not while a run of the brief is queued
+   or running. A workflow is
    started by hand only when the brief asks for it (`gh workflow run release.yml --ref <branch>` for the
    dry run); the runs that a push starts are not started again by hand.
    A tag is pushed only in a release, when the brief names the tag and says that the owner has given
@@ -183,6 +197,8 @@ gh workflow run release.yml --ref main                 # the dry run, only when 
 gh workflow run release.yml --ref main -f macos=false  # the same without macOS, when the brief says macOS: no
 gh variable set CI_MACOS --body false --repo avw1ein/groovychacha   # macOS: no (true for yes), before the push
 gh variable get CI_MACOS --repo avw1ein/groovychacha
+gh variable set CI_BOOK --body false --repo avw1ein/groovychacha    # Book: no (true for yes), before the push
+gh variable get CI_BOOK --repo avw1ein/groovychacha
 sha=$(git rev-parse HEAD)
 gh run list --commit "$sha" --limit 20 --json databaseId,workflowName,event,status \
   --jq '.[] | "\(.databaseId) \(.workflowName) \(.event) \(.status)"'""
@@ -231,7 +247,7 @@ gh api repos/avw1ein/groovychacha/actions/runs/<id>/attempts/<n> --jq .conclusio
 gh api repos/avw1ein/groovychacha/actions/jobs/<jobid>/logs --allow-escape-sequences | tr -d '\033' \
   | grep -E "FAIL|error|skipped:|info:" | sed 's/^[0-9T:.-]*Z //' | sort | uniq -c
 gh run view <id> --log-failed | tail -n 60
-gh run download <id> --dir <directory outside the working tree>               # the artifacts of a dry run
+gh run download <id> --dir <directory outside the working tree>               # the artifacts of a dry run or of book.yml
 ```
 
 ## Changes to the workflows
@@ -240,7 +256,7 @@ gh run download <id> --dir <directory outside the working tree>               # 
 - The labels are pinned, never `*-latest` for a build: `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
   release builds and the same builds in `build.yml` (the static binaries carry the glibc of Ubuntu 22.04),
   `ubuntu-24.04` and `ubuntu-24.04-arm` for the other Linux jobs of `build.yml`, `constant-time.yml` and
-  `unicode.yml`, `macos-26` (arm64) and `macos-15-intel` for macOS (never `macos-latest`),
+  `unicode.yml`, `ubuntu-24.04` for the book (`book.yml` and the job book of `release.yml`), `macos-26` (arm64) and `macos-15-intel` for macOS (never `macos-latest`),
   `windows-2025-vs2026` and `windows-11-arm` for Windows, `ubuntu-latest` for the jobs that build nothing
   (gate, record, and those of `release.yml`).
 - The Linux builds are those of the local check list (the presets, Ninja, `ctest --parallel`); the macOS
@@ -255,6 +271,9 @@ gh run download <id> --dir <directory outside the working tree>               # 
   counts a skipped macOS job as passed only when that output is `false`. The runner lists that depend on
   macOS (interop, timing, the release targets) are made by the gate as JSON. The paths-ignore of `build.yml` and the documents of
   `tools/ci_record.sh` are the same list.
+- The book is built with the same commands in `book.yml` and in the job book of `release.yml` (pandoc of a
+  pinned release, checked against its SHA-256; the packages of [doc/README.md](../../../doc/README.md)); a
+  change to one is made in both.
 - A change to `release.yml` is tried with its dry run before the next tag; a change to the others with the
   run that their next push starts.
 
@@ -266,3 +285,5 @@ gh run download <id> --dir <directory outside the working tree>               # 
 - TESTING.md sections 1 and 7 when what runs on the runners or what they skip changes, and the table at the
   head of this skill.
 - CHANGELOG.md: under `[Unreleased]`, when a release carries other files.
+- [doc/README.md](../../../doc/README.md) and the skill update-book when what the workflows do with the
+  book changes.

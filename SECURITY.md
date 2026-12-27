@@ -12,9 +12,8 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 ## What is supported
 
-Release 1.2.3 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. `main` reads and writes three file
-formats, 1.3.0, 1.2.0 and 1.0.0, and writes format 1.3.0 when nothing asks; release 1.2.3 reads and writes formats 1.2.0
-and 1.0.0, and writes format 1.2.0 when nothing asks. Format 1.3.0 is three ChaCha20 streams on 512-bit blocks with three
+Release 1.3.0 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. Both read and write three file
+formats, 1.3.0, 1.2.0 and 1.0.0, and write format 1.3.0 when nothing asks. Format 1.3.0 is three ChaCha20 streams on 512-bit blocks with three
 256-bit keys per block, HMAC-SHA-512 and a 512-bit key. Formats 1.2.0 and 1.0.0 are one ChaCha20 layer on 256-bit blocks
 with a 256-bit tweak per block as its key, HMAC-SHA-256 and a 256-bit key; in format 1.2.0 the tweak of a block is also
 made from the salt of the file. No format changes: a change to the bytes of a file or to their meaning is a format with a
@@ -216,6 +215,12 @@ macOS has none, and its notes say so), `groovychacha-X.Y.Z-windows-x86_64.exe` a
 not signed with a key of their own, the Windows binaries carry no Authenticode signature and the macOS
 binary is signed ad hoc and not notarized, so SmartScreen and Gatekeeper may warn about a downloaded copy; the attestations are what ties them to the tagged commit and
 the workflow that built them.
+
+Every release from 1.3.0 on also carries the book, `groovychacha-V-book.pdf`. It is in `SHA256SUMS` as well and has one
+attestation, its build provenance:
+`gh attestation verify groovychacha-V-book.pdf --repo avw1ein/groovychacha`. V is the release whose workflow built
+it from the tagged commit; a release made without a new book carries the book of an earlier release,
+unchanged, with the attestation of that release, and its notes say so.
 
 ## Verifying a build
 
