@@ -1237,7 +1237,7 @@ compressions of SHA-512: 8 for the keys, 2 for the key pads of the tweak key, 2 
 | 1 MiB with a phrase through Argon2i (2 GiB, 6 passes, 4 lanes), the default | 7.69 s in all |
 | 1 MiB with a phrase through Argon2id (2 GiB, 1 pass, 4 lanes) | 1.88 s in all |
 | Peak memory of a run with a phrase | 2,102,452 KiB, 2.0 GiB |
-| `tools/check_local.sh`, all 19 builds | 529 s; the times of the builds add up to 3198 s, `arm64-static` under QEMU takes 515 s of them and the timing test 14 s |
+| `tools/check_local.sh`, all 19 builds, with the program that writes all three formats, 2026-12-27 | 583 s; the times of the builds add up to 4263 s, `arm64` under QEMU takes 561 s of them and the timing test 22 s |
 | The smallest file | 100 bytes: 36 of header, 32 of one block, 32 of tag; in format 1.3.0 204 bytes: 76 of header, 64 of one block, 64 of tag |
 | 16 MiB in each format, with the program that writes all three, built and measured the same way, 2026-12-27 | format 1.3.0: 0.448 s to encrypt, 0.441 s to decrypt, about 37 MB/s; format 1.2.0: 0.391 s and 0.382 s; format 1.0.0: 0.405 s and 0.398 s. With the portable ChaCha20 code: 0.404 s and 0.397 s, 0.363 s and 0.353 s, and 0.378 s and 0.371 s. Formats 1.2.0 and 1.0.0 run at about the same speed, and format 1.3.0 takes about 10 to 15% longer |
 | 1 MiB in each format, the same program | format 1.3.0: 0.035 s to encrypt, 0.034 s to decrypt; format 1.2.0: 0.030 s and 0.031 s; format 1.0.0: 0.031 s each way. With the portable code: 0.030 s and 0.031 s, 0.029 s each way, and 0.031 s and 0.028 s |
