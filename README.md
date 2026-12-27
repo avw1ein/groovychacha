@@ -227,7 +227,7 @@ What you pay:
 
 - **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by AI models, its latest update with Claude Opus 5.5. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7). For format 1.3.0 the bound of section 3.4 of the analysis reaches about 2^512 evaluations of HMAC-SHA-512 but only about 2^257 calls of ChaCha20: the second figure counts an event of the proof, not an attack, and the best attack known is the key search of 2^512.
 
-If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20, the three streams of format 1.3.0 and the key derivation are GroovyChaCha's own.
+If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20, the three streams of format 1.3.0 and the key derivation are GroovyChaCha's own. [ANALYSIS.md](ANALYSIS.md), section 11.1, puts the attacks on ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, data and memory.
 
 ### 2.2 Where the strength comes from
 

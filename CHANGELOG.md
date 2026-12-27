@@ -73,9 +73,13 @@ eight keys; never give one to a release before 1.3.0, which reads its first four
   bound in section 3.4 (it reaches 1 at about 2^512 evaluations of HMAC-SHA-512, and its term of the
   permutation of ChaCha20 at about 2^257.3 calls, an event of the derivation and not an attack), the choice
   of HMAC-SHA-512 in section 5.7, the three streams in section 7.7, and the speed.
-- **tools/bound_figures.py** checks the figures of section 3.4, and **tools/toy_format.py** runs three
-  streams at toy sizes: the keys that fit a block with one, two and three streams, and the distance of a
-  block from uniform.
+- **ANALYSIS.md, section 11.1**: the attacks on ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0,
+  each with its work, data and memory, XChaCha20-Poly1305 as a key for every file, and the bound for many
+  users of Degabriele, Govinden, Günther and Paterson beside those of sections 3.3 and 3.4. README.md and
+  SECURITY.md point to it.
+- **tools/bound_figures.py** checks the figures of sections 3.4 and 11.1, and **tools/toy_format.py** runs
+  three streams at toy sizes: the keys that fit a block with one, two and three streams, and the distance of
+  a block from uniform.
 - **The skill make-release** adds a format with a key file of its own size, and its recipe of the fixtures is
   the one that made `test/format-1.3.0/`.
 

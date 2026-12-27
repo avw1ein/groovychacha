@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# The figures of the bounds (ANALYSIS.md, sections 2.1 and 3.1 to 3.4, and the sections that quote them).
+# The figures of the bounds (ANALYSIS.md, sections 2.1, 3.1 to 3.4 and 11.1, and the sections that quote them).
 # This script recomputes with exact arithmetic every number that the text gives for the bounds, and checks
 # the counts that section 3.3 takes from a union bound against their exact distribution:
 #
@@ -27,7 +27,12 @@
 #      foreign file, the share of a pair of files with one salt and the term of a salt and three nonces drawn
 #      twice, the count of the blocks whose three states the calls of pi and its inverse reach, checked on
 #      random cases against D p^3/16, the compressions of SHA-512, the figures of the generic attacks on
-#      HMAC-SHA-512 and the length of a phrase of 512 bits.
+#      HMAC-SHA-512 and the length of a phrase of 512 bits;
+#   6. ChaCha20-Poly1305 beside the formats (section 11.1): random nonces of 96 bits, and of 128 and 192 bits
+#      for XChaCha20-Poly1305, drawn twice among 2^32 files, the even chance of a nonce of 96 bits drawn twice,
+#      the limits P_MAX and C_MAX of RFC 8439, the probability n/2^102 of a forged file for the longest file
+#      and for 1 MiB, and the levels at which the term p (d + 512)/2^256 and the term of the blocks of the
+#      bound for many users of Degabriele et al. reach 1.
 #
 # It needs Python 3 and nothing else, takes no argument and a few seconds, and exits with 1 if a figure
 # is not what the analysis says.
@@ -396,5 +401,30 @@ lengths = [math.ceil(512 / math.log2(n)) for n in (95, 62, 16, 7776)]
 check(lengths == [78, 86, 128, 40] and math.ceil(512 / 1.5) == 342,
       "512 bits take 78 printable characters, 86 letters and digits, 128 hexadecimal digits, 40 Diceware words, or 342 to "
       "512 characters of English text")
+
+print("6. ChaCha20-Poly1305 beside the formats (section 11.1)")
+q = 2**32
+for bits, expected in ((96, -33), (128, -65), (192, -129)):
+    term = Fraction(q * (q - 1), 2 * 2**bits)
+    check(round(lg(term)) == expected,
+          f"2^32 files with random values of {bits} bits: q(q-1)/2^{bits + 1} = 2^{lg(term):.2f}")
+half = math.sqrt(2 * math.log(2) * 2**96)
+check(round(math.log2(half), 1) == 48.2,
+      f"a random nonce of 96 bits drawn twice is an even chance near 2^{math.log2(half):.2f} files")
+pmax = (2**32 - 1) * 64
+check(pmax == 274877906880 and pmax + 16 == 274877906896,
+      "RFC 8439: P_MAX = (2^32 - 1) 64 = 274,877,906,880 bytes, C_MAX = P_MAX + 16 = 274,877,906,896")
+n_long = -(-(36 + pmax) // 16) + 1  # a header of 36 bytes, the blocks and the 16 bytes of the lengths
+n_mib = 2**20 // 16
+check(round(lg(n_long)) == 34 and round(lg(Fraction(n_long, 2**102))) == -68 and lg(Fraction(n_mib, 2**102)) == -86,
+      f"a forged file of 16n bytes passes with n/2^102: n = 2^{lg(n_long):.6f} for the longest file, "
+      f"2^{lg(Fraction(n_long, 2**102)):.2f}; n = 2^16 for 1 MiB, 2^-86")
+levels = [256 - lg(d + 512) for d in range(1, 11)]
+wide = 256 - lg(2**32 + 512)
+at_delta = 256 - lg(dl64 + 512)  # d as delta of section 3.3 for 2^64 files in all
+check(all(round(x, 1) == 247.0 for x in levels) and round(wide, 1) == 224.0 and round(at_delta, 1) == 247.0,
+      f"p (d + 512)/2^256 reaches 1 at 2^{levels[0]:.3f} calls for d = 1, 2^{levels[-1]:.3f} for d = 10, "
+      f"2^{at_delta:.3f} for d = delta = {float(dl64):.2f} of 2^64 files and 2^{wide:.3f} for d = 2^32")
+check(lg(2**513) / 2 == 256.5, "(sigma_e + q_e)^2/2^513 reaches 1 at sigma_e + q_e = 2^256.5")
 
 sys.exit(1 if failed else 0)

@@ -70,7 +70,8 @@ with a fixed salt or nonce, is outside what is described here.
 
 If you need a reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library.
 GroovyChaCha has ChaCha20 at its core, and that does not make it one: the construction around
-ChaCha20 is GroovyChaCha's own.
+ChaCha20 is GroovyChaCha's own. [ANALYSIS.md](ANALYSIS.md), section 11.1, puts the attacks on
+ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, data and memory.
 
 ## What it does not protect against
 
