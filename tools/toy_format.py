@@ -62,12 +62,25 @@
 #      call of pi counts 1 + w for a block, w being the keys at which the attacker's evaluations give
 #      the key of the call. An attacker that puts the values of a few guesses to pi with the nonce of
 #      every file gains the factor 2 over one that calls pi under keys of its own.
+#   7. Format 1.3.0 (sections 3.4 and 7.7). The keys that fit a block: with random functions from keys of
+#      k bits to blocks of 2k bits, the ratio of three keys of 256 bits to a block of 512, one stream leaves
+#      a wrong block a fitting key with 2^-k, two streams leave about one pair for every value, which a
+#      meet-in-the-middle finds, and three streams about 2^k triples, the count over all of them showing
+#      about sqrt(2/pi)/2 2^(-k/2) per block. Step 4b of section 3.4: a block is the XOR of the block
+#      function at three states, each with a key of its own and a nonce of its own, and world 4a with pi
+#      drawn value by value runs alike with world 4 unless the attacker reaches the three states of a block
+#      (it calls pi at each of them, or at two of them and the inverse of pi at the value that gives the
+#      block at the third), two streams of blocks have one state, or the inverse of pi answers with the state
+#      of a block. Without the event of the three states the list leaves runs unexplained, and the inverse
+#      reaches the last state of a block in runs that differ for no other reason. An attacker that calls pi
+#      at every key of the three streams of a block has that event in every run, and gains no more than the
+#      count over the triples.
 #
 # Parts 1 to 3 show that the lists of events are complete at these sizes; what the events cost is the
-# count of the derivation, which they set beside their frequencies for this attacker; part 6 does the
-# same for files of format 1.0.0. Parts 5 and 6 show what their attacks reach, not that no attack reaches
-# more. The script needs Python 3 and nothing else, takes no argument and about 18 seconds, and exits
-# with 1 if a check fails. The runs have fixed seeds.
+# count of the derivation, which they set beside their frequencies for this attacker; parts 6 and 7 do
+# the same for files of format 1.0.0 and of format 1.3.0. Parts 5 to 7 show what their attacks reach, not
+# that no attack reaches more. The script needs Python 3 and nothing else, takes no argument and about
+# 20 seconds, and exits with 1 if a check fails. The runs have fixed seeds.
 #
 #   tools/toy_format.py
 
@@ -980,5 +993,341 @@ check(adv_R > adv_0 + 3 * (sd_R + sd_0) and adv_R > 1.6 * adv_0 and adv_R <= om 
       f"{adv_R:.4f}, {adv_R / adv_0:.2f} times the other; the bound counts omega delta p/2^k = "
       f"{om * dl * p_R / 2**k:.4f} (omega = {om:.3f}, delta = {dl:.3f}): the factor 2 of omega is gained by an attack"
       f", with {g} evaluations of R")
+
+
+print("7. Format 1.3.0: three streams")
+
+
+def xor_counts(hists, size):
+    """The number of ways to make every value as the XOR of one value of each histogram."""
+    total = hists[0]
+    for h in hists[1:]:
+        new = [0] * size
+        for y, ny in enumerate(h):
+            if ny:
+                for x, nx in enumerate(total):
+                    if nx:
+                        new[x ^ y] += nx * ny
+        total = new
+    return total
+
+
+def spread(counts, keys):
+    """The statistical distance between the value of a block under uniform keys and a uniform value."""
+    size = len(counts)
+    return sum(abs(n / keys - 1 / size) for n in counts) / 2
+
+
+k, trials = 6, 8  # keys of 6 bits, blocks of 12: the ratio of 256 to 512
+size, ideal_sd = 1 << (2 * k), math.sqrt(2 / math.pi) / 2 * 2 ** (-k / 2)
+one, empty, fit, var, sds = [], [], [], [], []
+for seed in range(trials):
+    F = [[H(seed, "F", st, key) % size for key in range(1 << k)] for st in range(3)]
+    hist = [[0] * size for _ in range(3)]
+    for st in range(3):
+        for y in F[st]:
+            hist[st][y] += 1
+    one.append(sum(1 for n in hist[0] if n) / size)
+    pairs = xor_counts(hist[:2], size)
+    empty.append(sum(1 for n in pairs if n == 0) / size)
+    # the pairs that a meet-in-the-middle finds for a known block, on average over the pairs of keys
+    fit.append(sum(n * n for n in pairs) / (1 << (2 * k)))
+    triples = xor_counts(hist, size)
+    mean = (1 << (3 * k)) / size
+    var.append(sum((n - mean) ** 2 for n in triples) / size / mean)
+    sds.append(spread(triples, 1 << (3 * k)))
+    if min(triples) == 0:
+        check(False, f"seed {seed}: a value with no triple")
+check(max(one) <= 2**-k, f"one stream, keys of {k} bits on blocks of {2 * k}: a key fits at most {max(one):.5f} of the "
+                         f"values, 2^-k = {2**-k:.5f}: a wrong guess of a block is refuted")
+check(abs(sum(empty) / trials - 1 / math.e) < 0.02 and 1.9 < sum(fit) / trials < 2.1,
+      f"two streams: no pair fits {sum(empty) / trials:.4f} of the values (1/e = {1 / math.e:.4f}); a meet-in-the-middle "
+      f"on a known block finds {sum(fit) / trials:.2f} pairs on average, the right one among them")
+check(0.85 < sum(var) / trials < 1.15 and abs(sum(sds) / trials - ideal_sd) < 0.1 * ideal_sd,
+      f"three streams: every value has triples, 2^k = {1 << k} on average, with a variance of {sum(var) / trials:.3f} "
+      f"times the mean; the count over all of them shows {sum(sds) / trials:.4f} per block, sqrt(2/pi)/2 2^(-k/2) = "
+      f"{ideal_sd:.4f}")
+
+
+class World130:
+    """Step 4b of format 1.3.0 (section 3.4). A state of a + k + c + v bits; the block function adds the state
+    to pi of it field by field, and a block is the XOR of the block function at the three states of the block,
+    which have keys of their own and the nonces of the file, three that differ. The keys are uniform, as in
+    world 4a: keys A and B of block l are the halves of theta at the instance (key file, salt, nonces), the
+    word AB and l; key C is the half of theta at the instance, the word C and l // 2 that the parity of l
+    chooses. The kind says which world:
+         w4lazy  world 4a with pi drawn value by value, coupled with world 4: a block takes the value z of
+                 world 4, and pi gets a value at a state of a block only when the attacker reaches it: the
+                 value of world 4 while another state of the block has none, and for the last of the three
+                 the value that gives z, which the inverse of pi answers with that state
+         w4      world 4: blocks and tags uniform, and pi for the attacker from a permutation that the
+                 files do not use"""
+
+    def __init__(self, kind, seed, k, a, c, v, s, u):
+        self.kind, self.seed, self.u = kind, seed, u
+        self.k, self.a, self.c, self.v = k, a, c, v
+        self.vk, self.vc, self.vv, self.vs = 1 << k, 1 << c, 1 << v, 1 << s
+        self.bits = a + k + c + v
+        self.vb = 1 << self.bits
+        self.widths = (a, k, c, v)
+        self.const = EXPA >> (32 - a)
+        self.made, self.trace, self.a_pi = [], [], []
+        self.fwd, self.bwd, self.mu_lazy = {}, {}, {}
+        self.pending = defaultdict(list)  # a state of a block at which pi has no value yet -> the blocks
+        self.open = {}  # a block -> its states without a value, and what their block functions must give
+
+    def state(self, key, ctr, nonce):
+        return (((self.const << self.k | key) << self.c | ctr) << self.v) | nonce
+
+    def split(self, x):
+        out = []
+        for wd in reversed(self.widths):
+            out.append(x % (1 << wd))
+            x >>= wd
+        return out[::-1]
+
+    def join(self, f):
+        x = 0
+        for val, wd in zip(f, self.widths):
+            x = x << wd | val
+        return x
+
+    def zof(self, x, y):
+        return self.join([(p + q) % (1 << wd) for p, q, wd in zip(self.split(y), self.split(x), self.widths)])
+
+    def yof(self, x, z):
+        return self.join([(p - q) % (1 << wd) for p, q, wd in zip(self.split(z), self.split(x), self.widths)])
+
+    def keys(self, inst, l):
+        ab = H(self.seed, "theta130", inst, "AB", l) % (1 << 2 * self.k)
+        cc = H(self.seed, "theta130", inst, "C", l // 2) % (1 << 2 * self.k)
+        return ab >> self.k, ab % self.vk, cc >> self.k if l % 2 == 0 else cc % self.vk
+
+    def draw(self, forward, x):
+        """pi or its inverse at x as world 4 draws it for the attacker, value by value from the seed."""
+        back = self.bwd if forward else self.fwd
+        val, attempt = H(self.seed, "pa", forward, x) % self.vb, 0
+        while val in back:
+            attempt += 1
+            val = H(self.seed, "pa", forward, x, attempt) % self.vb
+        return val
+
+    def seal(self, j, message):
+        i = len(self.made)
+        s = 1 + H(self.seed, "salt", i) % (self.vs - 1)
+        nonces = tuple(random.Random(H(self.seed, "nonces", i)).sample(range(1, self.vv), 3))
+        inst = (j, s) + nonces
+        blocks, states, zs = [], [], []
+        for l, m in enumerate(message):
+            xs = [self.state(T, l % self.vc, nu) for T, nu in zip(self.keys(inst, l), nonces)]
+            z = H(self.seed, "z", i, l) % self.vb
+            if self.kind == "w4lazy":
+                rest = z
+                for x in xs:
+                    if x in self.fwd:
+                        rest ^= self.zof(x, self.fwd[x])
+                free = [x for x in xs if x not in self.fwd]
+                if free:
+                    self.open[(i, l)] = [free, rest]
+                    for x in free:
+                        self.pending[x].append((i, l))
+                else:  # pi has values at all three states: they give the block
+                    z ^= rest
+            blocks.append(m ^ z)
+            states.append(xs)
+            zs.append(H(self.seed, "z", i, l) % self.vb)
+        body = (s, nonces, tuple(blocks))
+        tag = H(self.seed, "tag", i) % self.vk
+        if self.kind == "w4lazy":
+            tag = self.mu_lazy.setdefault((j, s, body), tag)
+        self.made.append({"i": i, "j": j, "inst": inst, "states": states, "zs": zs, "nonces": nonces})
+        self.trace.append(("seal", j, body, tag))
+        return body, tag
+
+    def last(self, xs, z, values):
+        """The state of a block at which values has no value while it has values at the other two, and the value
+        that pi must have there for the block to be z."""
+        free = [x for x in xs if x not in values]
+        if len(free) != 1:
+            return None
+        rest = z
+        for x in xs:
+            if x in values:
+                rest ^= self.zof(x, values[x])
+        return free[0], self.yof(free[0], rest)
+
+    def settle(self, x, val):
+        """pi gets the value val at x, a state of blocks: what is left of each of them shrinks."""
+        for b in self.pending.pop(x, []):
+            free, rest = self.open[b]
+            free.remove(x)
+            self.open[b][1] = rest ^ self.zof(x, val)
+
+    def eval_pi(self, forward, x):
+        table = self.fwd if forward else self.bwd
+        if x in table:
+            val = table[x]
+        else:
+            val = self.draw(forward, x)
+            if self.kind == "w4lazy":
+                if forward and x in self.pending:
+                    last = [b for b in self.pending[x] if len(self.open[b][0]) == 1]
+                    if last:  # the last state of a block: its value is the one that gives z
+                        val = self.yof(x, self.open[last[0]][1])
+                        if val in self.bwd:
+                            val = self.draw(True, x)
+                    self.settle(x, val)
+                elif not forward:
+                    hit = next((b for b in self.open if len(self.open[b][0]) == 1
+                                and self.yof(self.open[b][0][0], self.open[b][1]) == x), None)
+                    if hit is not None:  # the value that gives a block at its last state: the inverse answers there
+                        val = self.open[hit][0][0]
+                    self.settle(val, x)
+            if forward:
+                self.fwd[x], self.bwd[val] = val, x
+            else:
+                self.bwd[x], self.fwd[val] = val, x
+        self.a_pi.append((forward, x, val))
+        self.trace.append(("pi", forward, x, val))
+        return val
+
+
+def attack130(w, seed, steps):
+    """The attacker of part 7: it makes files; calls pi at the three inputs of block 0 of its first file with
+    the keys in turn, and at the inputs of other blocks with keys of its own; and calls the inverse of pi at
+    values of its own."""
+    rng = random.Random(H(seed, "attacker130"))
+    files, swept = [], [0, 0, 0]
+    for _ in range(steps):
+        r = rng.random()
+        if r < 0.08 or not files:
+            message = [rng.randrange(w.vb) for _ in range(rng.randint(1, 3))]
+            files.append((w.seal(rng.randrange(w.u), message)[0], len(message)))
+        elif r < 0.5:
+            st = rng.randrange(3)
+            w.eval_pi(True, w.state(swept[st] % w.vk, 0, files[0][0][1][st]))
+            swept[st] += 1
+        elif r < 0.85:
+            body, n = files[rng.randrange(len(files))]
+            w.eval_pi(True, w.state(rng.randrange(w.vk), rng.randrange(n) % w.vc, body[1][rng.randrange(3)]))
+        else:
+            w.eval_pi(False, rng.randrange(w.vb))
+    return w
+
+
+def streams_of(w):
+    """Every stream of every block: (the file, the number of the block, the stream, its state)."""
+    return [(f, l, st, x) for f in w.made for l, xs in enumerate(f["states"]) for st, x in enumerate(xs)]
+
+
+def reach_130(w):
+    """Whether the attacker reaches the three states of a block in a run of world 4: it calls pi at each of them,
+    or at two of them and then the inverse of pi at the value that pi must have at the third for the block to
+    be the one it got. The second of the two answers is whether the inverse reaches the last state."""
+    called, made, inverse = {}, 0, False
+    for e in w.trace:
+        if e[0] == "seal":
+            made += 1
+        elif e[1]:
+            called[e[2]] = e[3]
+        elif any(w.last(xs, z, called) is not None and w.last(xs, z, called)[1] == e[2]
+                 for f in w.made[:made] for xs, z in zip(f["states"], f["zs"])):
+            inverse = True
+    return inverse or any(all(x in called for x in xs) for f in w.made for xs in f["states"]), inverse
+
+
+def events_130(w, without=()):
+    """The events of step 4b of format 1.3.0 in a run of world 4, with the states that world 4a gives the blocks."""
+    ev = set()
+    answered = {val for forward, _, val in w.a_pi if not forward}
+    if reach_130(w)[0]:
+        ev.add("the three states of a block reached")
+    st = Counter(x for _, _, _, x in streams_of(w))
+    if any(n > 1 for n in st.values()):
+        ev.add("two streams of blocks, one state")
+    if any(x in answered for x in st):
+        ev.add("pi^-1 answers with the state of a block")
+    return ev - set(without)
+
+
+def counts_130(w):
+    """The counts of the derivation: for every block the product over its three states of the keys that the
+    calls of pi try at its input, over 2^k, and for every call of the inverse the products over two of the
+    states, over 2^k for the key of the third; a pair of streams at one input, 1 for one stream of one block of
+    two files of one instance and 2^-k otherwise; and every answer of the inverse against the states of the
+    blocks, among the states at which pi has no value."""
+    c = Counter()
+    tried = defaultdict(set)
+    for forward, x, _ in w.a_pi:
+        if forward:
+            tried[x % (1 << (w.c + w.v))].add((x >> (w.c + w.v)) % w.vk)
+    inverse = sum(1 for forward, _, _ in w.a_pi if not forward)
+    for f in w.made:
+        for xs in f["states"]:
+            r = [len(tried[x % (1 << (w.c + w.v))]) / w.vk for x in xs]
+            c["the three states of a block reached"] += (math.prod(r)
+                                                        + inverse / w.vk * (r[0] * r[1] + r[0] * r[2] + r[1] * r[2]))
+    ss = streams_of(w)
+    for a in range(len(ss)):
+        for b in range(a):
+            fa, la, sa, xa = ss[a]
+            fb, lb, sb, xb = ss[b]
+            if xa % (1 << (w.c + w.v)) == xb % (1 << (w.c + w.v)):
+                same = fa["inst"] == fb["inst"] and la == lb and sa == sb
+                c["two streams of blocks, one state"] += 1 if same else 1 / w.vk
+    c["pi^-1 answers with the state of a block"] = inverse * len(ss) / (w.vb - len(w.fwd))
+    return c
+
+
+SIZES7 = (4, 2, 2, 3, 2, 2)  # k, a, c, v, s, u: keys of 4 bits on a state of 11, a counter of 2 bits, seven nonces
+STEPS7 = 80
+print(f"        step 4b: k = {SIZES7[0]}, a state of {sum(SIZES7[:4])} bits, a counter of {SIZES7[2]} bits, "
+      f"{2**SIZES7[3] - 1} nonces, three for every file, {2**SIZES7[4] - 1} salts, {SIZES7[5]} key files, "
+      f"{STEPS7} queries and calls a run, {RUNS} runs")
+runs130 = []
+for seed in seeds:
+    wa = attack130(World130("w4lazy", seed, *SIZES7), seed, STEPS7)
+    wb = attack130(World130("w4", seed, *SIZES7), seed, STEPS7)
+    runs130.append((wa.trace != wb.trace, events_130(wb), wb, wa))
+unexplained = sum(1 for differ, ev, _, _ in runs130 if differ and not ev)
+check(unexplained == 0, f"world 4a with pi drawn value by value and world 4 differ in {sum(r[0] for r in runs130)} runs, "
+                        f"all of them with an event of the list; {sum(1 for r in runs130 if not r[1])} runs without an "
+                        f"event, alike in all answers")
+frequencies(runs130, counts_130, ("the three states of a block reached", "two streams of blocks, one state",
+                                  "pi^-1 answers with the state of a block"))
+one_state = sum(1 for _, _, w, _ in runs130 if any(x in {y for fw, y, _ in w.a_pi if fw} for f in w.made
+                                                    for xs in f["states"] for x in xs))
+n_wrong = sum(1 for differ, _, w, _ in runs130 if differ and not events_130(w, ("the three states of a block reached",)))
+check(n_wrong > 0 and one_state > sum(r[0] for r in runs130),
+      f"without the event of the three states reached the list leaves {n_wrong} runs that differ unexplained; calls "
+      f"of pi meet a state of a block in {one_state} runs, more than differ")
+n_inverse = sum(1 for _, _, w, _ in runs130 if reach_130(w)[1])
+n_only = sum(1 for differ, ev, w, _ in runs130 if differ and ev == {"the three states of a block reached"}
+             and not any(all(x in {y for fw, y, _ in w.a_pi if fw} for x in xs) for f in w.made for xs in f["states"]))
+check(n_only > 0, f"the inverse of pi at the value that gives a block reaches the last of its states in {n_inverse} runs, "
+                  f"and in {n_only} of them the worlds differ with no other event")
+
+
+def all_keys(seed, k, a, c, v):
+    """The attacker calls pi at every key of the three streams of block 0 of a file and counts the triples of
+    keys that give each value of the block: the best test of a known block against a uniform one is the
+    distance between the two, which it returns."""
+    w = World130("w4", seed, k, a, c, v, 2, 1)
+    nonces = tuple(random.Random(H(seed, "nonces", 0)).sample(range(1, w.vv), 3))
+    hist = [[0] * w.vb for _ in range(3)]
+    for st, nu in enumerate(nonces):
+        for key in range(w.vk):
+            x = w.state(key, 0, nu)
+            hist[st][w.zof(x, w.eval_pi(True, x))] += 1
+    return spread(xor_counts(hist, w.vb), 1 << (3 * k)), len(w.a_pi)
+
+
+k, a, c, v = 6, 2, 1, 3  # keys of 6 bits, a state of 12
+res = [all_keys(seed, k, a, c, v) for seed in range(trials)]
+ideal_sd = math.sqrt(2 / math.pi) / 2 * 2 ** (-(3 * k - (a + k + c + v)) / 2)
+check(abs(sum(r[0] for r in res) / trials - ideal_sd) < 0.1 * ideal_sd,
+      f"pi at every key of the three streams of a block, {res[0][1]} calls, keys of {k} bits on a state of "
+      f"{a + k + c + v}: the event of the three states in every run, and the count over the triples shows "
+      f"{sum(r[0] for r in res) / trials:.4f}, sqrt(2/pi)/2 2^(-(3k - b)/2) = {ideal_sd:.4f}")
 
 sys.exit(1 if failed else 0)

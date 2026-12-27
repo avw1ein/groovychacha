@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# The figures of the bounds (ANALYSIS.md, sections 2.1 and 3.1 to 3.3, and the sections that quote them).
+# The figures of the bounds (ANALYSIS.md, sections 2.1 and 3.1 to 3.4, and the sections that quote them).
 # This script recomputes with exact arithmetic every number that the text gives for the bounds, and checks
 # the counts that section 3.3 takes from a union bound against their exact distribution:
 #
@@ -20,7 +20,14 @@
 #      with one nonce, is at most the sum of which eta and delta are made, and t of q uniform draws among
 #      N values are equal with probability at most binom(q, t) N^-(t-1). Both are checked against the
 #      exact distribution of the largest number of equal draws, for N from 3 to 1023 values and up to 128
-#      draws, so for any way in which the files are shared among the key files.
+#      draws, so for any way in which the files are shared among the key files;
+#   5. format 1.3.0 (sections 2.1, 3.4, 4, 5.7, 6, 7.7, 9 and 13): the blocks of a year, the terms of the
+#      salts, the count of section 7.7 for three streams, the factors eta, eta' and delta_3 of section 3.4
+#      and the levels at which its terms reach 1, the multicollision bound with 138!, the constants of a
+#      foreign file, the share of a pair of files with one salt and the term of a salt and three nonces drawn
+#      twice, the count of the blocks whose three states the calls of pi and its inverse reach, checked on
+#      random cases against D p^3/16, the compressions of SHA-512, the figures of the generic attacks on
+#      HMAC-SHA-512 and the length of a phrase of 512 bits.
 #
 # It needs Python 3 and nothing else, takes no argument and a few seconds, and exits with 1 if a figure
 # is not what the analysis says.
@@ -28,6 +35,7 @@
 #   tools/bound_figures.py
 
 import math
+import random
 import sys
 from fractions import Fraction
 from math import comb, factorial
@@ -35,6 +43,9 @@ from math import comb, factorial
 failed = False
 NS = 2**128 - 1  # the salts: the 128-bit values that are not all zero
 NV = 2**96 - 1  # the nonces: the 96-bit values that are not all zero
+NS3 = 2**256 - 1  # the salts of format 1.3.0
+N3 = (2**96 - 1) * (2**96 - 2) * (2**96 - 3)  # the three nonces of a file of format 1.3.0: not zero, all different
+NN3 = (2**96 - 3) ** 3  # below N3: the last term of the bound of format 1.3.0 (section 3.4)
 
 
 def check(ok, text):
@@ -265,5 +276,125 @@ check(not failed, f"{cases} cases, none above its bound")
 print(f"        closest: t equal draws {float(closest_tail[0]):.3f} of binom(q,t) N^-(t-1) where that is below 1 "
       f"({closest_tail[1]});")
 print(f"        the expected largest number {float(closest_mean[0]):.3f} of eta where eta is below u ({closest_mean[1]})")
+
+print("5. Format 1.3.0")
+rate = Fraction(16 * 2**20 * 1000, 448)  # 16 MiB encrypted in 0.448 s (section 13)
+blocks3 = rate / 64 * year
+check(round(float(rate) / 1e6) == 37 and round(float(rate / 64), -3) == 585000 and round(lg(blocks3), 1) == 44.1,
+      f"16 MiB in 0.448 s: {float(rate) / 1e6:.2f} MB/s, {float(rate / 64):.0f} blocks of 64 bytes a second, "
+      f"2^{lg(blocks3):.3f} in a year")
+for e, expected in ((32, -193), (64, -129)):
+    q = 2**e
+    term = Fraction(q * (q - 1), 2 * NS3)
+    check(round(lg(term)) == expected, f"2^{e} files: a salt drawn twice, q(q-1)/(2(2^256-1)) = 2^{lg(term):.2f}")
+half = math.sqrt(2 * math.log(2) * NS3)
+check(round(math.log2(half), 1) == 128.2, f"a salt of 256 bits drawn twice is an even chance near 2^{math.log2(half):.2f} files")
+print("        section 3.4, the bound as in section 3.1")
+check(round(256 - lg(blocks3)) == 212, f"sigma t/2^256 for the blocks of a year reaches 1 at t = 2^{256 - lg(blocks3):.2f}")
+check(round(512 - lg(2 * blocks3)) == 467,
+      f"2q t/2^512 for files of one block, the blocks of a year, reaches 1 at t = 2^{512 - lg(2 * blocks3):.2f}")
+print("        section 7.7, the keys that fit a block")
+sd = math.sqrt(2 / math.pi) / 2 * 2**-128
+check(round(math.log2(sd), 1) == -129.3 and f"{math.sqrt(2 * math.pi):.1f}" == "2.5",
+      f"N(z) of 2^256 +- 2^128: the count over all triples shows sqrt(2/pi)/2 2^-128 = 2^{math.log2(sd):.3f} per block; "
+      f"sqrt(2 pi) = {math.sqrt(2 * math.pi):.4f}")
+check(round(lg(blocks3) + math.log2(sd), 1) == -85.3,
+      f"2^-129.3 per block for the blocks of a year: 2^{lg(blocks3) + math.log2(sd):.2f}")
+t = 2**256
+check(lg(Fraction(t * t, 2**768)) == -256 and round(-256 - math.log2(math.sqrt(2 * math.pi)), 1) == -257.3,
+      "work 2^256: t^2/2^768 = 2^-256, and 2^-256 sqrt(t/2^256)/2.5 = 2^-257.3")
+print("        section 3.4, the bound as in section 3.3")
+table3 = ((32, "1 + 2^-193", "1 + 2^-30", "257.3"), (44, "1 + 2^-169", "1.02", "257.3"), (48, "1 + 2^-161", "2.0", "257.0"),
+          (64, "1 + 2^-129", "3.0", "256.8"), (80, "1 + 2^-97", "6.0", "256.5"))
+for e, eta_text, delta_text, level_text in table3:
+    v = sum(eta(2**e, None, NS3))
+    d3 = sum(eta(3 * 2**e, None, NV))
+    level = (772 - lg(d3)) / 3
+    ok = shown(v, eta_text) == eta_text and shown(d3, delta_text) == delta_text and f"{level:.1f}" == level_text
+    check(ok, f"2^{e} files in all: eta' = {shown(v, eta_text)}, delta_3 = {shown(d3, delta_text)} ({float(d3):.6f}), "
+              f"(2^772/delta_3)^(1/3) = 2^{level:.3f}")
+v = sum(eta(2**128, None, NS3))
+check(f"{float(v):.2f}" == "1.50" and round(512 - lg(v), 1) == 511.4, f"2^128 files: eta' = {float(v):.4f}, 2^512/eta' = 2^{512 - lg(v):.2f}")
+check(16 * 2**768 == 2**772 and round(772 / 3, 2) == 257.33,
+      f"p^3/(16 2^768) = p^3/2^772 reaches 1 at p = 2^{772 / 3:.3f}")
+v, rest = eta(NS3, None, NS3)
+check(factorial(57) < NS3 < factorial(58) and v + rest < Fraction(5706, 100),
+      f"below 2^256 files: eta and eta' at most {float(v + rest):.4f}, below 57.06; 57! = 2^{lg(factorial(57)):.2f}, "
+      f"58! = 2^{lg(factorial(58)):.2f}")
+m3 = 138
+union = Fraction(comb(2**512, m3), 2 ** (512 * (m3 - 1)))
+check(union <= Fraction(2**512, factorial(m3)) and lg(Fraction(2**512, factorial(m3))) < -274
+      and lg(Fraction(2**512, factorial(m3 - 1))) > -268,
+      f"binom(2^512, 138) 2^(-512*137) <= 2^512/138! = 2^{lg(Fraction(2**512, factorial(m3))):.2f}, below 2^-274 "
+      f"(137! gives 2^{lg(Fraction(2**512, factorial(m3 - 1))):.2f})")
+const3 = 137 * 137 + 137 + 2 + 2 * (v + rest)
+check(137 * 137 + 137 + 2 == 18908 and lg(const3) - 512 < -497.7,
+      f"18908 + 2 eta is at most {float(const3):.2f} = 2^{lg(const3):.4f}; per foreign file 2^{lg(const3) - 512:.3f}, below 2^-497.7")
+three3 = Fraction(comb(2**256, 3), 2**1024)
+check(lg(three3) < -258, f"q_h = 2^256: binom(q_h, 3) 2^-1024 = 2^{lg(three3):.2f}, below 2^-258; then 8 + 2 eta, about 10")
+u = 2**64
+check(abs(lg(Fraction(u * (u - 1), 2**513)) + 385) < 0.001, f"2^64 key files: u(u-1)/2^513 = 2^{lg(Fraction(u * (u - 1), 2**513)):.4f}")
+check(round(lg(N3)) == 288 and NN3 < N3 and Fraction(1, N3) + Fraction(1, 2**512) <= Fraction(1, NN3)
+      and Fraction(2, 2**512) <= Fraction(1, NN3),
+      f"three nonces: {lg(N3):.6f} bits of choice, N_3 triples. For a pair of files with one salt: one key file, one triple "
+      f"of nonces or one tweak key, 1/N_3 + 2^-512; two key files, one MAC key or one tweak key, 2 2^-512; both at most "
+      f"1/(2^96-3)^3, its share of the last term")
+for e, expected in ((32, -481), (64, -417)):
+    q = 2**e
+    term = Fraction(q * (q - 1), 2 * NS3 * NN3)
+    check(round(lg(term)) == expected, f"2^{e} files: q(q-1)/(2(2^256-1)(2^96-3)^3) = 2^{lg(term):.2f}")
+q = int(2**272.5)
+half = math.sqrt(2 * math.log(2) * NS3 * N3)
+check(abs(lg(Fraction(q * (q - 1), 2 * NS3 * NN3))) < 0.01 and round(math.log2(half), 1) == 272.2,
+      f"that term reaches 1 at 2^272.5 files; a salt and three nonces drawn twice, q(q-1)/(2(2^256-1) N_3), are an even "
+      f"chance near 2^{math.log2(half):.2f} files")
+check(3 * 2 + 15 <= 2**5 and round(512 - math.log2(21), 1) == 507.6,
+      "3 sigma p/2^511 + 15 sigma (p + 3 sigma)/2^512 is at most 21 sigma (p + 3 sigma)/2^512, below sigma (p + 3 sigma)/2^507")
+# The count of the three states of a block reached: over the blocks, the product of the calls of pi at their three
+# inputs, and for each call of the inverse the products over two of them. With D the largest number of (block,
+# stream) pairs at one input, p_f calls of pi and p_i of the inverse, it is at most D (p_f^3/27 + p_f^2 p_i/3),
+# because the three inputs of a block differ, and that is at most D p^3/16 for p = p_f + p_i: checked on random
+# cases, and with equality for D blocks on three inputs with p_f/3 calls each and p_i = p/4.
+def three_states(calls, inverse, blocks):
+    """The count, D (p_f^3/27 + p_f^2 p_i/3) and D p^3/16."""
+    D = max(sum(b.count(i) for b in blocks) for i in range(len(calls)))
+    pf = sum(calls)
+    total = sum(calls[b[0]] * calls[b[1]] * calls[b[2]]
+                + inverse * (calls[b[0]] * calls[b[1]] + calls[b[0]] * calls[b[2]] + calls[b[1]] * calls[b[2]])
+                for b in blocks)
+    return total, D * (Fraction(pf**3, 27) + Fraction(pf**2 * inverse, 3)), Fraction(D * (pf + inverse) ** 3, 16)
+
+
+rng = random.Random(130)
+worst = Fraction(0)
+for _ in range(3000):
+    n_in = rng.randint(3, 9)
+    calls = [rng.randint(0, 6) for _ in range(n_in)]
+    inverse = rng.randint(0, 10)
+    blocks = [rng.sample(range(n_in), 3) for _ in range(rng.randint(1, 12))]
+    total, middle, bound = three_states(calls, inverse, blocks)
+    if bound:
+        worst = max(worst, total / bound)
+    if not total <= middle <= bound:
+        check(False, f"blocks {blocks}, calls {calls}, {inverse} of the inverse: {total}, {middle}, {bound}")
+total, middle, bound = three_states([2, 2, 2], 2, [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [1, 0, 2]])
+check(worst <= 1 and total == middle == bound == 160,
+      f"3000 random cases of calls and blocks: the count at most D (p_f^3/27 + p_f^2 p_i/3) and D p^3/16, at most "
+      f"{float(worst):.3f} of it; five blocks on three inputs with two calls each and two of the inverse: {total}, equal "
+      f"to it")
+print("        sections 5.7, 6, 9 and 13")
+counts = [13 + 2 * n + 2 * -(-n // 2) + -(-(93 + 64 * n) // 128) for n in (1, 3)]
+check(counts == [19, 26] and 76 + 64 + 64 == 204 and -(-(76 + 64 + 17) // 128) == 2 and 2 + 1 + 1 + 2 + 2 + 1 == 9
+      and max(24 + 32 + 36, 22 + 32, 27 + 32 + 8, 26 + 32 + 8) == 92 <= 128 - 17,
+      "SHA-512 compressions of a file: 19 for one block, 26 for three; the smallest file has 204 bytes; a guess takes 9; "
+      "the messages of 92, 54, 67 and 66 bytes fit one block of 128 with its padding")
+check(round(256 + 0.5, 1) == 256.5 and round(2 * 512 / 3) == 341 and 3 * 512 // 4 == 384 and round(512 / 3) == 171
+      and round(256 - math.log2(math.sqrt(13)), 1) == 254.1 and 2**256 * 128 == 2**263 and 2**256 * 64 == 2**262,
+      "l = n = 512: sqrt 2 2^256 = 2^256.5, 2^(2l/3) = 2^341, 2^(3l/4) = 2^384, 2^(n/3) = 2^171; 13 c^2/2^512 reaches 1 at "
+      f"c = 2^{256 - math.log2(math.sqrt(13)):.2f}; 2^256 blocks of SHA-512 are 2^263 bytes, 2^256 tags 2^262 bytes")
+lengths = [math.ceil(512 / math.log2(n)) for n in (95, 62, 16, 7776)]
+check(lengths == [78, 86, 128, 40] and math.ceil(512 / 1.5) == 342,
+      "512 bits take 78 printable characters, 86 letters and digits, 128 hexadecimal digits, 40 Diceware words, or 342 to "
+      "512 characters of English text")
 
 sys.exit(1 if failed else 0)

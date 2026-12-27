@@ -2,14 +2,82 @@
 
 All notable changes to GroovyChaCha, newest first. Every release says whether the **file format**
 changed, because that decides whether files written by one release can be read by another.
-A format is named after the release that introduced it. The program reads and writes two formats,
-GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.2.0 when nothing asks; see section 1 of
-the [README](README.md).
+A format is named after the release that introduced it. The program reads and writes three formats,
+GroovyChaCha 1.3.0, GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.3.0 when nothing asks;
+see section 1 of the [README](README.md).
 
 Maintainers: add the entry for a release here before tagging it. The section of the tag's version is
 the text of the GitHub Release (the skill make-release, `.github/skills/make-release/SKILL.md`).
 
 ## [Unreleased]
+
+**Format GroovyChaCha 1.3.0 is added**, and encryption writes it when nothing asks. Formats 1.2.0 and 1.0.0
+are unchanged and still read and written (`format=1.2.0`, `format=1.0.0`). Releases 1.0.0 to 1.2.3 cannot
+read files of format 1.3.0: error 13, and error 8 for an e-mail message. Format 1.3.0 takes a key file of
+eight keys; never give one to a release before 1.3.0, which reads its first four keys and ignores the rest.
+
+### Added
+
+- **File format GroovyChaCha 1.3.0.** Its key K has 512 bits: the eight keys of a key file, or 64 bytes of
+  Argon2 output for a phrase (Argon2i or Argon2id with 2 GiB, as in the other formats). HMAC-SHA-512 under K
+  of `"GroovyChaCha 1.3.0 tweak"`, the salt of 32 bytes and the three nonces gives the tweak key, and of
+  `"GroovyChaCha 1.3.0 mac"` and `"GroovyChaCha 1.3.0 pad"` with the salt the MAC key and the mask of the
+  length byte. Every block of 64 bytes is XORed with three whole ChaCha20 keystream blocks, of three streams
+  A, B and C with nonces of their own, each under a key of its own for that block: HMAC-SHA-512 under the
+  tweak key of `"GroovyChaCha 1.3.0 block AB"`, the salt and the block number gives keys A and B of a block,
+  and of `"GroovyChaCha 1.3.0 block C"`, the salt and half the block number key C of two blocks. The header
+  has 76 bytes (`G`, `C`, 1, 0x30, the KDF bytes, the salt and the three nonces), the tag is 64 bytes of
+  HMAC-SHA-512, the padding 1 to 64 bytes, and the smallest file 204 bytes. A search for K takes 2^512
+  guesses, about 2^256 with Grover. A known block has about 2^256 triples of keys that fit it, and a
+  meet-in-the-middle that finds one costs about 2^257 block functions. The analysis takes ChaCha20 to be no
+  group, so that the XOR of three blocks under three keys is no block under one key (ANALYSIS.md, sections
+  3.4, 5.7 and 7.7).
+  Encryption runs at about 37 MB/s on one core, where formats 1.2.0 and 1.0.0 run at about 41 MB/s.
+- **SHA-512 and HMAC-SHA-512** (`src/sha512.cpp`), copied from SillyDES 5.3.7, a program of the same author,
+  and checked against the examples of FIPS 180-4 and test cases 2 and 6 of RFC 4231.
+- **`sample512.key`**, a key file of eight keys for format 1.3.0 next to `sample.key`, and like it for the
+  examples and the tests only.
+- **The word `format=1.3.0`** and the value `1.3.0` of `GROOVYCHACHA_FORMAT`.
+- **Fixtures of format 1.3.0.** `test/format-1.3.0/` holds a binary file made with `sample512.key` and three
+  e-mail texts made with phrases (the ASCII and the non-ASCII phrase with Argon2i, the ASCII phrase with
+  Argon2id), written once from the text of `hello.gcha` and never regenerated. An implementation of the
+  format that shares no code with the program (Python's `hmac` and `hashlib`, the ChaCha20 of its
+  `cryptography` library and the Argon2 of OpenSSL) opens all four.
+- **Tests of format 1.3.0.** Known answers of the keys, the keys of the blocks, ten blocks, six blocks across
+  the wrap of the counter, a phrase through Argon2i and through Argon2id and a whole container, from that
+  implementation; the round trips, the block tests (with a changed salt, nonce and tag), the residue scan,
+  the constant-time checks, the fuzzer, whose first byte chooses among the three formats, and the interop
+  between the builds (thirteen cases, three more of them made with `format=1.2.0`), in every format.
+
+### Changed
+
+- **Encryption writes format 1.3.0 when nothing asks**, with a key file of eight keys or a phrase. For
+  someone who runs release 1.2.3 or before, write `format=1.2.0` or `format=1.0.0`, with a key file of four
+  keys or a phrase.
+- **A key file must fit the format** (error 5): four keys for formats 1.2.0 and 1.0.0, eight for format
+  1.3.0. The message names the file and what the format needs, as in
+  `ERROR#5: Faulty keyfile: four.key (format 1.3.0 needs eight keys)`. After the fourth key, the next line
+  that is neither empty nor a comment decides: a key makes the file one of eight keys. A phrase opens every
+  format.
+- **Error 14** also stops `seal` when two of the three nonces of format 1.3.0 are equal.
+- **The control of the fuzzer** (`fuzz_parsers_detects_a_fault`) has ten minutes to find its fault, for a
+  busy machine; it ends at its first find, a second or two on an idle one. `fuzz_parsers` keeps its minute.
+
+### Documentation
+
+- **README.md, SECURITY.md, STRUCTURE.md, TESTING.md and VISUALIZATION.md** describe the three formats. The
+  README has the command that makes a key file of eight keys, the lengths of a phrase for 512 bits, and the
+  warning not to give a key file of eight keys to a release before 1.3.0; VISUALIZATION.md draws format
+  1.3.0 in its section 8.
+- **ANALYSIS.md** gives format 1.3.0 next to the others: the scheme, the cost of an attack, a reduction and a
+  bound in section 3.4 (it reaches 1 at about 2^512 evaluations of HMAC-SHA-512, and its term of the
+  permutation of ChaCha20 at about 2^257.3 calls, an event of the derivation and not an attack), the choice
+  of HMAC-SHA-512 in section 5.7, the three streams in section 7.7, and the speed.
+- **tools/bound_figures.py** checks the figures of section 3.4, and **tools/toy_format.py** runs three
+  streams at toy sizes: the keys that fit a block with one, two and three streams, and the distance of a
+  block from uniform.
+- **The skill make-release** adds a format with a key file of its own size, and its recipe of the fixtures is
+  the one that made `test/format-1.3.0/`.
 
 ## [1.2.3] - 2026-12-25
 
