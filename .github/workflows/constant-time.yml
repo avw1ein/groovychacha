@@ -40,7 +40,6 @@ on:
       - 'src/text.*'
       - 'src/unicode_tables.h'
       - 'test/ct_*'
-      - 'test/seal_frozen.*'
       - 'tools/ct_branches.sh'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'

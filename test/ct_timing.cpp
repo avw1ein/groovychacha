@@ -7,9 +7,8 @@
 // |t| that grows with the number of measurements.
 //
 // Classes: differences of a MAC at its first byte and at its last (the compare and a whole unseal),
-// digits against non-digits (the hex decoder), fixed against random data (the cipher of each format, with its tweaks
-// or with keys A, B and C of blocks or of segments, and HMAC), a zero key against a random one (ChaCha20, HMAC and the
-// key derivation), a line of
+// digits against non-digits (the hex decoder), fixed against random data (the cipher, with keys A, B and C of its
+// segments, and HMAC), a zero key against a random one (ChaCha20, HMAC and the key derivation), a line of
 // ASCII against one of other scripts and against one that grows the most when it is normalised (the
 // canonical form of a phrase). The program exits 1 if some test has |t| above 10 in every one of 3
 // rounds: noise on a shared machine passes in some round, a leak does not.
@@ -37,7 +36,6 @@
 #include "sha256.h"
 #include "sha512.h"
 #include "groovychacha_cipher.h"
-#include "seal_frozen.h"
 #include "test_os.h"
 #include "text.h"
 
@@ -178,73 +176,11 @@ int main(int argc, char **argv)
     }, 2000 * scale);
   }
 
-  // Eight blocks of zeros or of random data through the cipher with its tweaks, and the keys of a zero
-  // key file or a random one; in both formats.
-  for (Format format : { FORMAT_100, FORMAT_120 }) {
-    const std::string in_format = std::string(", format ") + format_info(format).version;
-    uint8_t tweakkey[32], nonce[NONCE_LEN], salt[SALT_LEN];
-    random_bytes(tweakkey, sizeof tweakkey);
-    random_bytes(nonce, sizeof nonce);
-    random_bytes(salt, sizeof salt);
-    const GroovyChaChaCipher c(tweakkey, nonce, format, salt);
-    std::vector<uint8_t> zdata(256, 0), rdata(256), input(256), work(256);
-    random_bytes(rdata.data(), 256);
-    check(("GroovyChaChaCipher, zero or random data" + in_format).c_str(), [&](int cls) { input = cls ? rdata : zdata; }, [&] {
-      for (int i = 0; i < 4; i++) {
-        memcpy(work.data(), input.data(), 256);
-        c.crypt(work.data(), 256);
-      }
-      sink = work[0];
-    }, 2000 * scale);
-
-    KeyInput in;
-    in.usephrase = false;
-    uint8_t zkey[NL * 8] = {}, rkey[NL * 8];
-    random_bytes(rkey, sizeof rkey);
-    check(("derive_keys, zero or random key file" + in_format).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof zkey); }, [&] {
-      for (int i = 0; i < 5; i++) {
-        const KeyMaterial km = derive_keys(in, salt, KEYFILE_KDF, format);
-        sink = km.lenmask;
-      }
-    }, 2000 * scale);
-  }
-
-  // The same in format 1.3.0: eight blocks of 64 bytes through the three streams and their keys, and the
-  // keys of a zero key file of eight keys or a random one.
-  {
-    uint8_t tweakkey[64], nonces[STREAMS_130 * NONCE_LEN], salt[SALT_LEN_130];
-    random_bytes(tweakkey, sizeof tweakkey);
-    random_bytes(nonces, sizeof nonces);
-    random_bytes(salt, sizeof salt);
-    const GroovyChaChaCipher130 c(tweakkey, nonces, salt);
-    std::vector<uint8_t> zdata(512, 0), rdata(512), input(512), work(512);
-    random_bytes(rdata.data(), 512);
-    check("GroovyChaChaCipher130, zero or random data, format 1.3.0", [&](int cls) { input = cls ? rdata : zdata; }, [&] {
-      for (int i = 0; i < 2; i++) {
-        memcpy(work.data(), input.data(), 512);
-        c.crypt(work.data(), 512);
-      }
-      sink = work[0];
-    }, 2000 * scale);
-
-    KeyInput in;
-    in.usephrase = false;
-    in.nkeys = NL_130;
-    uint8_t zkey[NL_130 * 8] = {}, rkey[NL_130 * 8];
-    random_bytes(rkey, sizeof rkey);
-    check("derive_keys_130, zero or random key file, format 1.3.0", [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof zkey); }, [&] {
-      for (int i = 0; i < 5; i++) {
-        const KeyMaterial130 km = derive_keys_130(in, salt, nonces, KEYFILE_KDF);
-        sink = km.lenmask;
-      }
-    }, 2000 * scale);
-  }
-
-  // The same in format 1.4.0 at its three levels: sixteen blocks of 64 bytes, from block 30, through the three
-  // streams and the keys of their segments (at n = 5 the run crosses a segment boundary), and the keys of a
-  // zero key file of eight keys or a random one.
+  // Sixteen blocks of zeros or of random data, from block 30, through the three streams and the keys of their
+  // segments (at n = 5 the run crosses a segment boundary), and the keys of a zero key file or a random one; at
+  // the three levels.
   for (unsigned n : { (unsigned)LEVEL_MAX, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM }) {
-    const std::string at_n = ", format 1.4.0, n = " + std::to_string(n);
+    const std::string at_n = ", n = " + std::to_string(n);
     uint8_t tweakkey[64], nonces[STREAMS_130 * NONCE_LEN], salt[SALT_LEN_130];
     random_bytes(tweakkey, sizeof tweakkey);
     random_bytes(nonces, sizeof nonces);
@@ -341,22 +277,21 @@ int main(int argc, char **argv)
   }
 
   // Unseal of a container whose tag is wrong in the first or in the last byte: the time to the
-  // error must not say where the tags differ (key file mode, no Argon2id); in the four formats, each with
-  // the key file of its size.
-  for (Format format : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 }) {
+  // error must not say where the tags differ (key file mode, no Argon2id).
+  {
     KeyInput in;
     in.usephrase = false;
-    in.nkeys = format_info(format).keys;
+    in.nkeys = NL_130;
     for (int n = 0; n < in.nkeys; n++) random_bytes(in.key[n], 8);
     Buf sealed(300);
     random_bytes(sealed.data(), sealed.size());
-    seal_format(sealed, in, format, KEYFILE_KDF);
+    seal(sealed, in, DEFAULT_LEVEL, KEYFILE_KDF);
     Buf d;
     d.reserve(sealed.size());
     intptr_t saved = silence_stderr();  // errorexit reports to stderr
-    check((std::string("unseal, tag wrong in first or last byte, format ") + format_info(format).version).c_str(), [&](int cls) {
+    check("unseal, tag wrong in first or last byte", [&](int cls) {
       d = sealed;  // the same buffer for both classes; the capacity is already there
-      d[cls ? d.size() - 1 : d.size() - format_info(format).tag_len] ^= 0x55;
+      d[cls ? d.size() - 1 : d.size() - TAG_LEN_130] ^= 0x55;
     }, [&] {
       for (int i = 0; i < 1; i++) {
         try { unseal(d, in); } catch (const ExitError &) {}

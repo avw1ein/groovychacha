@@ -2,10 +2,7 @@
 // Copyright (c) 2026 Andy van Wezel
 //
 // libFuzzer entry for the code that reads what others made: the e-mail text, the container, the phrase
-// (TESTING.md section 1). The first byte b chooses the case, b % 5, and the format, b / 5 % 4: the one the
-// cases that write write, and the one whose number of keys the cases that read are given; in format 1.4.0
-// the seal takes n = b / 20, 0 to 12. The program writes format 1.4.0 alone, and the other formats are
-// sealed as the tests seal them (test/seal_frozen.cpp).
+// (TESTING.md section 1). The first byte b chooses the case, b % 5, and the seal takes n = b / 5 % 17, 0 to 16.
 // AddressSanitizer and UndefinedBehaviorSanitizer watch every run, and a round trip that gives other
 // data is a trap.
 //
@@ -18,7 +15,6 @@
 #include "armor.h"
 #include "container.h"
 #include "keys.h"
-#include "seal_frozen.h"
 #include "text.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
@@ -34,10 +30,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     (void)p[n];
   }
 #endif
-  static const Format formats[] = { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 };
-  const Format format = formats[sel / 5 % 4];
-  const unsigned level = sel / 20;
-  const int keys = format_info(format).keys;
+  const unsigned level = sel / 5 % (N_MAX_140 + 1);
+  const int keys = NL_130;
   try {
     switch (sel % 5) {
       case 0: {
@@ -63,10 +57,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
       }
       case 3: {
         Buf in(d, d + n);
-        Buf a = high2low(in, format);
+        Buf a = high2low(in, FORMAT_140);
         Format tagged;
         Buf b = low2high(a, "x", &tagged);
-        if (b != in || tagged != format) __builtin_trap();
+        if (b != in || tagged != FORMAT_140) __builtin_trap();
         break;
       }
       case 4: {
@@ -74,7 +68,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
         KeyInput k;
         k.nkeys = keys;
         memset(k.key, 7, sizeof k.key);
-        seal_format(c, k, format, KEYFILE_KDF, level);
+        seal(c, k, level, KEYFILE_KDF);
         unseal(c, k);
         if (c != in) __builtin_trap();
         break;
