@@ -65,7 +65,7 @@ Buf high2low(const Buf &in)
   if (wvdd == 1) o += tabel[(chb << 4) & 0xFF];
   else if (wvdd == 2) o += tabel[(chc << 2) & 0xFF];
 
-  snprintf(hdr, sizeof hdr, "\n\n%s %d\n\n", END_TAG.c_str(), (int32_t)crc.value());
+  snprintf(hdr, sizeof hdr, "\n\n%s %08X\n\n", END_TAG.c_str(), (unsigned)crc.value());
   o += hdr;
   return Buf(o.begin(), o.end());
 }
@@ -109,8 +109,20 @@ Buf low2high(const Buf &in, const std::string &name)
 
   pos = find_tag(text, pos, END_TAG);
   if (pos == std::string::npos) errorexit(11);
-  // The number is the signed value that high2low wrote, so anything out of range is damage.
-  if (strtoll(text.c_str() + pos + END_TAG.size(), nullptr, 10) != (long long)(int32_t)crc.value()) errorexit(12);
+  // The CRC is the first word after the tag: eight hexadecimal digits, in upper or lower case. Anything else is
+  // damage, as a CRC that does not match is.
+  size_t at = pos + END_TAG.size();
+  while (at < text.size() && (text[at] == ' ' || text[at] == '\t')) at++;
+  uint32_t value = 0;
+  bool ok = text.size() - at >= 8;
+  for (size_t i = 0; ok && i < 8; i++) {
+    const char c = text[at + i];
+    const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    ok = v >= 0;
+    value = value << 4 | (uint32_t)(v & 15);
+  }
+  if (ok && at + 8 < text.size()) ok = text[at + 8] == ' ' || text[at + 8] == '\t' || text[at + 8] == '\r' || text[at + 8] == '\n';
+  if (!ok || value != crc.value()) errorexit(12);
   if (!out.empty()) out.pop_back();  // EOF marker added by high2low
   return out;
 }

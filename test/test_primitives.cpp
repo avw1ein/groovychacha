@@ -1288,14 +1288,14 @@ int main()
   // any line ending, with a byte order mark, as UTF-16 and inside a message.
   {
     check("armor known answer", [] { Buf a = high2low(Buf{ 'S', 'i', 'l', 'l', 'y', 'D', 'E', 'S' }); return std::string(a.begin(), a.end()); }().c_str(),
-          "\n*BEGIN " FORMAT_NAME " message, valid char: 12\n\nIqZgP7Z4FJDz\n\n*END " FORMAT_NAME " message, CRC: -2065946841\n\n");
+          "\n*BEGIN " FORMAT_NAME " message, valid char: 12\n\nIqZgP7Z4FJDz\n\n*END " FORMAT_NAME " message, CRC: 84DC2727\n\n");
     Buf msg;
     for (int i = 0; i < 100; i++) msg.push_back((uint8_t)(i * 37 + 11));
     const Buf arm = high2low(msg);
     const std::string lf(arm.begin(), arm.end());
     check("armor of three lines", lf,
           "\n*BEGIN " FORMAT_NAME " message, valid char: 135\n\n2n1JSdz4uEsnK7qWlykFBZi0dQfj53ZSUuXBwVQwMMOfoDIODqG9fhDs7I9b\n"
-          "X;7Kym15OcyoqTsXG6qGhxk19YhkZPfT12ZCQtWxsUQgILOPkCI:;pFtbgDc\n3H9LT:76ul0pKjw\n\n*END " FORMAT_NAME " message, CRC: -499477409\n\n");
+          "X;7Kym15OcyoqTsXG6qGhxk19YhkZPfT12ZCQtWxsUQgILOPkCI:;pFtbgDc\n3H9LT:76ul0pKjw\n\n*END " FORMAT_NAME " message, CRC: E23A945F\n\n");
     const std::string crlf = replace_all(lf, "\n", "\r\n"), cr = replace_all(lf, "\n", "\r");
     const std::string variants[] = { lf, crlf, cr, "\xEF\xBB\xBF" + lf.substr(1), "\xEF\xBB\xBF" + crlf,
                                      utf16(lf, true), utf16(crlf, true), utf16(crlf, false), utf16(cr, false),
@@ -1310,17 +1310,54 @@ int main()
       if (exit_code([&] { low2high(Buf(other.begin(), other.end()), "test"); }) != 8) { printf("FAIL: e-mail text of %s accepted\n", name); fails++; }
     }
 
-    // The counts are 64-bit numbers: a count of 2^32 + n is not n, a count too large for 64 bits is only damage, and so is a CRC
-    // that is not a 32-bit number.
+    // The counts are 64-bit numbers: a count of 2^32 + n is not n, and a count too large for 64 bits is only damage.
+    // The CRC is eight hexadecimal digits, the first word after the tag, in upper or lower case; anything else is
+    // damage, the same 32 bits in decimal among it.
     const struct { const char *name; const char *from, *to; int want; } damaged[] = {
       { "character count above 2^32", "valid char: 135", "valid char: 4294967431", 11 },
       { "character count above 2^64", "valid char: 135", "valid char: 99999999999999999999999", 11 },
-      { "CRC above 2^32", "CRC: -499477409", "CRC: 3795489887", 12 },
+      { "CRC in lower case", "CRC: E23A945F", "CRC: e23a945f", -1 },
+      { "CRC in mixed case", "CRC: E23A945F", "CRC: e23A945f", -1 },
+      { "CRC after a tab", "CRC: E23A945F", "CRC:\tE23A945F", -1 },
+      { "CRC followed by a word", "CRC: E23A945F", "CRC: E23A945F and more", -1 },
+      { "CRC in signed decimal", "CRC: E23A945F", "CRC: -499477409", 12 },
+      { "CRC in unsigned decimal", "CRC: E23A945F", "CRC: 3795489887", 12 },
+      { "CRC of seven digits", "CRC: E23A945F", "CRC: E23A945", 12 },
+      { "CRC of seven digits with a leading zero", "CRC: E23A945F", "CRC: 0E23A945", 12 },
+      { "CRC of nine digits", "CRC: E23A945F", "CRC: 0E23A945F", 12 },
+      { "CRC with a sign", "CRC: E23A945F", "CRC: +E23A945F", 12 },
+      { "CRC with a letter past F", "CRC: E23A945F", "CRC: E23A945G", 12 },
+      { "CRC with 0x", "CRC: E23A945F", "CRC: 0xE23A945F", 12 },
+      { "CRC with a character after it", "CRC: E23A945F", "CRC: E23A945F.", 12 },
+      { "CRC off by one", "CRC: E23A945F", "CRC: E23A945E", 12 },
+      { "CRC on the next line", "CRC: E23A945F", "CRC:\nE23A945F", 12 },
+      { "no CRC", "CRC: E23A945F", "CRC:", 12 },
     };
     for (const auto &d : damaged) {
       const std::string t = replace_all(lf, d.from, d.to);
-      if (t == lf || exit_code([&] { low2high(Buf(t.begin(), t.end()), "test"); }) != d.want) { printf("FAIL: e-mail text with a %s\n", d.name); fails++; }
+      Buf out;
+      const int rc = exit_code([&] { out = low2high(Buf(t.begin(), t.end()), "test"); });
+      if (t == lf || rc != d.want || (rc == -1 && out != msg)) { printf("FAIL: e-mail text with a %s\n", d.name); fails++; }
     }
+  }
+
+  // A CRC below 2^28 is written with its leading zeros, and read back.
+  {
+    bool found = false;
+    for (int a = 0; a < 256 && !found; a++)
+      for (int b = 0; b < 256 && !found; b++) {
+        const Buf msg{ (uint8_t)a, (uint8_t)b };
+        const Buf arm = high2low(msg);
+        const std::string text(arm.begin(), arm.end());
+        const size_t at = text.find("CRC: ");
+        if (at == std::string::npos || text[at + 5] != '0') continue;
+        found = true;
+        Buf out;
+        const bool eight = text.size() > at + 13 && text.compare(at + 13, 2, "\n\n") == 0 &&
+                           text.substr(at + 5, 8).find_first_not_of("0123456789ABCDEF") == std::string::npos;
+        if (!eight || exit_code([&] { out = low2high(arm, "test"); }) != -1 || out != msg) { printf("FAIL: e-mail text with the CRC %s\n", text.substr(at + 5, 8).c_str()); fails++; }
+      }
+    if (!found) { puts("FAIL: no message of two bytes with a CRC below 2^28"); fails++; }
   }
 
   // E-mail text inside a message with CR LF, two texts one after the other (the first counts), and an END
@@ -1816,13 +1853,13 @@ int main()
   }
 
   if (fails) return 1;
-  puts("ok: BLAKE2b, SHA-256, HMAC-SHA-256, SHA-512, HMAC-SHA-512, Argon2id, Argon2i, ChaCha20 and CRC-32 known answers; KDF bounds; "
+  puts("ok: BLAKE2b, SHA-512, HMAC-SHA-512, Argon2id, Argon2i, ChaCha20 and CRC-32 known answers; KDF bounds; "
        "ChaCha20 portable code and vector code agree; keys, segment keys and block known answers of the format, the counter wrap, containers "
        "from another implementation; the segments for every n, and n in its header; padding; container; key, "
        "salt, n, tweak key, nonce and segment dependence; ChaCha20 key diffusion; "
-       "what the destructors leave; fresh salt and nonces per container; the format, its magic and e-mail text; the names of the levels; seal at every n and no other; a key file of "
-       "eight keys; errors as exceptions; key file parser of four and eight keys; secret buffers; "
-       "key files and e-mail text in other line endings and encodings; normalisation; phrase canonical form; "
-       "the normaliser against its reference, its sort and its bounds; Hangul; the longest phrase; Unicode tables");
+       "what the destructors leave; fresh salt and nonces per container; the format, its magic and e-mail text; the names of the levels; "
+       "seal at every n and no other; errors as exceptions; key file parser of eight keys; secret buffers; "
+       "key files and e-mail text in other line endings and encodings; the CRC of the e-mail text in hexadecimal; normalisation; "
+       "phrase canonical form; the normaliser against its reference, its sort and its bounds; Hangul; the longest phrase; Unicode tables");
   return 0;
 }

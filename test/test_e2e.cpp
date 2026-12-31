@@ -245,6 +245,15 @@ struct Shape { const char *name; std::string magic; size_t hdr, block, tag, salt
 const Shape WRITTEN = { "GroovyChaCha 1.4.0", B({ 'G', 'C', 1, 0x40 }), 77, 64, 64, 9, 32, "sample.key" };
 // The size of a container of n bytes.
 size_t container_size(size_t n) { return WRITTEN.hdr + WRITTEN.block * (n / WRITTEN.block + 1) + WRITTEN.tag; }
+// The CRC of an e-mail text: what follows "CRC: " on its END line, up to the end of the line.
+std::string crc_of(const std::string &text)
+{
+  const std::string tag = std::string("*END ") + WRITTEN.name + " message, CRC: ";
+  const size_t at = text.find(tag);
+  if (at == std::string::npos) return "";
+  const size_t from = at + tag.size();
+  return text.substr(from, text.find_first_of("\r\n", from) - from);
+}
 
 // The levels: the word that asks for one, the value of the word and of the variable, and the
 // n that it writes in the header.
@@ -581,6 +590,7 @@ void levels()
       core("reading the e-mail text " + file, [&] { d = low2high(d, file); });
       need(c.find(std::string("*BEGIN ") + WRITTEN.name + " message") != std::string::npos && c.find(std::string("*END ") + WRITTEN.name + " message") != std::string::npos,
            file + " does not have the tag lines of " + std::string(WRITTEN.name));
+      need(crc_of(c).find_first_not_of("0123456789ABCDEF") == std::string::npos, file + " does not have a CRC of eight upper-case hexadecimal digits");
     }
     need(d.size() == container_size(hello.size()) && memcmp(d.data(), WRITTEN.magic.data(), 4) == 0,
          file + " is not a container of " + std::string(WRITTEN.name) + " that holds hello.gcha");
@@ -824,6 +834,22 @@ void wrong_keys()
   need(r.code == 12 && r.err.find("ERROR#12") != std::string::npos, "corruption not detected by the CRC: exit code " + str(r.code) + ": " + r.err);
   need(!file_exists(T("bad2")), "a CRC error left an output file");
   passed("corruption detected (CRC)");
+
+  // The CRC of the END line is eight hexadecimal digits: in lower case they are read as well, and the same 32
+  // bits as a signed decimal number are error 12.
+  encrypt_in("em", R("hello.gcha"), T("crc.txt"), R(WRITTEN.key), "e-mail encryption for the CRC");
+  const std::string text = get(T("crc.txt")), crc = crc_of(text);
+  need(crc.size() == 8 && crc.find_first_not_of("0123456789ABCDEF") == std::string::npos, "the CRC is not eight upper-case hexadecimal digits: " + crc);
+  std::string lower = crc;
+  for (char &ch : lower) ch = (char)(ch >= 'A' && ch <= 'F' ? ch - 'A' + 'a' : ch);
+  put(T("crc-lower.txt"), replace_all(text, "CRC: " + crc, "CRC: " + lower));
+  sd_ok(act("dm", T("crc-lower.txt"), T("crc.out"), R(WRITTEN.key)), "a CRC in lower case is not read");
+  need(get(T("crc.out")) == get(R("hello.gcha")), "the text with a CRC in lower case decrypts to something else");
+  const std::string decimal = str((int32_t)(uint32_t)strtoul(crc.c_str(), nullptr, 16));
+  put(T("crc-decimal.txt"), replace_all(text, "CRC: " + crc, "CRC: " + decimal));
+  sd_rc(12, act("dm", T("crc-decimal.txt"), T("bad3"), R(WRITTEN.key)), RunOptions(), "a CRC in decimal accepted");
+  need(!file_exists(T("bad3")), "a CRC in decimal left an output file");
+  passed("the CRC is eight hexadecimal digits, read in either case; in decimal it is error 12");
 }
 
 // Inside a container: repeated plaintext leaves no pattern, two encryptions share nothing, and a file
