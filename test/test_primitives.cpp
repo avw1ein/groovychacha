@@ -630,30 +630,36 @@ int main()
     ok = BLOCK_LEN_130 == 64 && SALT_LEN_130 == 32 && STREAMS_130 == 3 && HDR_LEN_130 == 76 && TAG_LEN_130 == 64 && KEY_LEN_130 == 64 && NL_130 == 8 &&
          !memcmp(MAGIC_130, "GC\x01\x30", 4) && !strcmp(FORMAT_NAME_130, "GroovyChaCha 1.3.0");
     if (!ok) { puts("FAIL: format 1.3.0 and its magic"); fails++; }
+    ok = HDR_LEN_140 == 77 && !memcmp(MAGIC_140, "GC\x01\x40", 4) && !strcmp(FORMAT_NAME_140, "GroovyChaCha 1.4.0") && LEVEL_MAX == 0 &&
+         LEVEL_HIGH == 5 && LEVEL_MEDIUM == 8 && DEFAULT_LEVEL == LEVEL_MEDIUM && N_MAX_140 == 16;
+    if (!ok) { puts("FAIL: format 1.4.0, its magic and its levels"); fails++; }
   }
 
-  // The three formats: their names, versions, magics, tweak messages and sizes, which format a magic and a
+  // The four formats: their names, versions, magics, tweak messages and sizes, which format a magic and a
   // version name, and none for anything else.
   {
-    const FormatInfo &a = format_info(FORMAT_100), &b = format_info(FORMAT_120), &c = format_info(FORMAT_130);
+    const FormatInfo &a = format_info(FORMAT_100), &b = format_info(FORMAT_120), &c = format_info(FORMAT_130), &d = format_info(FORMAT_140);
     bool ok = !strcmp(a.name, FORMAT_NAME_100) && !strcmp(a.version, "1.0.0") && !memcmp(a.magic, MAGIC_100, 4) && !a.salt_in_tweak &&
               !strcmp(b.name, FORMAT_NAME_120) && !strcmp(b.version, "1.2.0") && !memcmp(b.magic, MAGIC_120, 4) && b.salt_in_tweak &&
-              !strcmp(c.name, FORMAT_NAME_130) && !strcmp(c.version, "1.3.0") && !memcmp(c.magic, MAGIC_130, 4) && c.salt_in_tweak;
+              !strcmp(c.name, FORMAT_NAME_130) && !strcmp(c.version, "1.3.0") && !memcmp(c.magic, MAGIC_130, 4) && c.salt_in_tweak &&
+              !strcmp(d.name, FORMAT_NAME_140) && !strcmp(d.version, "1.4.0") && !memcmp(d.magic, MAGIC_140, 4) && d.salt_in_tweak;
     for (const FormatInfo *f : { &a, &b })
       ok = ok && f->keys == NL && f->salt_len == SALT_LEN && f->nonces == 1 && f->block_len == BLOCK_LEN && f->hdr_len == HDR_LEN && f->tag_len == TAG_LEN;
     ok = ok && c.keys == NL_130 && c.salt_len == SALT_LEN_130 && c.nonces == STREAMS_130 && c.block_len == BLOCK_LEN_130 && c.hdr_len == HDR_LEN_130 &&
          c.tag_len == TAG_LEN_130;
+    ok = ok && d.keys == NL_130 && d.salt_len == SALT_LEN_130 && d.nonces == STREAMS_130 && d.block_len == BLOCK_LEN_130 && d.hdr_len == HDR_LEN_140 &&
+         d.tag_len == TAG_LEN_130;
     if (!ok) { puts("FAIL: the table of formats"); fails++; }
     Format f = FORMAT_120;
-    for (Format want : { FORMAT_100, FORMAT_120, FORMAT_130 }) {
+    for (Format want : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 }) {
       f = want == FORMAT_100 ? FORMAT_130 : FORMAT_100;
       if (!format_of_magic((const uint8_t *)format_info(want).magic, &f) || f != want) { printf("FAIL: format_of_magic of %s\n", format_info(want).name); fails++; }
       f = want == FORMAT_100 ? FORMAT_130 : FORMAT_100;
       if (!format_of_version(format_info(want).version, &f) || f != want) { printf("FAIL: format_of_version of %s\n", format_info(want).name); fails++; }
     }
-    for (const char *m : { "GC\x01\x10", "GC\x01\x21", "GC\x01\x31", "GC\x01\x40", "GC\x02\x00", "gc\x01\x00", "\0\0\0\0" })
+    for (const char *m : { "GC\x01\x10", "GC\x01\x21", "GC\x01\x31", "GC\x01\x41", "GC\x01\x50", "GC\x02\x00", "gc\x01\x00", "\0\0\0\0" })
       if (format_of_magic((const uint8_t *)m, &f)) { printf("FAIL: format_of_magic takes %02x %02x %02x %02x\n", m[0] & 0xff, m[1] & 0xff, m[2] & 0xff, m[3] & 0xff); fails++; }
-    for (const char *v : { "1.2", "1.1.0", "", " 1.2.0", "1.2.0 ", "2.0.0", "1.0.0.0", "GroovyChaCha 1.2.0", "1.3", "1.3.1", "1.4.0", "GroovyChaCha 1.3.0" })
+    for (const char *v : { "1.2", "1.1.0", "", " 1.2.0", "1.2.0 ", "2.0.0", "1.0.0.0", "GroovyChaCha 1.2.0", "1.3", "1.3.1", "1.4", "1.4.1", "1.5.0", "GroovyChaCha 1.4.0" })
       if (format_of_version(v, &f)) { printf("FAIL: format_of_version takes \"%s\"\n", v); fails++; }
   }
 
@@ -1552,7 +1558,7 @@ int main()
           if (exit_code([&] { low2high(Buf(m.begin(), m.end()), "test", &armor_format); }) != 11) { printf("FAIL: e-mail text with the tag lines of %s and %s is not error 11\n", format_info(formats[i]).name, format_info(formats[j]).name); fails++; }
         }
     }
-    for (const char *name : { "GroovyChaCha 2.0.0", "GroovyChaCha 1.1.0", "GroovyChaCha 1.2.1", "GroovyChaCha 1.3.1", "GroovyChaCha 1.4.0" }) {
+    for (const char *name : { "GroovyChaCha 2.0.0", "GroovyChaCha 1.1.0", "GroovyChaCha 1.2.1", "GroovyChaCha 1.3.1", "GroovyChaCha 1.4.1", "GroovyChaCha 1.5.0" }) {
       const std::string other = replace_all(lf, FORMAT_NAME_100, name);
       if (exit_code([&] { low2high(Buf(other.begin(), other.end()), "test", &armor_format); }) != 8) { printf("FAIL: e-mail text of %s accepted\n", name); fails++; }
     }

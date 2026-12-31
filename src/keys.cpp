@@ -161,7 +161,7 @@ void labelled(const Hmac256 &prf, const char *label, size_t label_len, const uin
   prf.mac(msg, label_len + SALT_LEN, out);
 }
 
-// HMAC-SHA-512 under K of the label, the salt of format 1.3.0 and the extra bytes.
+// HMAC-SHA-512 under K of the label, the salt of formats 1.3.0 and 1.4.0 and the extra bytes.
 void labelled_130(const Hmac512 &prf, const char *label, size_t label_len, const uint8_t *salt, const uint8_t *extra, size_t extra_len,
                   uint8_t out[64])
 {
@@ -220,16 +220,22 @@ KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams
   return km;
 }
 
-// The keys of format 1.3.0 are made as those of the other formats, with HMAC-SHA-512 for HMAC-SHA-256: the
-// tweak key is HMAC(K, "GroovyChaCha 1.3.0 tweak" | salt | nonce A | nonce B | nonce C), the MAC key
-// HMAC(K, "GroovyChaCha 1.3.0 mac" | salt), and the mask of the length byte the first byte of
-// HMAC(K, "GroovyChaCha 1.3.0 pad" | salt). Every message is one SHA-512 block with its padding. A phrase
-// gives K as 64 bytes of Argon2 output, with the settings of the other formats and the salt of the file
-// as the salt of Argon2.
-KeyMaterial130 derive_keys_130(const KeyInput &in, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
+namespace {
+
+// The keys of formats 1.3.0 and 1.4.0. The label of the tweak key is the name of the format and " tweak", and in
+// format 1.4.0 the byte n after it; those of the MAC key and the mask are the name and " mac" or " pad".
+KeyMaterial130 derive_keys_512(const KeyInput &in, Format format, unsigned n, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
 {
-  check_keys(in, FORMAT_130);
-  static const char tweak[] = FORMAT_NAME_130 " tweak", mac[] = FORMAT_NAME_130 " mac", pad[] = FORMAT_NAME_130 " pad";
+  check_keys(in, format);
+  const char *name = format_info(format).name;
+  const size_t name_len = strlen(name);
+  static_assert(sizeof FORMAT_NAME_130 == 19 && sizeof FORMAT_NAME_140 == 19, "a label is a name of 18 characters and a word");
+  char tweak[25], mac[22], pad[22];
+  memcpy(tweak, name, name_len); memcpy(tweak + name_len, " tweak", 6);
+  size_t tweak_len = name_len + 6;
+  if (format == FORMAT_140) tweak[tweak_len++] = (char)n;
+  memcpy(mac, name, name_len); memcpy(mac + name_len, " mac", 4);
+  memcpy(pad, name, name_len); memcpy(pad + name_len, " pad", 4);
   KeyMaterial130 km;
   uint8_t K[KEY_LEN_130], out[64];
   if (in.usephrase) {
@@ -243,12 +249,32 @@ KeyMaterial130 derive_keys_130(const KeyInput &in, const uint8_t *salt, const ui
   }
   {
     const Hmac512 prf(K, sizeof K);
-    labelled_130(prf, tweak, sizeof tweak - 1, salt, nonces, STREAMS_130 * NONCE_LEN, km.tweakkey);
-    labelled_130(prf, mac, sizeof mac - 1, salt, nullptr, 0, km.mackey);
-    labelled_130(prf, pad, sizeof pad - 1, salt, nullptr, 0, out);
+    labelled_130(prf, tweak, tweak_len, salt, nonces, STREAMS_130 * NONCE_LEN, km.tweakkey);
+    labelled_130(prf, mac, name_len + 4, salt, nullptr, 0, km.mackey);
+    labelled_130(prf, pad, name_len + 4, salt, nullptr, 0, out);
     km.lenmask = out[0];
   }
   wipe(K, sizeof K);
   wipe(out, sizeof out);
   return km;
+}
+
+}  // namespace
+
+// The keys of format 1.3.0 are made as those of the other formats, with HMAC-SHA-512 for HMAC-SHA-256: the
+// tweak key is HMAC(K, "GroovyChaCha 1.3.0 tweak" | salt | nonce A | nonce B | nonce C), the MAC key
+// HMAC(K, "GroovyChaCha 1.3.0 mac" | salt), and the mask of the length byte the first byte of
+// HMAC(K, "GroovyChaCha 1.3.0 pad" | salt). Every message is one SHA-512 block with its padding. A phrase
+// gives K as 64 bytes of Argon2 output, with the settings of the other formats and the salt of the file
+// as the salt of Argon2.
+KeyMaterial130 derive_keys_130(const KeyInput &in, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
+{
+  return derive_keys_512(in, FORMAT_130, 0, salt, nonces, kdf);
+}
+
+// Format 1.4.0 makes them as format 1.3.0 does, with its own name and n in the tweak key:
+// HMAC(K, "GroovyChaCha 1.4.0 tweak" | n | salt | nonce A | nonce B | nonce C), n as one byte.
+KeyMaterial130 derive_keys_140(const KeyInput &in, const uint8_t *salt, unsigned n, const uint8_t *nonces, const KdfParams &kdf)
+{
+  return derive_keys_512(in, FORMAT_140, n, salt, nonces, kdf);
 }

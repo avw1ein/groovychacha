@@ -26,9 +26,23 @@ void strip(Buf &d, size_t hdr_len, size_t body)
   d.resize(body);
 }
 
-// Format 1.3.0. The tweak key takes the nonces as well as the salt, so both are drawn before the keys are
-// derived. A salt or a nonce of zeros, or two equal nonces, means that the random generator failed.
-void seal_130(Buf &data, const KeyInput &keys, const KdfParams &kdf)
+// Formats 1.3.0 and 1.4.0. The tweak key takes the nonces as well as the salt, and in format 1.4.0 n, so all of
+// them are known before the keys are derived. A salt or a nonce of zeros, or two equal nonces, means that the
+// random generator failed.
+KeyMaterial130 keys_512(const KeyInput &keys, Format format, unsigned n, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
+{
+  return format == FORMAT_130 ? derive_keys_130(keys, salt, nonces, kdf) : derive_keys_140(keys, salt, n, nonces, kdf);
+}
+
+void crypt_512(uint8_t *p, size_t len, const KeyMaterial130 &km, Format format, unsigned n, const uint8_t *nonces, const uint8_t *salt)
+{
+  if (format == FORMAT_130)
+    GroovyChaChaCipher130(km.tweakkey, nonces, salt).crypt(p, len);
+  else
+    GroovyChaChaCipher140(km.tweakkey, nonces, salt, n).crypt(p, len);
+}
+
+void seal_512(Buf &data, const KeyInput &keys, Format format, unsigned n, const KdfParams &kdf)
 {
   uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
   randbytes(salt, sizeof salt);
@@ -40,40 +54,42 @@ void seal_130(Buf &data, const KeyInput &keys, const KdfParams &kdf)
       failed |= memcmp(nonces + NONCE_LEN * a, nonces + NONCE_LEN * b, NONCE_LEN) == 0;
   }
   if (failed) errorexit(14);
-  KeyMaterial130 km = derive_keys_130(keys, salt, nonces, kdf);
+  KeyMaterial130 km = keys_512(keys, format, n, salt, nonces, kdf);
 
-  data.reserve(checked_add(checked_add(checked_add(HDR_LEN_130, data.size()), BLOCK_LEN_130), TAG_LEN_130));
-  {
-    GroovyChaChaCipher130 cipher(km.tweakkey, nonces, salt);
-    pad64(data, km.lenmask);
-    cipher.crypt(data.data(), data.size());
-  }
+  const FormatInfo &f = format_info(format);
+  data.reserve(checked_add(checked_add(checked_add(f.hdr_len, data.size()), BLOCK_LEN_130), TAG_LEN_130));
+  pad64(data, km.lenmask);
+  crypt_512(data.data(), data.size(), km, format, n, nonces, salt);
 
-  uint8_t hdr[HDR_LEN_130];
-  memcpy(hdr, format_info(FORMAT_130).magic, 4);
+  uint8_t hdr[HDR_LEN_140];
+  memcpy(hdr, f.magic, 4);
   hdr[4] = (uint8_t)kdf.logm; hdr[5] = (uint8_t)kdf.t; hdr[6] = (uint8_t)kdf.p; hdr[7] = (uint8_t)kdf.variant;
-  memcpy(hdr + 8, salt, SALT_LEN_130);
-  memcpy(hdr + 8 + SALT_LEN_130, nonces, sizeof nonces);
-  data.insert(data.begin(), hdr, hdr + HDR_LEN_130);
+  size_t at = 8;
+  if (format == FORMAT_140) hdr[at++] = (uint8_t)n;
+  memcpy(hdr + at, salt, SALT_LEN_130);
+  memcpy(hdr + at + SALT_LEN_130, nonces, sizeof nonces);
+  data.insert(data.begin(), hdr, hdr + f.hdr_len);
   uint8_t tag[TAG_LEN_130];
   Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), tag);
   data.insert(data.end(), tag, tag + TAG_LEN_130);
 }
 
-// Format 1.3.0, once unseal has checked the magic, the size and the KDF bytes.
-void open_130(Buf &d, const KeyInput &keys, const KdfParams &kdf, size_t body)
+// Formats 1.3.0 and 1.4.0, once unseal has checked the magic, the size, the KDF bytes and n.
+void open_512(Buf &d, const KeyInput &keys, Format format, unsigned n, const KdfParams &kdf, size_t body)
 {
+  const FormatInfo &f = format_info(format);
+  const size_t at = format == FORMAT_140 ? 9 : 8;
   uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
-  memcpy(salt, &d[8], SALT_LEN_130);
-  memcpy(nonces, &d[8 + SALT_LEN_130], sizeof nonces);
-  KeyMaterial130 km = derive_keys_130(keys, salt, nonces, kdf);
+  memcpy(salt, &d[at], SALT_LEN_130);
+  memcpy(nonces, &d[at + SALT_LEN_130], sizeof nonces);
+  KeyMaterial130 km = keys_512(keys, format, n, salt, nonces, kdf);
 
   uint8_t tag[TAG_LEN_130];
   Hmac512(km.mackey, sizeof km.mackey).mac(d.data(), d.size() - TAG_LEN_130, tag);
   if (!ct_equal(tag, d.data() + d.size() - TAG_LEN_130, TAG_LEN_130)) errorexit(13);
 
-  GroovyChaChaCipher130(km.tweakkey, nonces, salt).crypt(d.data() + HDR_LEN_130, body);
-  strip(d, HDR_LEN_130, body);
+  crypt_512(d.data() + f.hdr_len, body, km, format, n, nonces, salt);
+  strip(d, f.hdr_len, body);
   unpad64(d, km.lenmask);
 }
 
@@ -81,11 +97,12 @@ void open_130(Buf &d, const KeyInput &keys, const KdfParams &kdf, size_t body)
 
 // Salt and nonce are always drawn here; no caller can supply them. A fixed salt would let two files
 // share the tweaks of their blocks, and with them the ChaCha20 keys; the nonce then still differs.
-// In format 1.3.0 the nonces go into the tweak key, so even a fixed salt would give every file keys of its own.
-void seal(Buf &data, const KeyInput &keys, Format format, const KdfParams &kdf)
+// In formats 1.3.0 and 1.4.0 the nonces go into the tweak key, so even a fixed salt would give every file keys
+// of its own.
+void seal(Buf &data, const KeyInput &keys, Format format, const KdfParams &kdf, unsigned n)
 {
-  if (format == FORMAT_130) {
-    seal_130(data, keys, kdf);
+  if (format == FORMAT_130 || format == FORMAT_140) {
+    seal_512(data, keys, format, n, kdf);
     return;
   }
   uint8_t nonce[NONCE_LEN], salt[SALT_LEN];
@@ -122,8 +139,11 @@ void unseal(Buf &d, const KeyInput &keys, const Format *tagged)
   if (body < f.block_len || body % f.block_len != 0) errorexit(13);
   KdfParams kdf = { d[4], d[5], d[6], d[7] };
   if (!(keys.any_kdf ? kdf_ok(kdf) : kdf_written(kdf))) errorexit(13);
-  if (format == FORMAT_130) {
-    open_130(d, keys, kdf, body);
+  // n is checked with the other bytes of the header, before any key is derived.
+  const unsigned n = format == FORMAT_140 ? d[8] : 0;
+  if (n > N_MAX_140) errorexit(13);
+  if (format == FORMAT_130 || format == FORMAT_140) {
+    open_512(d, keys, format, n, kdf, body);
     return;
   }
   uint8_t nonce[NONCE_LEN], salt[SALT_LEN];

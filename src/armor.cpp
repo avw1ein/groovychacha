@@ -85,7 +85,7 @@ Buf low2high(const Buf &in, const std::string &name, Format *format)
 
   // The first BEGIN line of any format says which format the text is; its END line must name the same.
   size_t pos = std::string::npos;
-  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130 }) {
+  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 }) {
     const size_t at = find_tag(text, 0, begin_tag(f));
     if (at < pos) { pos = at; *format = f; }
   }

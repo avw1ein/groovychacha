@@ -24,3 +24,7 @@ static const char MAGIC_120[4] = { 'G', 'C', 1, 0x20 };
 // its own, under a 512-bit key, with HMAC-SHA-512 for every key and the tag.
 #define FORMAT_NAME_130 "GroovyChaCha 1.3.0"
 static const char MAGIC_130[4] = { 'G', 'C', 1, 0x30 };
+// Format 1.4.0: the three streams of format 1.3.0 on segments of 2^n blocks, every segment with three keys of
+// its own; n is in the header and in the tweak key.
+#define FORMAT_NAME_140 "GroovyChaCha 1.4.0"
+static const char MAGIC_140[4] = { 'G', 'C', 1, 0x40 };

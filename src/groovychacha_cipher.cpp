@@ -80,7 +80,7 @@ namespace {
 // HMAC-SHA-512 under mac of the head and i as 8 bytes, most significant first.
 void numbered(const Hmac512 &mac, const uint8_t *head, size_t head_len, uint64_t i, uint8_t out[64])
 {
-  uint8_t msg[27 + SALT_LEN_130 + 8];
+  uint8_t msg[29 + SALT_LEN_130 + 8];
   memcpy(msg, head, head_len);
   for (int k = 0; k < 8; k++) msg[head_len + k] = (uint8_t)(i >> (56 - 8 * k));
   mac.mac(msg, head_len + 8, out);
@@ -88,57 +88,67 @@ void numbered(const Hmac512 &mac, const uint8_t *head, size_t head_len, uint64_t
 
 }  // namespace
 
-GroovyChaChaCipher130::GroovyChaChaCipher130(const uint8_t tweakkey[64], const uint8_t *nonces, const uint8_t salt[SALT_LEN_130])
-  : tweakmac_(tweakkey, 64)
+GroovyChaChaCipher512::GroovyChaChaCipher512(const uint8_t tweakkey[64], const uint8_t *nonces, const uint8_t salt[SALT_LEN_130], Format format,
+                                             unsigned n)
+  : tweakmac_(tweakkey, 64), n_(n)
 {
   memcpy(nonce_, nonces, sizeof nonce_);
-  static const char ab[] = FORMAT_NAME_130 " block AB", c[] = FORMAT_NAME_130 " block C";
-  static_assert(sizeof ab - 1 + SALT_LEN_130 == sizeof head_ab_ && sizeof c - 1 + SALT_LEN_130 == sizeof head_c_,
-                "the labels of the block keys are a name of 18 characters and \" block AB\" or \" block C\"");
-  memcpy(head_ab_, ab, sizeof ab - 1);
-  memcpy(head_ab_ + sizeof ab - 1, salt, SALT_LEN_130);
-  memcpy(head_c_, c, sizeof c - 1);
-  memcpy(head_c_ + sizeof c - 1, salt, SALT_LEN_130);
+  // The name of the format and " block AB" or " block C" in format 1.3.0, " segment AB" or " segment C" in
+  // format 1.4.0, then the salt.
+  static_assert(sizeof FORMAT_NAME_130 == 19 && sizeof FORMAT_NAME_140 == 19, "the labels of the keys of a segment start with a name of 18 characters");
+  const char *name = format_info(format).name;
+  const char *ab = format == FORMAT_130 ? " block AB" : " segment AB", *c = format == FORMAT_130 ? " block C" : " segment C";
+  const size_t name_len = strlen(name), ab_len = strlen(ab), c_len = strlen(c);
+  memcpy(head_ab_, name, name_len);
+  memcpy(head_ab_ + name_len, ab, ab_len);
+  memcpy(head_ab_ + name_len + ab_len, salt, SALT_LEN_130);
+  head_ab_len_ = name_len + ab_len + SALT_LEN_130;
+  memcpy(head_c_, name, name_len);
+  memcpy(head_c_ + name_len, c, c_len);
+  memcpy(head_c_ + name_len + c_len, salt, SALT_LEN_130);
+  head_c_len_ = name_len + c_len + SALT_LEN_130;
 }
 
-GroovyChaChaCipher130::~GroovyChaChaCipher130()
+GroovyChaChaCipher512::~GroovyChaChaCipher512()
 {
   wipe(nonce_, sizeof nonce_);
   wipe(head_ab_, sizeof head_ab_);
   wipe(head_c_, sizeof head_c_);
 }
 
-void GroovyChaChaCipher130::keys_ab(uint64_t j, uint8_t out[64]) const
+void GroovyChaChaCipher512::keys_ab(uint64_t s, uint8_t out[64]) const
 {
-  numbered(tweakmac_, head_ab_, sizeof head_ab_, j, out);
+  numbered(tweakmac_, head_ab_, head_ab_len_, s, out);
 }
 
-void GroovyChaChaCipher130::keys_c(uint64_t k, uint8_t out[64]) const
+void GroovyChaChaCipher512::keys_c(uint64_t k, uint8_t out[64]) const
 {
-  numbered(tweakmac_, head_c_, sizeof head_c_, k, out);
+  numbered(tweakmac_, head_c_, head_c_len_, k, out);
 }
 
-// Every block has three ChaCha20 keys of its own, so no keystream is ever used twice; the counter is the
-// block number, so no two blocks of a stream run ChaCha20 at the same input either. A batch starts at an
-// even block, so that it uses both halves of every output for key C that it computes; an odd first block
-// goes alone and takes the second half of its output.
-void GroovyChaChaCipher130::crypt(uint8_t *p, size_t n, uint64_t first) const
+// Every segment has three ChaCha20 keys of its own, and the counter is the block number, so no keystream is
+// ever used twice, and no two blocks of a stream run ChaCha20 at the same input either. The keys of a
+// segment are computed when the first of its blocks comes, and those of key C when the first block of its
+// pair of segments comes, so each output is computed once; a batch may hold blocks of several segments.
+void GroovyChaChaCipher512::crypt(uint8_t *p, size_t n, uint64_t first) const
 {
   uint8_t keys[STREAMS_130][BATCH * 32], ab[64], u[64], ks[BATCH * 64];
   const size_t blocks = n / BLOCK_LEN_130;
+  uint64_t seg_ab = 0, pair = 0;
+  bool have = false;
   for (size_t b = 0; b < blocks;) {
-    const uint64_t s = first + b;
-    const size_t m = (s & 1) ? 1 : blocks - b < (size_t)BATCH ? blocks - b : (size_t)BATCH;
+    const size_t m = blocks - b < (size_t)BATCH ? blocks - b : (size_t)BATCH;
     for (size_t k = 0; k < m; k++) {
-      const uint64_t j = s + k;
-      keys_ab(j, ab);
+      const uint64_t s = (first + b + k) >> n_;
+      if (!have || s != seg_ab) { keys_ab(s, ab); seg_ab = s; }
+      if (!have || s >> 1 != pair) { keys_c(s >> 1, u); pair = s >> 1; }
+      have = true;
       memcpy(keys[0] + 32 * k, ab, 32);
       memcpy(keys[1] + 32 * k, ab + 32, 32);
-      if (k == 0 || (j & 1) == 0) keys_c(j >> 1, u);
-      memcpy(keys[2] + 32 * k, u + 32 * (j & 1), 32);
+      memcpy(keys[2] + 32 * k, u + 32 * (s & 1), 32);
     }
     for (int st = 0; st < STREAMS_130; st++) {
-      chacha20_blocks(keys[st], (uint32_t)s, nonce_[st], ks, m);
+      chacha20_blocks(keys[st], (uint32_t)(first + b), nonce_[st], ks, m);
       xor_words(p + BLOCK_LEN_130 * b, ks, BLOCK_LEN_130 * m);
     }
     b += m;

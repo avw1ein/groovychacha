@@ -30,10 +30,10 @@ struct KeyMaterial {
   ~KeyMaterial();
 };
 
-// The same for format 1.3.0, once the salt and the three nonces are known. K is the 64 bytes of the key
-// file or of the phrase run through Argon2, and every key here is HMAC-SHA-512 under K of a label of its
-// own and the salt. The tweak key takes the nonces as well, so two files that share a salt still have
-// tweak keys of their own.
+// The same for formats 1.3.0 and 1.4.0, once the salt and the three nonces, and in format 1.4.0 n, are known.
+// K is the 64 bytes of the key file or of the phrase run through Argon2, and every key here is HMAC-SHA-512
+// under K of a label of its own and the salt. The tweak key takes the nonces as well, so two files that share
+// a salt still have tweak keys of their own.
 struct KeyMaterial130 {
   uint8_t tweakkey[64];  // keys the keys of the blocks
   uint8_t mackey[64];    // keys the tag
@@ -62,13 +62,15 @@ bool kdf_ok(const KdfParams &k);
 bool kdf_written(const KdfParams &k);
 
 // The keys of a file. A phrase fits every format, a key file only the formats of its size: error 5 for a
-// key file of eight keys in formats 1.0.0 and 1.2.0 and of four in format 1.3.0, so that no format takes
-// half of a key or stretches one.
+// key file of eight keys in formats 1.0.0 and 1.2.0 and of four in formats 1.3.0 and 1.4.0, so that no format
+// takes half of a key or stretches one.
 // Formats 1.0.0 and 1.2.0: the salt has SALT_LEN bytes.
 KeyMaterial derive_keys(const KeyInput &in, const uint8_t *salt, const KdfParams &kdf, Format format);
 // Format 1.3.0: the salt has SALT_LEN_130 bytes, and nonces are the STREAMS_130 nonces of the header, one
 // after the other.
 KeyMaterial130 derive_keys_130(const KeyInput &in, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf);
+// Format 1.4.0: as format 1.3.0, with n, the log2 of the blocks of a segment, in the tweak key.
+KeyMaterial130 derive_keys_140(const KeyInput &in, const uint8_t *salt, unsigned n, const uint8_t *nonces, const KdfParams &kdf);
 
 // The value of a hexadecimal digit, with bit 8 set if c is none, computed without a branch or a table
 // index on c (key digits are secret). Public for test/ct_valgrind.cpp.

@@ -87,27 +87,35 @@ enum { HDR_LEN = 4 + 4 + SALT_LEN + NONCE_LEN };  // magic, the four KDF bytes, 
 // The key K is KEY_LEN_130 bytes: eight lines of a key file, or the output of Argon2 for a phrase.
 enum { SALT_LEN_130 = 32, TAG_LEN_130 = 64, NL_130 = 8, KEY_LEN_130 = 8 * NL_130, BLOCK_LEN_130 = 64, STREAMS_130 = 3 };
 enum { HDR_LEN_130 = 4 + 4 + SALT_LEN_130 + STREAMS_130 * NONCE_LEN };  // magic, the four KDF bytes, salt, three nonces
+// A container of format 1.4.0 has the sizes of format 1.3.0 and one more byte in its header, n, after the KDF bytes:
+//   magic | log2(memory in KiB), passes, lanes, variant | n | salt | nonce A | nonce B | nonce C | ciphertext | HMAC-SHA-512 tag
+// Its blocks go in segments of 2^n blocks, and the three ChaCha20 keys of a segment serve all its blocks.
+enum { HDR_LEN_140 = 4 + 4 + 1 + SALT_LEN_130 + STREAMS_130 * NONCE_LEN };  // magic, the four KDF bytes, n, salt, three nonces
+// The n that each level writes, and the largest n that a file may hold: decryption takes 0 to N_MAX_140.
+enum { LEVEL_MAX = 0, LEVEL_HIGH = 5, LEVEL_MEDIUM = 8, N_MAX_140 = 16 };
+// The level that encryption writes when nothing asks for one.
+static const unsigned DEFAULT_LEVEL = LEVEL_MEDIUM;
 
 // Formats 1.0.0 and 1.2.0 differ in their name, which is in every label of their keys and tweaks, in their
 // magic, and in the message of a tweak, which holds the salt in format 1.2.0 (groovychacha_cipher.h).
-// Format 1.3.0 has keys, a cipher and sizes of its own.
-enum Format { FORMAT_100, FORMAT_120, FORMAT_130 };
+// Format 1.3.0 has keys, a cipher and sizes of its own, and format 1.4.0 those of format 1.3.0 with segments.
+enum Format { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 };
 struct FormatInfo {
   const char *name;     // hashed into the keys and written in the e-mail tag lines
   const char *version;  // the value of format= and of GROOVYCHACHA_FORMAT
   const char *magic;    // the first four bytes of a container
-  bool salt_in_tweak;   // the message of a tweak or a block key holds the salt (formats 1.2.0 and 1.3.0)
+  bool salt_in_tweak;   // the message of a tweak or a block key holds the salt (formats 1.2.0, 1.3.0 and 1.4.0)
   int keys;             // the keys of a key file: NL or NL_130
   size_t salt_len;
   size_t nonces;        // one, or one for each stream
   size_t block_len;
-  size_t hdr_len;       // magic, the four KDF bytes, salt, nonces
+  size_t hdr_len;       // magic, the four KDF bytes, n in format 1.4.0, salt, nonces
   size_t tag_len;
 };
 const FormatInfo &format_info(Format format);
 // The format whose magic the four bytes at p are; false if they are the magic of none.
 bool format_of_magic(const uint8_t *p, Format *format);
-// The format whose version v is, exactly ("1.0.0", "1.2.0", "1.3.0"); false if it names none.
+// The format whose version v is, exactly ("1.0.0", "1.2.0", "1.3.0", "1.4.0"); false if it names none.
 bool format_of_version(const std::string &v, Format *format);
 // The format that encryption writes when neither format= nor GROOVYCHACHA_FORMAT asks for one.
 static const Format DEFAULT_FORMAT = FORMAT_130;
