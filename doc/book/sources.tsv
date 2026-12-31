@@ -51,10 +51,11 @@ cl-1-4-0	dfede18e10c9c9cb	sec:cl-1-4-0	e206f37
 cl-1-4-0-added	004a1b16f27d8876	sec:cl-1-4-0	e206f37
 cl-1-4-0-changed	ac2b455d273568d6	sec:cl-1-4-0	e206f37
 cl-1-4-0-documentation	8187fe8690f7e5d5	sec:cl-1-4-0	e206f37
+cl-1-4-1	119c86c342948831	sec:cl-1-4-1	2196101
+cl-1-4-1-added	b2b8392177cab348	sec:cl-1-4-1	2196101
+cl-1-4-1-changed	4646d3de21bce902	sec:cl-1-4-1	2196101
 cl-lead	823264155a32f7c1	sec:cl-lead	a5b6174
-cl-unreleased	4402a9dbb7536371	sec:cl-unreleased	f640793
-cl-unreleased-added	b2b8392177cab348	sec:cl-unreleased	f640793
-cl-unreleased-changed	4646d3de21bce902	sec:cl-unreleased	f640793
+cl-unreleased	29e1e26b7452b063	sec:cl-unreleased	2196101
 rd-1	6a3029da57cf433e	sec:rd-1	868e0cc
 rd-1-files-of-earlier-releases	f65874d30d1747b1	sec:rd-1-files-of-earlier-releases	a5b6174
 rd-1-first-run	0cbc9fbca437ab59	sec:rd-1-first-run	a5b6174
@@ -91,7 +92,7 @@ se-verifying-a-build	f6cd89bb63a77321	sec:se-verifying-a-build	868e0cc
 se-verifying-a-download	e2046b2927305a21	sec:se-verifying-a-download	868e0cc
 se-what-groovychacha-is-meant-to-protect	8f1aaf53802bd665	sec:se-what-groovychacha-is-meant-to-protect	8c3213e
 se-what-has-not-been-verified	128ad78d00eb5883	sec:se-what-has-not-been-verified	a5b6174
-se-what-is-supported	be80f00b55447364	sec:se-what-is-supported	e206f37
+se-what-is-supported	417ec74f6a4ce969	sec:se-what-is-supported	2196101
 se-what-it-does-not-protect-against	c925d64e3fd236e9	sec:se-what-it-does-not-protect-against	a5b6174
 st-1	851725a9284e230b	sec:st-1	8c3213e
 st-10	ce20ed8e5c4818bc	sec:st-10	a5b6174

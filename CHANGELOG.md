@@ -13,7 +13,10 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
-The file format does not change.
+## [1.4.1] - 2026-12-31
+
+**The file format does not change**: the program reads and writes format GroovyChaCha 1.4.0, and release 1.4.0 and
+this one open each other's files.
 
 ### Changed
 
