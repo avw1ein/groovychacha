@@ -257,7 +257,7 @@ cat <<EOF
         { "name": "file-format", "value": "$(esc "$FORMAT")" },
         { "name": "source-commit", "value": "$COMMIT" },
         { "name": "source-tree-modified", "value": "$DIRTY" },
-        { "name": "bundled-implementations", "value": "ChaCha20 (RFC 8439), SHA-256 (FIPS 180-4), HMAC (RFC 2104), BLAKE2b (RFC 7693), Argon2i and Argon2id (RFC 9106), CRC-32 (IEEE 802.3), Unicode normalisation (UAX #15)" }
+        { "name": "bundled-implementations", "value": "ChaCha20 (RFC 8439), SHA-512 (FIPS 180-4), HMAC (RFC 2104), BLAKE2b (RFC 7693), Argon2i and Argon2id (RFC 9106), CRC-32 (IEEE 802.3), Unicode normalisation (UAX #15)" }
       ]
     }
   },

@@ -10,7 +10,7 @@
 // Run alone the program only exercises the same code and prints ok.
 //
 // In scope: ChaCha20 (the portable code, and the vector code where the build and the CPU have it),
-// SHA-256, SHA-512, HMAC, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
+// SHA-512, HMAC-SHA-512, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
 // file and from a phrase through Argon2i, the cipher with its keys of the segments, padding, and seal, the key
 // file parts (the keys of a segment hold the salt, and the tweak key the nonces and n, all public), at every
 // level. The canonical form of a phrase (the
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
   }
 
   if (fails) return 1;
-  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-256, SHA-512, HMAC, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal at every level; "
+  puts("ok: no branch or address depends on a secret in ChaCha20, SHA-512, HMAC-SHA-512, BLAKE2b, ct_equal, the hex decoder, key derivation (key file, and a phrase through Argon2i), the cipher and seal at every level; "
        "nor on the phrase in its canonical form and in the UTF-8 of a console line");
   return 0;
 }
