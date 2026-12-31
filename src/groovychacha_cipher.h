@@ -90,8 +90,8 @@ public:
 };
 
 // In place, for blocks of 32 bytes (formats 1.0.0 and 1.2.0) and of 64 (formats 1.3.0 and 1.4.0). Random fill plus a
-// masked length byte, always at least one byte of padding; unpad wipes the bytes it removes.
-void pad32(Buf &b, uint8_t lenmask);
+// masked length byte, always at least one byte of padding; unpad wipes the bytes it removes. The program
+// writes format 1.4.0 alone, so pad32 is with the sealing of the other formats in test/seal_frozen.cpp.
 void unpad32(Buf &b, uint8_t lenmask);
 void pad64(Buf &b, uint8_t lenmask);
 void unpad64(Buf &b, uint8_t lenmask);

@@ -24,41 +24,44 @@ struct Args {
   bool usephrase = false;
   bool requirelock = false;
   bool argon2i = false, argon2id = false;  // the phrase KDF; neither: the variables, else DEFAULT_KDF
-  bool format_given = false;  // format= names the format to write; else GROOVYCHACHA_FORMAT, else DEFAULT_FORMAT
-  Format format = DEFAULT_FORMAT;
+  bool level_given = false;  // level= names the level to write; else GROOVYCHACHA_LEVEL, else DEFAULT_LEVEL
+  unsigned level = DEFAULT_LEVEL;  // n of format 1.4.0: segments of 2^n blocks
   std::string in, out, keyfile;
 };
 
 void usage()
 {
-  const std::string unasked = format_info(DEFAULT_FORMAT).version;
   write_message(MSG_OUT,
     "GroovyChaCha " PACKAGE_VERSION " Copyright (C) by Andy van Wezel 2026\n\n"
     "Usage: groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile\n"
-    "                [format=1.0.0|1.2.0|1.3.0] [argon2i|argon2id] [requirelock]\n"
+    "                [level=medium|high|max] [argon2i|argon2id] [requirelock]\n"
     " e            Encryption.\n"
     " d            Decryption.\n"
     " em           Encryption to e-mail message.\n"
     " dm           Decryption from e-mail message.\n"
     " infile       Data to be en/decrypted.\n"
     " outfile      Result of en/decryption.\n"
-    " keyfile      Contains the keys: eight for format 1.3.0, four for formats 1.2.0 and 1.0.0.\n"
+    " keyfile      Contains the keys: eight for formats 1.4.0 and 1.3.0, four for formats 1.2.0\n"
+    "              and 1.0.0.\n"
     " phrase       Prompt for a phrase (20 to 1000 characters, 2 GiB of memory).\n"
-    " format=1.0.0, format=1.2.0, format=1.3.0\n"
-    "              Optional, when encrypting: the file format to write (or GROOVYCHACHA_FORMAT=1.0.0,\n"
-    "              =1.2.0 or =1.3.0). Without the word or the variable: " + unasked + ". Releases 1.0.0\n"
-    "              to 1.1.1 read format 1.0.0 only, releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0.\n"
-    "              A word goes before the variable. Decryption needs no word: the file says which\n"
-    "              format it is.\n"
+    " level=medium, level=high, level=max\n"
+    "              Optional, when encrypting: how many 512-bit blocks share their three ChaCha20\n"
+    "              keys, 256 (medium), 32 (high) or 1 (max), or GROOVYCHACHA_LEVEL=medium, =high or\n"
+    "              =max. Without the word or the variable: medium. A word goes before the variable.\n"
+    "              Decryption needs no word: the file says which level it is.\n"
     " argon2i, argon2id\n"
     "              Optional, when encrypting with phrase: how the phrase becomes keys. Argon2i\n"
     "              (the default; GROOVYCHACHA_ARGON2I=1) is for a machine shared with untrusted code,\n"
     "              Argon2id (GROOVYCHACHA_ARGON2ID=1) is about four times faster. A word goes before\n"
     "              a variable. Decryption needs no word.\n"
     " requirelock  Optional, with phrase: stop (error 15) if the 2 GiB cannot be locked in RAM.\n\n"
-    "*GroovyChaCha encrypts textfiles or executables in format 1.3.0, 1.2.0 or 1.0.0.\n"
-    " Format 1.3.0: three ChaCha20 streams on 512-bit blocks, every block with three 256-bit\n"
-    " keys of its own, under a 512-bit key. Output is authenticated (HMAC-SHA-512).\n"
+    "*GroovyChaCha encrypts textfiles or executables in format 1.4.0 and decrypts formats\n"
+    " 1.4.0, 1.3.0, 1.2.0 and 1.0.0. Release 1.3.0 reads formats 1.0.0 to 1.3.0, releases\n"
+    " 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0, releases 1.0.0 to 1.1.1 format 1.0.0 only.\n"
+    " Formats 1.4.0 and 1.3.0: three ChaCha20 streams on 512-bit blocks under a 512-bit key;\n"
+    " three 256-bit keys of their own serve every segment of 2^n blocks in format 1.4.0, with\n"
+    " n from the level, and every block in format 1.3.0. Output is authenticated\n"
+    " (HMAC-SHA-512).\n"
     " Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit\n"
     " tweak as its key, under a 256-bit key; in format 1.2.0 the message of every tweak also\n"
     " holds the salt of the file. Output is authenticated (HMAC-SHA-256).\n"
@@ -112,11 +115,11 @@ Args parse_args(const std::vector<std::string> &argv)
     } else if (name == "argon2id") {
       if (a.argon2id) { errarg = "argon2id"; errorexit(9); }
       a.argon2id = true;
-    } else if (name == "format=") {
-      if (a.format_given) { errarg = "format="; errorexit(9); }
-      // The value must name a format, also when decrypting, where it changes nothing.
-      if (!format_of_version(val, &a.format)) { errarg = arg; errorexit(4); }
-      a.format_given = true;
+    } else if (name == "level=") {
+      if (a.level_given) { errarg = "level="; errorexit(9); }
+      // The value must name a level, also when decrypting, where it changes nothing.
+      if (!level_of_name(val, &a.level)) { errarg = arg; errorexit(4); }
+      a.level_given = true;
     } else if (name == "phrase") {
       if (a.usephrase) { errarg = "phrase"; errorexit(9); }
       a.usephrase = true;
@@ -149,13 +152,13 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
   if (argv.size() == 1) { usage(); return 3; }
   Args args = parse_args(argv);
 
-  // What encryption writes. A word goes before a variable, and of the two KDF variables Argon2i goes
-  // first. Decryption follows the file: its magic or its tag lines for the format, its header for the
-  // KDF. All of it is settled before a phrase is asked for.
-  Format format = args.format;
-  if (args.encrypt && !args.format_given) {
-    const std::string v = format_requested();
-    if (!v.empty() && !format_of_version(v, &format)) { errarg = "GROOVYCHACHA_FORMAT"; errorexit(4); }
+  // What encryption writes: format 1.4.0 at a level. A word goes before a variable, and of the two KDF
+  // variables Argon2i goes first. Decryption follows the file: its magic or its tag lines for the format,
+  // its header for the level and the KDF. All of it is settled before a phrase is asked for.
+  unsigned level = args.level;
+  if (args.encrypt && !args.level_given) {
+    const std::string v = level_requested();
+    if (!v.empty() && !level_of_name(v, &level)) { errarg = "GROOVYCHACHA_LEVEL"; errorexit(4); }
   }
   KdfParams kdf = KEYFILE_KDF;
   if (args.usephrase)
@@ -179,8 +182,8 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
 
   Buf d = readfile(args.in);
   if (args.encrypt) {
-    seal(d, keys, format, kdf);
-    if (!args.binary) d = high2low(d, format);
+    seal(d, keys, level, kdf);
+    if (!args.binary) d = high2low(d, FORMAT_140);
   } else if (args.binary) {
     unseal(d, keys);
   } else {

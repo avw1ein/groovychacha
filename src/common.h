@@ -93,8 +93,10 @@ enum { HDR_LEN_130 = 4 + 4 + SALT_LEN_130 + STREAMS_130 * NONCE_LEN };  // magic
 enum { HDR_LEN_140 = 4 + 4 + 1 + SALT_LEN_130 + STREAMS_130 * NONCE_LEN };  // magic, the four KDF bytes, n, salt, three nonces
 // The n that each level writes, and the largest n that a file may hold: decryption takes 0 to N_MAX_140.
 enum { LEVEL_MAX = 0, LEVEL_HIGH = 5, LEVEL_MEDIUM = 8, N_MAX_140 = 16 };
-// The level that encryption writes when nothing asks for one.
+// The level that encryption writes when neither level= nor GROOVYCHACHA_LEVEL asks for one.
 static const unsigned DEFAULT_LEVEL = LEVEL_MEDIUM;
+// The n of the level that v names, in any case ("medium", "High", "MAX"); false if it names none.
+bool level_of_name(const std::string &v, unsigned *n);
 
 // Formats 1.0.0 and 1.2.0 differ in their name, which is in every label of their keys and tweaks, in their
 // magic, and in the message of a tweak, which holds the salt in format 1.2.0 (groovychacha_cipher.h).
@@ -102,7 +104,7 @@ static const unsigned DEFAULT_LEVEL = LEVEL_MEDIUM;
 enum Format { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 };
 struct FormatInfo {
   const char *name;     // hashed into the keys and written in the e-mail tag lines
-  const char *version;  // the value of format= and of GROOVYCHACHA_FORMAT
+  const char *version;  // "1.0.0" and so on, in messages
   const char *magic;    // the first four bytes of a container
   bool salt_in_tweak;   // the message of a tweak or a block key holds the salt (formats 1.2.0, 1.3.0 and 1.4.0)
   int keys;             // the keys of a key file: NL or NL_130
@@ -115,10 +117,6 @@ struct FormatInfo {
 const FormatInfo &format_info(Format format);
 // The format whose magic the four bytes at p are; false if they are the magic of none.
 bool format_of_magic(const uint8_t *p, Format *format);
-// The format whose version v is, exactly ("1.0.0", "1.2.0", "1.3.0", "1.4.0"); false if it names none.
-bool format_of_version(const std::string &v, Format *format);
-// The format that encryption writes when neither format= nor GROOVYCHACHA_FORMAT asks for one.
-static const Format DEFAULT_FORMAT = FORMAT_130;
 
 enum { KDF_ARGON2ID = 0, KDF_ARGON2I = 1 };  // the variant byte of the header
 struct KdfParams { uint32_t logm, t, p, variant; };

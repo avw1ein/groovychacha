@@ -670,9 +670,9 @@ bool argon2id_requested()
   return v && v[0] == '1' && v[1] == '\0';
 }
 
-std::string format_requested()
+std::string level_requested()
 {
-  const char *v = getenv("GROOVYCHACHA_FORMAT");
+  const char *v = getenv("GROOVYCHACHA_LEVEL");
   if (!v) return std::string();
   std::string r(v);
   for (char c : r)

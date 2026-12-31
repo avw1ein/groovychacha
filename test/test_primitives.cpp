@@ -20,6 +20,7 @@
 #include "keys.h"
 #include "platform.h"
 #include "groovychacha_cipher.h"
+#include "seal_frozen.h"
 #include "sha256.h"
 #include "sha512.h"
 #include "test_os.h"
@@ -559,8 +560,8 @@ int main()
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf f1 = msg, f2 = msg;
-    seal(f1, ki, FORMAT_100, KEYFILE_KDF);
-    seal(f2, ki, FORMAT_100, KEYFILE_KDF);
+    seal_frozen(f1, ki, FORMAT_100, KEYFILE_KDF);
+    seal_frozen(f2, ki, FORMAT_100, KEYFILE_KDF);
     size_t want = HDR_LEN + BLOCK_LEN * (msg.size() / BLOCK_LEN + 1) + TAG_LEN;
     if (f1.size() != want || memcmp(f1.data(), MAGIC_100, 4) != 0 || f1[7] != 0) { puts("FAIL: container format"); fails++; }
     if (!memcmp(&f1[8], &f2[8], SALT_LEN)) { puts("FAIL: salt repeated"); fails++; }
@@ -587,7 +588,7 @@ int main()
     randbytes(msg.data(), msg.size());
     Buf f = msg;
     KdfParams small = { 10, 1, 1, KDF_ARGON2ID };
-    seal(f, ki, FORMAT_100, small);
+    seal_frozen(f, ki, FORMAT_100, small);
     if (f[4] != 10 || f[5] != 1 || f[6] != 1 || f[7] != 0) { puts("FAIL: KDF parameters not in header"); fails++; }
     Buf refused = f;
     if (exit_code([&] { unseal(refused, ki); }) != 13 || refused != f) { puts("FAIL: a container with a 1 MiB table is not refused"); fails++; }
@@ -599,7 +600,7 @@ int main()
     // other variant, or to an unknown one) is error 13 and never a decryption.
     Buf fi = msg;
     KdfParams small_i = { 10, 3, 1, KDF_ARGON2I };
-    seal(fi, ki, FORMAT_100, small_i);
+    seal_frozen(fi, ki, FORMAT_100, small_i);
     if (fi[4] != 10 || fi[5] != 3 || fi[6] != 1 || fi[7] != 1) { puts("FAIL: Argon2i parameters not in header"); fails++; }
     Buf tampered = fi;
     for (uint8_t v : { (uint8_t)0, (uint8_t)2 }) {
@@ -635,8 +636,8 @@ int main()
     if (!ok) { puts("FAIL: format 1.4.0, its magic and its levels"); fails++; }
   }
 
-  // The four formats: their names, versions, magics, tweak messages and sizes, which format a magic and a
-  // version name, and none for anything else.
+  // The four formats: their names, versions, magics, tweak messages and sizes, which format a magic names,
+  // and none for anything else. The levels: which n each name gives, in any case, and none for anything else.
   {
     const FormatInfo &a = format_info(FORMAT_100), &b = format_info(FORMAT_120), &c = format_info(FORMAT_130), &d = format_info(FORMAT_140);
     bool ok = !strcmp(a.name, FORMAT_NAME_100) && !strcmp(a.version, "1.0.0") && !memcmp(a.magic, MAGIC_100, 4) && !a.salt_in_tweak &&
@@ -654,13 +655,19 @@ int main()
     for (Format want : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 }) {
       f = want == FORMAT_100 ? FORMAT_130 : FORMAT_100;
       if (!format_of_magic((const uint8_t *)format_info(want).magic, &f) || f != want) { printf("FAIL: format_of_magic of %s\n", format_info(want).name); fails++; }
-      f = want == FORMAT_100 ? FORMAT_130 : FORMAT_100;
-      if (!format_of_version(format_info(want).version, &f) || f != want) { printf("FAIL: format_of_version of %s\n", format_info(want).name); fails++; }
     }
     for (const char *m : { "GC\x01\x10", "GC\x01\x21", "GC\x01\x31", "GC\x01\x41", "GC\x01\x50", "GC\x02\x00", "gc\x01\x00", "\0\0\0\0" })
       if (format_of_magic((const uint8_t *)m, &f)) { printf("FAIL: format_of_magic takes %02x %02x %02x %02x\n", m[0] & 0xff, m[1] & 0xff, m[2] & 0xff, m[3] & 0xff); fails++; }
-    for (const char *v : { "1.2", "1.1.0", "", " 1.2.0", "1.2.0 ", "2.0.0", "1.0.0.0", "GroovyChaCha 1.2.0", "1.3", "1.3.1", "1.4", "1.4.1", "1.5.0", "GroovyChaCha 1.4.0" })
-      if (format_of_version(v, &f)) { printf("FAIL: format_of_version takes \"%s\"\n", v); fails++; }
+    const struct { const char *name; unsigned n; } levels[] = {
+      { "medium", LEVEL_MEDIUM }, { "high", LEVEL_HIGH }, { "max", LEVEL_MAX }, { "MEDIUM", LEVEL_MEDIUM }, { "High", LEVEL_HIGH }, { "mAX", LEVEL_MAX } };
+    for (const auto &l : levels) {
+      unsigned n = 99;
+      if (!level_of_name(l.name, &n) || n != l.n) { printf("FAIL: level_of_name of %s\n", l.name); fails++; }
+    }
+    for (const char *v : { "", "med", "mediu", "medium ", " high", "max2", "min", "low", "0", "5", "8", "1.4.0", "level=max", "maximum", "h\xc3\xafgh" }) {
+      unsigned n = 99;
+      if (level_of_name(v, &n) || n != 99) { printf("FAIL: level_of_name takes \"%s\"\n", v); fails++; }
+    }
   }
 
   // unseal takes only the magic of the format. Error 13, with nothing decrypted: another magic, and a
@@ -677,7 +684,7 @@ int main()
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
-    seal(sealed, ki, fmt, KEYFILE_KDF);
+    seal_format(sealed, ki, fmt, KEYFILE_KDF);
     Buf t;
     for (int at = 0; at < 4; at++)
       for (int flip : { 0x01, 0x10, 0x20, 0x30, 0x80 }) {
@@ -1213,8 +1220,8 @@ int main()
       Buf msg(n);
       randbytes(msg.data(), n);
       Buf f = msg, g = msg;
-      seal(f, k, fmt, KEYFILE_KDF);
-      seal(g, k, fmt, KEYFILE_KDF);
+      seal_format(f, k, fmt, KEYFILE_KDF);
+      seal_format(g, k, fmt, KEYFILE_KDF);
       const size_t nonce_at = fi.hdr_len - NONCE_LEN * fi.nonces, salt_at = nonce_at - fi.salt_len;
       if (f.size() != fi.hdr_len + fi.block_len * (n / fi.block_len + 1) + fi.tag_len || memcmp(f.data(), fi.magic, 4) != 0) { printf("FAIL: container of %zu bytes in %s\n", n, fi.name); fails++; }
       if (fmt == FORMAT_140 && f[8] != DEFAULT_LEVEL) { printf("FAIL: a container of %s without n holds %u\n", fi.name, f[8]); fails++; }
@@ -1256,7 +1263,7 @@ int main()
     for (Format fmt : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 })
     for (const KdfParams &small : { KdfParams{ 10, 1, 1, KDF_ARGON2ID }, KdfParams{ 10, 3, 1, KDF_ARGON2I } }) {
       Buf f = msg;
-      seal(f, phrase, fmt, small);
+      seal_format(f, phrase, fmt, small);
       if (f[4] != small.logm || f[5] != small.t || f[6] != small.p || f[7] != small.variant) { puts("FAIL: KDF parameters not in header"); fails++; }
       Buf refused = f;
       phrase.any_kdf = false;
@@ -1698,9 +1705,9 @@ int main()
     for (Format fmt : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 }) {
       const KeyInput &fits = format_info(fmt).keys == NL_130 ? eight : four, &misfit = format_info(fmt).keys == NL_130 ? four : eight;
       Buf t = msg;
-      if (exit_code([&] { seal(t, misfit, fmt, KEYFILE_KDF); }) != 5 || t != msg) { printf("FAIL: %s seals with a key file that does not fit\n", format_info(fmt).name); fails++; }
+      if (exit_code([&] { seal_format(t, misfit, fmt, KEYFILE_KDF); }) != 5 || t != msg) { printf("FAIL: %s seals with a key file that does not fit\n", format_info(fmt).name); fails++; }
       Buf sealed = msg;
-      seal(sealed, fits, fmt, KEYFILE_KDF);
+      seal_format(sealed, fits, fmt, KEYFILE_KDF);
       t = sealed;
       if (exit_code([&] { unseal(t, misfit); }) != 5 || t != sealed) { printf("FAIL: %s opens with a key file that does not fit\n", format_info(fmt).name); fails++; }
       unseal(sealed, fits);
@@ -1722,7 +1729,7 @@ int main()
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
-    seal(sealed, ki, fmt, KEYFILE_KDF);
+    seal_format(sealed, ki, fmt, KEYFILE_KDF);
     for (size_t i = 0; i + 16 <= sealed.size(); i++)
       if (!memcmp(&sealed[i], msg.data(), 16) || !memcmp(&sealed[i], msg.data() + msg.size() - 16, 16)) { printf("FAIL: plaintext left in a sealed buffer of %s\n", format_info(fmt).name); fails++; break; }
     Buf t;
@@ -1738,7 +1745,8 @@ int main()
 
   // n in the header of format 1.4.0: every n from 0 to 16 seals and opens, with the n in its header; a header
   // whose n was changed is error 13 (the tag); and an n from 17 to 255 is error 13 before any key is derived,
-  // so also with a key file of four keys, which would be error 5, and with nothing decrypted.
+  // so also with a key file of four keys, which would be error 5, and with nothing decrypted. seal takes no n
+  // above 16 either: error 13, with the data as it was.
   {
     KeyInput ki, four;
     ki.nkeys = NL_130;
@@ -1748,7 +1756,7 @@ int main()
     randbytes(msg.data(), msg.size());
     for (unsigned n = 0; n <= N_MAX_140; n++) {
       Buf f = msg;
-      seal(f, ki, FORMAT_140, KEYFILE_KDF, n);
+      seal(f, ki, n, KEYFILE_KDF);
       if (f[8] != n) { printf("FAIL: a container of 1.4.0 sealed with n = %u holds %u\n", n, f[8]); fails++; }
       for (unsigned other : { n ^ 1u, (n + 8) % 17 }) {
         Buf t = f;
@@ -1759,12 +1767,16 @@ int main()
       if (f != msg) { printf("FAIL: seal and unseal of 1.4.0 with n = %u\n", n); fails++; }
     }
     Buf f = msg;
-    seal(f, ki, FORMAT_140, KEYFILE_KDF);
+    seal(f, ki, DEFAULT_LEVEL, KEYFILE_KDF);
     for (unsigned bad = N_MAX_140 + 1; bad < 256; bad++) {
       Buf t = f;
       t[8] = (uint8_t)bad;
       Buf u = t;
       if (exit_code([&] { unseal(t, ki); }) != 13 || t != u || exit_code([&] { unseal(u, four); }) != 13 || u != t) { printf("FAIL: a container of 1.4.0 with n = %u is not error 13 before the keys\n", bad); fails++; }
+    }
+    for (unsigned bad : { N_MAX_140 + 1u, 255u, 256u, 0xFFFFFFFFu }) {
+      Buf t = msg;
+      if (exit_code([&] { seal(t, ki, bad, KEYFILE_KDF); }) != 13 || t != msg) { printf("FAIL: seal takes n = %u\n", bad); fails++; }
     }
   }
 
@@ -2459,7 +2471,7 @@ int main()
        "ChaCha20 portable code and vector code agree; keys, tweak and block known answers of the four formats, the counter wrap, containers "
        "of 1.3.0 and 1.4.0 from another implementation; the segments of 1.4.0 for every n, and n in its header; padding; container; key, "
        "salt, n, tweak key, nonce and tweak dependence; ChaCha20 key diffusion; "
-       "what the destructors leave; fresh salt and nonces per container; the four formats, their magics and e-mail text; a key file of the "
+       "what the destructors leave; fresh salt and nonces per container; the four formats, their magics and e-mail text; the names of the levels; seal of 1.4.0 at every n and no other; a key file of the "
        "size of its format; errors as exceptions; key file parser of four and eight keys; secret buffers; "
        "key files and e-mail text in other line endings and encodings; normalisation; phrase canonical form; "
        "the normaliser against its reference, its sort and its bounds; Hangul; the longest phrase; Unicode tables");

@@ -244,9 +244,9 @@ if(GROOVYCHACHA_FUZZ)
   endif()
   enable_testing()
   set(FUZZ_FLAGS -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
-  add_executable(fuzz_parsers test/fuzz_parsers.cpp ${GROOVYCHACHA_CORE_SOURCES})
+  add_executable(fuzz_parsers test/fuzz_parsers.cpp test/seal_frozen.cpp ${GROOVYCHACHA_CORE_SOURCES})
   # The control: the same with a fault in it that the fuzzer must find.
-  add_executable(fuzz_control test/fuzz_parsers.cpp ${GROOVYCHACHA_CORE_SOURCES})
+  add_executable(fuzz_control test/fuzz_parsers.cpp test/seal_frozen.cpp ${GROOVYCHACHA_CORE_SOURCES})
   target_compile_definitions(fuzz_control PRIVATE GROOVYCHACHA_FUZZ_CONTROL)
   foreach(target fuzz_parsers fuzz_control)
     target_include_directories(${target} PRIVATE src)
@@ -254,22 +254,26 @@ if(GROOVYCHACHA_FUZZ)
     target_link_options(${target} PRIVATE ${FUZZ_FLAGS})
   endforeach()
 
-  # The seeds: the fixtures behind the byte that chooses the case and the format (b % 5 and b / 5 % 3: the
-  # digit 2 is 50, case 0 in format 1.2.0, and so on; the fixtures of 1.3.0 behind 7 and 8, cases 0 and 1
-  # in 1.3.0, which give them the eight keys of the format), and a short text for each of the other
-  # cases, in each format where the case writes (63 and 64 are cases 3 and 4 in 1.0.0, 58 and 59 in
-  # 1.3.0). What the fuzzer finds goes to corpus/, for the next run.
+  # The seeds: the fixtures behind the byte that chooses the case and the format (b % 5 and b / 5 % 4: the
+  # letter A is 65, case 0 in format 1.2.0, B case 1, which give the fixtures of 1.0.0 and 1.2.0 the four
+  # keys of their formats; the fixtures of 1.3.0 and 1.4.0 behind 7 and 8, cases 0 and 1 in 1.4.0, which
+  # give them eight keys), and a short text for each of the other cases, in each format where the case
+  # writes (63 and 64 are cases 3 and 4 in 1.0.0, 0 and 1 in 1.2.0, 5 and 6 in 1.3.0, 58 in 1.4.0, and 19,
+  # 119 and 179 case 4 in 1.4.0 at n = 0, 5 and 8, b / 20). What the fuzzer finds goes to corpus/, for
+  # the next run.
   set(FUZZ_DIR ${CMAKE_BINARY_DIR}/fuzz)
+  file(REMOVE_RECURSE ${FUZZ_DIR}/seeds)  # the seeds are those of this configure, and nothing of an earlier one
   file(MAKE_DIRECTORY ${FUZZ_DIR}/seeds ${FUZZ_DIR}/corpus ${FUZZ_DIR}/control)
   file(GLOB FUZZ_FIXTURES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hello.gcha
     ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.0.0/* ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.2.0/*)
-  file(GLOB FUZZ_FIXTURES_130 RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.3.0/*)
-  foreach(case 2 3 7 8)
+  file(GLOB FUZZ_FIXTURES_512 RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.3.0/*
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/format-1.4.0/*)
+  foreach(case A B 7 8)
     file(WRITE ${FUZZ_DIR}/case-${case} ${case})
-    if(case LESS 7)
+    if(case STREQUAL "A" OR case STREQUAL "B")
       set(fixtures ${FUZZ_FIXTURES})
     else()
-      set(fixtures ${FUZZ_FIXTURES_130})
+      set(fixtures ${FUZZ_FIXTURES_512})
     endif()
     foreach(fixture ${fixtures})
       string(REPLACE "/" "-" name ${fixture})  # the directories have files of the same names
@@ -282,15 +286,22 @@ if(GROOVYCHACHA_FUZZ)
   endforeach()
   string(ASCII 63 text_100)
   string(ASCII 64 data_100)
-  string(ASCII 58 text_130)
-  string(ASCII 59 data_130)
+  string(ASCII 58 text_140)
   file(WRITE ${FUZZ_DIR}/seeds/4-phrase "4a phrase of more than twenty characters")
-  file(WRITE ${FUZZ_DIR}/seeds/5-text "5some data for the e-mail text")
-  file(WRITE ${FUZZ_DIR}/seeds/6-data "6some data for the container")
   file(WRITE ${FUZZ_DIR}/seeds/5-text-100 "${text_100}some data for the e-mail text")
   file(WRITE ${FUZZ_DIR}/seeds/6-data-100 "${data_100}some data for the container")
-  file(WRITE ${FUZZ_DIR}/seeds/5-text-130 "${text_130}some data for the e-mail text")
-  file(WRITE ${FUZZ_DIR}/seeds/6-data-130 "${data_130}some data for the container")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text-120 "0some data for the e-mail text")
+  file(WRITE ${FUZZ_DIR}/seeds/6-data-120 "1some data for the container")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text-130 "5some data for the e-mail text")
+  file(WRITE ${FUZZ_DIR}/seeds/6-data-130 "6some data for the container")
+  file(WRITE ${FUZZ_DIR}/seeds/5-text-140 "${text_140}some data for the e-mail text")
+  foreach(level max:19 high:119 medium:179)
+    string(REPLACE ":" ";" level ${level})
+    list(GET level 0 name)
+    list(GET level 1 byte)
+    string(ASCII ${byte} first)
+    file(WRITE ${FUZZ_DIR}/seeds/6-data-140-${name} "${first}some data for the container, in segments")
+  endforeach()
 
   # -close_fd_mask=2 silences the error messages of the program, not those of the fuzzer. The control ends
   # at its first find, which takes a few thousand runs as a rule and some tens of thousands at most: a second
@@ -308,10 +319,10 @@ if(GROOVYCHACHA_BUILD_TESTS AND GROOVYCHACHA_BIG_ENDIAN_TEST)
   # end-to-end test is not run: QEMU does not hold a child to an address-space limit, and the residue
   # scan reads little-endian marks.
   enable_testing()
-  add_executable(test_primitives test/test_primitives.cpp test/text_reference.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
+  add_executable(test_primitives test/test_primitives.cpp test/text_reference.cpp test/seal_frozen.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
   target_link_libraries(test_primitives PRIVATE groovychacha_core)
   add_test(NAME primitives COMMAND test_primitives)
-  add_executable(test_e2e test/test_e2e.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
+  add_executable(test_e2e test/test_e2e.cpp test/seal_frozen.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
   target_link_libraries(test_e2e PRIVATE groovychacha_core)
   add_test(NAME interop
     COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DDIR=${CMAKE_BINARY_DIR}/interop
@@ -321,7 +332,7 @@ if(GROOVYCHACHA_BUILD_TESTS AND GROOVYCHACHA_BIG_ENDIAN_TEST)
 elseif(GROOVYCHACHA_BUILD_TESTS)
   enable_testing()
 
-  add_executable(test_primitives test/test_primitives.cpp test/text_reference.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
+  add_executable(test_primitives test/test_primitives.cpp test/text_reference.cpp test/seal_frozen.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
   target_link_libraries(test_primitives PRIVATE groovychacha_core)
   if(WIN32)
     target_link_libraries(test_primitives PRIVATE psapi advapi32)  # QueryWorkingSetEx: which pages are locked; advapi32: the access control list
@@ -339,7 +350,7 @@ elseif(GROOVYCHACHA_BUILD_TESTS)
               -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_hardening.cmake)
   endif()
   # End-to-end tests: the real binary, on every OS the same way.
-  add_executable(test_e2e test/test_e2e.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
+  add_executable(test_e2e test/test_e2e.cpp test/seal_frozen.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
   target_link_libraries(test_e2e PRIVATE groovychacha_core)
   if(MSVC)
     target_compile_options(test_e2e PRIVATE /wd4456)
@@ -386,7 +397,7 @@ elseif(GROOVYCHACHA_BUILD_TESTS)
   include(CheckIncludeFileCXX)
   check_include_file_cxx(valgrind/memcheck.h GROOVYCHACHA_HAVE_MEMCHECK_H)
   if(GROOVYCHACHA_VALGRIND AND GROOVYCHACHA_HAVE_MEMCHECK_H AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND NOT GROOVYCHACHA_SANITIZE)
-    add_executable(ct_valgrind test/ct_valgrind.cpp)
+    add_executable(ct_valgrind test/ct_valgrind.cpp test/seal_frozen.cpp)
     target_link_libraries(ct_valgrind PRIVATE groovychacha_core)
     add_test(NAME ct_valgrind COMMAND ${GROOVYCHACHA_VALGRIND} --error-exitcode=99 --exit-on-first-error=no -q $<TARGET_FILE:ct_valgrind>)
     add_test(NAME ct_valgrind_detects_a_leak COMMAND ${GROOVYCHACHA_VALGRIND} --error-exitcode=99 -q $<TARGET_FILE:ct_valgrind> --leak)
@@ -395,7 +406,7 @@ elseif(GROOVYCHACHA_BUILD_TESTS)
   endif()
 
   if(GROOVYCHACHA_TIMING_TESTS)
-    add_executable(ct_timing test/ct_timing.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
+    add_executable(ct_timing test/ct_timing.cpp test/seal_frozen.cpp ${GROOVYCHACHA_TEST_OS_SOURCE})
     target_link_libraries(ct_timing PRIVATE groovychacha_core)
     add_test(NAME ct_timing COMMAND ct_timing ${GROOVYCHACHA_TIMING_SCALE})
     # Measures time: nothing else of this build runs beside it (ctest -j).

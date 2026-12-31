@@ -159,18 +159,9 @@ void GroovyChaChaCipher512::crypt(uint8_t *p, size_t n, uint64_t first) const
   wipe(ks, sizeof ks);
 }
 
-// The last byte holds the number of data bytes in the last block, 0 to 31, in its low five bits and
-// random bits above them, XORed with the mask; the bytes between the data and it are random.
-void pad32(Buf &b, uint8_t lenmask)
-{
-  size_t cnt = b.size() % BLOCK_LEN, len = b.size();
-  const size_t padded = checked_add(len - cnt, BLOCK_LEN);
-  b.reserve(padded);
-  b.resize(padded);
-  randbytes(&b[len], BLOCK_LEN - cnt);
-  b[b.size() - 1] = (uint8_t)(((b[b.size() - 1] & 0xE0) | cnt) ^ lenmask);
-}
-
+// The last byte of the padding of formats 1.0.0 and 1.2.0 (pad32 in test/seal_frozen.cpp) holds the number
+// of data bytes in the last block, 0 to 31, in its low five bits and random bits above them, XORed with the
+// mask.
 void unpad32(Buf &b, uint8_t lenmask)
 {
   size_t cnt = (uint8_t)(b[b.size() - 1] ^ lenmask) & (BLOCK_LEN - 1);

@@ -33,10 +33,13 @@ bool format_of_magic(const uint8_t *p, Format *format)
   return false;
 }
 
-bool format_of_version(const std::string &v, Format *format)
+bool level_of_name(const std::string &v, unsigned *n)
 {
-  for (Format f : { FORMAT_100, FORMAT_120, FORMAT_130, FORMAT_140 })
-    if (v == FORMATS[f].version) { *format = f; return true; }
+  static const struct { const char *name; unsigned n; } levels[] = { { "medium", LEVEL_MEDIUM }, { "high", LEVEL_HIGH }, { "max", LEVEL_MAX } };
+  std::string lower(v);
+  for (char &c : lower) c = (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  for (const auto &l : levels)
+    if (lower == l.name) { *n = l.n; return true; }
   return false;
 }
 
