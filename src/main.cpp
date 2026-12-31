@@ -46,7 +46,7 @@ void usage()
     " phrase       Prompt for a phrase (20 to 1000 characters, 2 GiB of memory).\n"
     " level=medium, level=high, level=max\n"
     "              Optional, when encrypting: how many 512-bit blocks share their three ChaCha20\n"
-    "              keys, 256 (medium), 32 (high) or 1 (max), or GROOVYCHACHA_LEVEL=medium, =high or\n"
+    "              keys, 256 (medium), 4 (high) or 1 (max), or GROOVYCHACHA_LEVEL=medium, =high or\n"
     "              =max. Without the word or the variable: medium. A word goes before the variable.\n"
     "              Decryption needs no word: the file says which level it is.\n"
     " argon2i, argon2id\n"

@@ -14,7 +14,7 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 Release 1.3.0 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. `main` reads and writes file
 format 1.4.0: three ChaCha20 streams on 512-bit blocks, HMAC-SHA-512 and a 512-bit key, with three 256-bit keys per
-segment of 2^n blocks: 256 blocks at the level `medium`, the default, 32 at `high` and one at `max`. Release 1.3.0
+segment of 2^n blocks: 256 blocks at the level `medium`, the default, 4 at `high` and one at `max`. Release 1.3.0
 reads and writes the file formats up to its own; the README, section 1, "Files of earlier releases", says how their
 files are kept and how a fix for them would come. The format does not change: a change to the bytes of a file
 or to their meaning is a format with a name and magic bytes of its own, added next to this one and announced in the
@@ -44,7 +44,7 @@ any block, so a known block does not give its keys away; that takes ChaCha20 not
 fix them: a meet-in-the-middle finds them with about 2^512 steps and memory for 2^256 keystream blocks,
 the level of the key search, and they open that segment of that file alone, 16 KiB at `medium`. The
 published attacks on ChaCha reach 7.5 of its 20 rounds and need many keystream blocks of one key, 2^27
-at the least; a key makes 256 at `medium` and 32 at `high`. **The strength figures are estimates.**
+at the least; a key makes 256 at `medium` and 4 at `high`. **The strength figures are estimates.**
 
 A salt used twice, a chance of about 2^-193 for 2^32 files, gives two files one MAC key and nothing
 else, since the tweak key, which makes the keys of the segments, takes the three nonces and n as well.

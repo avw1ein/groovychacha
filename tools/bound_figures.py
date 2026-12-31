@@ -117,7 +117,7 @@ def compressions(blocks, n):
 print("1. Sections 2.1 and 13")
 year = Fraction(36525 * 86400, 100)
 check(round(lg(year), 1) == 24.9, f"a year has {int(year)} seconds, 2^{lg(year):.3f}")
-speeds = (("max", 0, 346, "48", 758000, 44.4), ("high", 5, 86, "195", 3048000, 46.5), ("medium", 8, 79, "212", 3318000, 46.6))
+speeds = (("max", 0, 346, "48", 758000, 44.4), ("high", 2, 146, "115", 1796000, 45.7), ("medium", 8, 79, "212", 3318000, 46.6))
 blocks = {}
 for name, n, ms, mbs, per_second, per_year in speeds:
     r = Fraction(16 * 2**20 * 1000, ms)  # 16 MiB in ms milliseconds (section 13)
@@ -128,25 +128,29 @@ for name, n, ms, mbs, per_second, per_year in speeds:
           f"2^{lg(blocks[name]):.3f} in a year")
 check(round(lg(Fraction(2**128) / blocks["max"]), 1) == 83.6 and 2**128 * 64 == 2**134,
       f"2^128 blocks, 2^134 bytes, take 2^{lg(Fraction(2**128) / blocks['max']):.3f} years of one core at max")
-portable = {"medium": 140, "high": 146, "max": 408}
+portable = {"medium": 140, "high": 205, "max": 408}
 rates = {name: 16 * 2**20 / ms / 1000 for name, ms in portable.items()}
-check([f"{rates[x]:.0f}" for x in ("medium", "high", "max")] == ["120", "115", "41"] and round(140 / 79, 1) == 1.8
+check([f"{rates[x]:.0f}" for x in ("medium", "high", "max")] == ["120", "82", "41"] and round(140 / 79, 1) == 1.8 and round(205 / 146, 1) == 1.4
+      and round(146 / 79, 1) == 1.8 and round(146 / 346, 2) == 0.42
       and round(346 / 79, 1) == 4.4,
-      "with the portable ChaCha20 code, 16 MiB in 0.140 s, 0.146 s and 0.408 s: "
+      "with the portable ChaCha20 code, 16 MiB in 0.140 s, 0.205 s and 0.408 s: "
       + ", ".join(f"{x} {rates[x]:.2f} MB/s" for x in ("medium", "high", "max"))
-      + f"; the vector code {140 / 79:.2f} times as fast at medium; medium {346 / 79:.2f} times as fast as max")
+      + f"; the vector code {140 / 79:.2f} times as fast at medium and {205 / 146:.2f} times at high; medium {346 / 79:.2f} "
+      f"times as fast as max; high takes {146 / 79:.2f} times the time of medium and {146 / 346:.2f} times that of max")
 counts = [compressions(1, 8), compressions(3, 8), compressions(300, 8), compressions(300, 5), compressions(300, 0)]
 check(counts == [19, 20, 170, 194, 1064] and 19150 // 64 + 1 == 300 and 77 + 64 * 300 + 64 == 19341
       and all(compressions(b, 0) == 13 + 2 * b + 2 * -(-b // 2) + -(-(94 + 64 * b) // 128) for b in range(1, 50)),
       "SHA-512 compressions of a file: 19 for one block, 20 for three blocks at n = 8, and for the 300 blocks of "
       "segments.txt (19150 bytes, files of 19341) 170 at n = 8, 194 at n = 5 and 1064 at n = 0")
 mib = 2**20 // 64 + 1
-big = [compressions(mib, n) for n in (8, 5, 0)]
-check(mib == 16385 and big == [8403, 9747, 57363] and [-(-mib // 2**n) for n in (8, 5, 0)] == [65, 513, 16385]
-      and 77 + 64 * mib + 64 == 1048781 and [round(0.5 + 3 / 2**n, 2) for n in (8, 5, 0)] == [0.51, 0.59, 3.5]
-      and round(3 / 2**5, 3) == 0.094 and round(3 / 2**8, 3) == 0.012,
-      "1 MiB of message: 16385 blocks in 65, 513 and 16385 segments, a file of 1048781 bytes, and "
-      f"{big[0]}, {big[1]} and {big[2]} compressions at n = 8, 5 and 0; per block 0.5 + 3/2^n: 0.51, 0.59, 3.5")
+big = [compressions(mib, n) for n in (8, 2, 0)]
+check(mib == 16385 and big == [8403, 20499, 57363] and [-(-mib // 2**n) for n in (8, 2, 0)] == [65, 4097, 16385]
+      and 77 + 64 * mib + 64 == 1048781 and [round(0.5 + 3 / 2**n, 2) for n in (8, 2, 0)] == [0.51, 1.25, 3.5]
+      and round(3 / 2**2, 3) == 0.75 and round(3 / 2**8, 3) == 0.012
+      and compressions(300, 2) == 390 and -(-300 // 2**2) == 75,
+      "1 MiB of message: 16385 blocks in 65, 4097 and 16385 segments, a file of 1048781 bytes, and "
+      f"{big[0]}, {big[1]} and {big[2]} compressions at n = 8, 2 and 0; per block 0.5 + 3/2^n: 0.51, 1.25, 3.5; "
+      "segments.txt at n = 2: 75 segments, 390 compressions")
 
 print("2. Section 3.1")
 for e, expected in ((32, -193), (64, -129)):
@@ -159,7 +163,7 @@ q = 2**128
 check(round(lg(Fraction(q * (q - 1), 2**513))) == -257, "2^128 files: two equal tags of 512 bits, q(q-1)/2^513 = 2^-257")
 # the levels table: the term of the streams sigma_s t/2^256 in files of whole segments and in files of one block,
 # and the terms of HMAC-SHA-512, (2q + q_d) t/2^512 with q the blocks of a year in files of one block
-table = (("medium", 8, "217.4", "209.4", "464.4"), ("high", 5, "214.5", "209.5", "464.5"), ("max", 0, "211.6", "211.6", "466.6"))
+table = (("medium", 8, "217.4", "209.4", "464.4"), ("high", 2, "212.3", "210.3", "465.3"), ("max", 0, "211.6", "211.6", "466.6"))
 for name, n, whole, one, hmac in table:
     b = blocks[name]
     got = (f"{256 - lg(b / 2**n):.1f}", f"{256 - lg(b):.1f}", f"{512 - lg(2 * b):.1f}")
@@ -299,10 +303,10 @@ check(round(lg(3 * 2**256), 1) == 257.6 and round(lg(6 * 2**256), 1) == 258.6 an
       f"both; pi at every key of three streams at one block, 3 2^256 = 2^{lg(3 * 2**256):.3f} calls, at two blocks "
       f"6 2^256 = 2^{lg(6 * 2**256):.3f}; 2^512 pairs (B, C) against a table of 2^256 keys A; 2^256 quantum iterations "
       "over the pairs, 2^384 over the triples")
-check(27 - 8 == 19 and 27 - 5 == 22 and 27 - 16 == 11 and 2 ** (8 - 1) == 128 and 2**16 * 64 == 4 * 2**20
-      and 2**5 * 64 == 2 * 1024 and 2**8 * 64 == 16 * 1024,
-      "a key makes 2^8, 2^5 or up to 2^16 blocks: 2^19, 2^22 and 2^11 times fewer than 2^27; 2^(n-1) = 128 pairs of "
-      "counters that differ in one bit b < n at n = 8; segments of 16 KiB, 2 KiB and up to 4 MiB")
+check(27 - 8 == 19 and 27 - 2 == 25 and 27 - 16 == 11 and 2 ** (8 - 1) == 128 and 2**16 * 64 == 4 * 2**20
+      and 2**2 * 64 == 256 and 2**8 * 64 == 16 * 1024,
+      "a key makes 2^8, 2^2 or up to 2^16 blocks: 2^19, 2^25 and 2^11 times fewer than 2^27; 2^(n-1) = 128 pairs of "
+      "counters that differ in one bit b < n at n = 8; segments of 16 KiB, 256 bytes and up to 4 MiB")
 lengths = (len("GroovyChaCha 1.4.0 tweak") + 1 + 32 + 36, len("GroovyChaCha 1.4.0 mac") + 32,
            len("GroovyChaCha 1.4.0 segment AB") + 32 + 8, len("GroovyChaCha 1.4.0 segment C") + 32 + 8)
 check(lengths == (93, 54, 69, 68) and max(lengths) <= 128 - 17 and 4 + 4 + 1 + 32 + 36 == 77 and 77 + 64 + 64 == 205

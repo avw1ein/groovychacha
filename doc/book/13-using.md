@@ -22,7 +22,7 @@ Encrypt using the `act=e` option, and decrypt using the `act=d` option. `act=d` 
 
 ```sh
 ./groovychacha act=e in=myfile out=myfile.gcha key=my.key              # a key file of eight keys, medium
-./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=high   # 32 blocks to a segment
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=high   # 4 blocks to a segment
 ./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=max    # every block with keys of its own
 ./groovychacha act=e in=myfile out=myfile.gcha phrase                  # a phrase, through Argon2i
 ./groovychacha act=e in=myfile out=myfile.gcha phrase argon2id         # a phrase, through Argon2id

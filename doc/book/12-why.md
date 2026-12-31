@@ -26,11 +26,11 @@ Two things carry it:
 
 GroovyChaCha uses ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. Every block of 64 bytes takes all 64 bytes of three block functions, one under each key of its segment. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
 
-ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of GroovyChaCha makes 2^n keystream blocks at counters that follow each other, 256 at `medium`, 32 at `high` and one at `max`, 2^19 and 2^22 times fewer than the fewest of those attacks at `medium` and `high`, and none of them is seen alone. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
+ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of GroovyChaCha makes 2^n keystream blocks at counters that follow each other, 256 at `medium`, 4 at `high` and one at `max`, 2^19 and 2^25 times fewer than the fewest of those attacks at `medium` and `high`, and none of them is seen alone. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
 
 The key K has 512 bits, twice the key of ChaCha20, and every block of 64 bytes is under three ChaCha20 keys. With one key on such a block, a known block would test a guess of that key: about 2^256 work. With two keys, 512 bits of key on 512 bits of block, a known block fixes both up to about two candidates, and a meet-in-the-middle finds them with about 2^257 block functions and memory for 2^256 keystream blocks. With three keys, 768 bits of key on 512 bits of block, about 2^256 sets of three keys fit any block: at `max`, where a segment is one block, the same search finds a set that fits, and it is the set of the block with a chance of about 2^-256. What is left is the search for K, or for the tweak key of the file, from which the keys of its segments are made (@sec:rd-4-1): about 2^512 work either way, about 2^256 on a quantum computer. This takes ChaCha20 not to be a group: no single key gives the XOR of the keystream blocks of three keys. HMAC-SHA-512 is the hash function that fits a key of 512 bits: RFC 2104 asks for an HMAC key at least as long as the output of the hash, one output of 64 bytes is keys A and B of one segment, one more output gives key C to two segments, and the tag is 512 bits. [@sec:an-5; @sec:an-7-7], gives the reasoning and the counts.
 
-At `medium` and `high` the three keys of a segment serve each of its 2^n blocks. From n = 1 on, two known blocks of one segment, 1024 bits, fix its 768 bits of key, and the meet-in-the-middle above finds them: about 2^512 steps, with 3 × 2^256 block functions and memory for 2^256 keystream blocks, or about 2^256 steps on a quantum computer with a memory that it addresses with a quantum state, and about 2^384 without one. That is the level of the search for K, and the keys it finds open the 2^n blocks of that segment of that file and nothing else: 16 KiB at `medium` and 2 KiB at `high`. [@sec:an-3-2; @sec:an-7-8], gives the reasoning and the counts.
+At `medium` and `high` the three keys of a segment serve each of its 2^n blocks. From n = 1 on, two known blocks of one segment, 1024 bits, fix its 768 bits of key, and the meet-in-the-middle above finds them: about 2^512 steps, with 3 × 2^256 block functions and memory for 2^256 keystream blocks, or about 2^256 steps on a quantum computer with a memory that it addresses with a quantum state, and about 2^384 without one. That is the level of the search for K, and the keys it finds open the 2^n blocks of that segment of that file and nothing else: 16 KiB at `medium` and 256 bytes at `high`. [@sec:an-3-2; @sec:an-7-8], gives the reasoning and the counts.
 
 ChaCha20 is specified in RFC 8439, an informational RFC of the IRTF; the construction around it has had no outside review.
 
@@ -53,17 +53,17 @@ Two segments of one file get the same key of one stream with an even chance only
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 212 MB/s with a key file at `medium`, 195 MB/s at `high` and 48 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| Encrypting and decrypting | about 212 MB/s with a key file at `medium`, 115 MB/s at `high` and 48 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
 | One guess at a key file | the tag check of the smallest file: 9 SHA-512 compressions (4 for the MAC key, 5 for the tag) | the attacker |
 | One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (@sec:rd-7) |
 
 Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (vector code: AVX2), best of three, on 2026-12-31:
 
-| | `medium` (n = 8) | `high` (n = 5) | `max` (n = 0) |
+| | `medium` (n = 8) | `high` (n = 2) | `max` (n = 0) |
 |---|---|---|---|
-| 1 MiB with a key file | 0.008 s to encrypt, 0.008 s to decrypt | 0.009 s each way | 0.028 s to encrypt, 0.026 s to decrypt |
-| 16 MiB with a key file | 0.079 s to encrypt and 0.069 s to decrypt, about 212 MB/s | 0.086 s and 0.077 s, about 195 MB/s | 0.346 s and 0.340 s, about 48 MB/s |
-| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.140 s and 0.132 s, about 120 MB/s | 0.146 s and 0.139 s, about 115 MB/s | 0.408 s and 0.398 s, about 41 MB/s |
+| 1 MiB with a key file | 0.008 s to encrypt, 0.008 s to decrypt | 0.013 s each way | 0.028 s to encrypt, 0.026 s to decrypt |
+| 16 MiB with a key file | 0.079 s to encrypt and 0.069 s to decrypt, about 212 MB/s | 0.146 s and 0.139 s, about 115 MB/s | 0.346 s and 0.340 s, about 48 MB/s |
+| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.140 s and 0.132 s, about 120 MB/s | 0.205 s and 0.193 s, about 82 MB/s | 0.408 s and 0.398 s, about 41 MB/s |
 
 | What | Figure |
 |---|---|
@@ -73,6 +73,6 @@ Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as t
 | Peak memory with a phrase | 2.0 GiB |
 | File for a message of 1 byte | 205 bytes = 77 header + 64 block + 64 tag |
 
-At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` and `high` the keys take three compressions for a segment, 3/256 and 3/32 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.8 times at `medium`.
+At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.8 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the vector code makes the program about 1.4 times faster.
 
 The program flushes the output to the disk before the run ends. That is not in these times and depends on the drive: on this machine, with ext4 on an NVMe drive, it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB.

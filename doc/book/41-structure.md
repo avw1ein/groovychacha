@@ -4,7 +4,7 @@
 
 GroovyChaCha is a single-process command line tool written in C++11 for Linux, macOS and Windows on x86-64 and on arm64, with no third-party dependencies. Everything that needs the operating system is in one platform layer ([@sec:st-2; @sec:st-11]). It reads one input file completely into memory, transforms it, and writes one output file. There is no daemon, network access, or persistent state.
 
-The program writes and reads file format GroovyChaCha 1.4.0, named after the release that introduced it. It has blocks of 512 bits, each XORed with three whole ChaCha20 keystream blocks under three secret 256-bit keys of its *segment* of 2^n blocks, a random salt of 32 bytes and three random nonces, one for each stream, HMAC-SHA-512 for the key derivation, the keys of the segments and the tag, and Argon2 for a phrase. Its key K is 512 bits: eight lines of a key file, or 64 bytes of Argon2 output (@sec:st-5-1 to 5.4). n is a byte of its header and of the message of its tweak key: the program writes n = 8, 5 or 0, the *levels* `medium` (the default), `high` and `max`, and reads any n from 0 to 16.
+The program writes and reads file format GroovyChaCha 1.4.0, named after the release that introduced it. It has blocks of 512 bits, each XORed with three whole ChaCha20 keystream blocks under three secret 256-bit keys of its *segment* of 2^n blocks, a random salt of 32 bytes and three random nonces, one for each stream, HMAC-SHA-512 for the key derivation, the keys of the segments and the tag, and Argon2 for a phrase. Its key K is 512 bits: eight lines of a key file, or 64 bytes of Argon2 output (@sec:st-5-1 to 5.4). n is a byte of its header and of the message of its tweak key: the program writes n = 8, 2 or 0, the *levels* `medium` (the default), `high` and `max`, and reads any n from 0 to 16.
 
 ```
 groovychacha act=e|d|em|dm in=FILE out=FILE key=KEYFILE | phrase [level=medium|high|max] [argon2i|argon2id] [requirelock]
@@ -195,7 +195,7 @@ The constants of the format are in `src/common.h` and `src/version.h`:
 |---|---|---|
 | `FORMAT_NAME` | `"GroovyChaCha 1.4.0"` | hashed into every key through the labels, written in the e-mail tag lines |
 | `MAGIC` | `G C 01 40` | the first four bytes of a container |
-| `LEVEL_MEDIUM`, `LEVEL_HIGH`, `LEVEL_MAX` | 8, 5, 0 | the n that the levels write: segments of 256, 32 and 1 blocks |
+| `LEVEL_MEDIUM`, `LEVEL_HIGH`, `LEVEL_MAX` | 8, 2, 0 | the n that the levels write: segments of 256, 4 and 1 blocks |
 | `DEFAULT_LEVEL` | `LEVEL_MEDIUM` | what encryption writes when neither `level=` nor `GROOVYCHACHA_LEVEL` asks |
 | `N_MAX` | 16 | the largest n of a file that `unseal` opens |
 | `KEY_LEN` (`NL` = 8 keys of 8 bytes) | 64 | the key K |
@@ -277,7 +277,7 @@ What an encryption writes is decided in `run` before anything is asked or read. 
 
 | | In this order |
 |---|---|
-| Level | the word `level=medium`, `level=high` or `level=max`; `GROOVYCHACHA_LEVEL` (`level_requested` of the platform layer, which gives an empty string when the variable is unset or empty and `?` for a value that is not printable ASCII or longer than 15 characters): its value must name a level, in any case (`level_of_name`), or it is error 4 with the name of the variable; otherwise `DEFAULT_LEVEL`, which is `medium`. The level gives n: 8, 5 or 0 |
+| Level | the word `level=medium`, `level=high` or `level=max`; `GROOVYCHACHA_LEVEL` (`level_requested` of the platform layer, which gives an empty string when the variable is unset or empty and `?` for a value that is not printable ASCII or longer than 15 characters): its value must name a level, in any case (`level_of_name`), or it is error 4 with the name of the variable; otherwise `DEFAULT_LEVEL`, which is `medium`. The level gives n: 8, 2 or 0 |
 | Phrase KDF | the word `argon2i`: `ARGON2I_KDF`; the word `argon2id`: `ARGON2ID_KDF`; `GROOVYCHACHA_ARGON2I=1` (`argon2i_requested` of the platform layer): `ARGON2I_KDF`; `GROOVYCHACHA_ARGON2ID=1` (`argon2id_requested`): `ARGON2ID_KDF`; otherwise `DEFAULT_KDF`, which is Argon2i |
 | Key file | no KDF runs: the variables are ignored, a word is error 10, and the four KDF bytes of the container are `KEYFILE_KDF`; `readkeyfile` takes eight keys, or stops with error 5 before the input is read (@sec:st-6-3) |
 | Locking | `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` (`lock_required`) sets `KeyInput::require_lock`, for encryption and decryption alike |

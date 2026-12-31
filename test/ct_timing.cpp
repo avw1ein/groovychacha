@@ -176,7 +176,7 @@ int main(int argc, char **argv)
   }
 
   // Sixteen blocks of zeros or of random data, from block 30, through the three streams and the keys of their
-  // segments (at n = 5 the run crosses a segment boundary), and the keys of a zero key file or a random one; at
+  // segments (it crosses the ends of segments at n = 0 and 2), and the keys of a zero key file or a random one; at
   // the three levels.
   for (unsigned n : { (unsigned)LEVEL_MAX, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM }) {
     const std::string at_n = ", n = " + std::to_string(n);

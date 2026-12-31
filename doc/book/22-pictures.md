@@ -1,6 +1,6 @@
 # The scheme in pictures {#ch:pictures}
 
-[]{#sec:vi-lead}GroovyChaCha writes and reads file format GroovyChaCha 1.4.0. Its blocks of 64 bytes are each XORed with three whole ChaCha20 keystream blocks, one of each of three streams A, B and C with nonces of their own. The blocks of a segment of $2^n$ blocks share three keys, one for each stream, and every key comes from a key of 512 bits through HMAC-SHA-512. $n$ is a byte of the header: 8 at the level `medium`, 256 blocks to a segment, 5 at `high`, 32 blocks, and 0 at `max`, one block. The format is frozen: a change to it needs a new format name and magic.
+[]{#sec:vi-lead}GroovyChaCha writes and reads file format GroovyChaCha 1.4.0. Its blocks of 64 bytes are each XORed with three whole ChaCha20 keystream blocks, one of each of three streams A, B and C with nonces of their own. The blocks of a segment of $2^n$ blocks share three keys, one for each stream, and every key comes from a key of 512 bits through HMAC-SHA-512. $n$ is a byte of the header: 8 at the level `medium`, 256 blocks to a segment, 2 at `high`, 4 blocks, and 0 at `max`, one block. The format is frozen: a change to it needs a new format name and magic.
 
 This chapter draws the way from the key file or the phrase to the keys, and what happens to a single block on its way from plaintext to ciphertext. It shows *where* every byte comes from and *where* it goes; the reasons why the construction is built this way are in @part:security, and the code that does it is described in @part:implementation. All labels, sizes and offsets are read from `src/groovychacha_cipher.cpp`, `src/keys.cpp`, `src/container.cpp`, `src/armor.cpp`, `src/sha512.cpp` and `src/chacha20.cpp`.
 
@@ -30,7 +30,7 @@ Everything below unpacks these lines.
 | **keystream block** | the 64 bytes that one run of the ChaCha20 block function gives; a block of data meets all 64 of each of three |
 | **stream** | one of three ChaCha20 keystreams, A, B and C, each with a nonce of its own and a key of its own for every segment |
 | **segment** | the $2^n$ blocks that share three keys: segment $s$ holds blocks $s \cdot 2^n$ to $(s+1) \cdot 2^n - 1$, the first being number 0, and the last segment of a file may have fewer |
-| $n$, **level** | the byte of the header that sets the size of a segment, 0 to 16; the level of an encryption sets it: 8 at `medium`, 5 at `high`, 0 at `max` |
+| $n$, **level** | the byte of the header that sets the size of a segment, 0 to 16; the level of an encryption sets it: 8 at `medium`, 2 at `high`, 0 at `max` |
 | $K$ | the 64 bytes that every key of a file is made from: the eight keys of the key file, or 64 bytes of Argon2 output for a phrase |
 | $K_{tw}$, $K_{mac}$ | the tweak key and the MAC key of a file, 64 bytes each |
 | $\lambda$ | the mask of the length byte of the padding, 1 byte |
@@ -70,7 +70,7 @@ Three kinds of header field reach into the cipher. The byte $n$ sets the size of
 |---|---|---|---|
 | 0 | 4 | magic | `47 43 01 40`: `G`, `C`, 1, 0x40 |
 | 4 | 4 | KDF bytes | the log2 of the Argon2 memory in KiB, the passes `t`, the lanes `p`, the variant `v` (0 is Argon2id, 1 is Argon2i) |
-| 8 | 1 | $n$ | 0 to 16: a segment has $2^n$ blocks; 8, 5 or 0 in a file that the program writes. A file with an $n$ above 16 is refused (error 13) before any key is derived |
+| 8 | 1 | $n$ | 0 to 16: a segment has $2^n$ blocks; 8, 2 or 0 in a file that the program writes. A file with an $n$ above 16 is refused (error 13) before any key is derived |
 | 9 | 32 | salt | random |
 | 41 | 12 | nonce A | random; the nonce of stream A in every block of the file |
 | 53 | 12 | nonce B | random; the nonce of stream B |
@@ -81,7 +81,7 @@ Three kinds of header field reach into the cipher. The byte $n$ sets the size of
 | Level | $n$ | Blocks of a segment | Bytes of a segment |
 |---|---|---|---|
 | `max` | 0 | 1 | 64 |
-| `high` | 5 | 32 | 2 KiB |
+| `high` | 2 | 4 | 256 bytes |
 | `medium`, the default | 8 | 256 | 16 KiB |
 | none: read only | 0 to 16 | up to 65536 | up to 4 MiB |
 
@@ -91,8 +91,8 @@ The header is 77 bytes. A message of $b$ bytes has $N = \lfloor b/64 \rfloor + 1
 |---|---|---|---|
 | 0 to 63 bytes | 1 | 1, 1, 1 | 77 + 64 + 64 = 205 bytes, the smallest |
 | 152 bytes (the message in `test/format-1.4.0/hello.bin`) | 3 | 1, 1, 3 | 77 + 192 + 64 = 333 bytes |
-| 19150 bytes (`test/format-1.4.0/segments.txt`) | 300 | 2, 10, 300 | 77 + 19200 + 64 = 19341 bytes |
-| 1 MiB = 1048576 bytes | 16385 | 65, 513, 16385 | 77 + 1048640 + 64 = 1048781 bytes |
+| 19150 bytes (`test/format-1.4.0/segments.txt`) | 300 | 2, 75, 300 | 77 + 19200 + 64 = 19341 bytes |
+| 1 MiB = 1048576 bytes | 16385 | 65, 4097, 16385 | 77 + 1048640 + 64 = 1048781 bytes |
 
 The four KDF bytes say what a phrase goes through:
 
@@ -386,7 +386,7 @@ flowchart LR
     class a,dg,b,out per
 ```
 
-Blue is done once per file, amber once per segment or pair of segments. A message of 69 or 68 bytes with the 17 bytes of padding and length fits one block of SHA-512, and so does the inner digest of 64 bytes, so one call is two compressions. One call for keys A and B serves the $2^n$ blocks of a segment, and one for key C the $2^{n+1}$ blocks of a pair of segments: three compressions for 256 blocks at `medium`, for 32 at `high`, and for one block at `max`. The cipher takes the blocks in runs of up to eight, and makes keys A and B of a segment when its first block comes and the output for key C when the first block of a pair of segments comes (`crypt` in `src/groovychacha_cipher.cpp`).
+Blue is done once per file, amber once per segment or pair of segments. A message of 69 or 68 bytes with the 17 bytes of padding and length fits one block of SHA-512, and so does the inner digest of 64 bytes, so one call is two compressions. One call for keys A and B serves the $2^n$ blocks of a segment, and one for key C the $2^{n+1}$ blocks of a pair of segments: three compressions for 256 blocks at `medium`, for 4 at `high`, and for one block at `max`. The cipher takes the blocks in runs of up to eight, and makes keys A and B of a segment when its first block comes and the output for key C when the first block of a pair of segments comes (`crypt` in `src/groovychacha_cipher.cpp`).
 
 ### Where the key bytes land: one key for the blocks of a segment {#sec:vi-3-2}
 
@@ -647,8 +647,9 @@ per 64-byte block at medium (n = 8)
                                                      0.5 for the tag: 64 of the 128 bytes of a block of SHA-512)
   64-byte XORs               ████████████    3      (the three keystream blocks onto the block)
 
-per 64-byte block at high (n = 5)
-  SHA-512 compressions       ██              0.59   (0.094 for the keys, 0.5 for the tag); the rest as at medium
+per 64-byte block at high (n = 2)
+  SHA-512 compressions       █████           1.25   (0.75 for the keys: 3 for a segment of 4 blocks;
+                                                     0.5 for the tag); the rest as at medium
 
 per 64-byte block at max (n = 0)
   SHA-512 compressions       ██████████████  3.5    (2 for keys A and B: one HMAC call, a 69-byte message;
@@ -676,11 +677,11 @@ compressions of SHA-512:
 |---|---|---|---|
 | the smallest, 205 bytes | 1 | 3 | 19, 19, 19 |
 | `test/format-1.4.0/hello.bin`, 333 bytes | 3 | 9 | 20, 20, 26 |
-| `test/format-1.4.0/segments.txt` sealed, 19341 bytes | 300 | 900 | 170, 194, 1064 |
-| 1 MiB of message | 16385 | 49155 | 8403, 9747, 57363 |
+| `test/format-1.4.0/segments.txt` sealed, 19341 bytes | 300 | 900 | 170, 390, 1064 |
+| 1 MiB of message | 16385 | 49155 | 8403, 20499, 57363 |
 
-The compressions per block tend to $0.5 + 3/2^n$: 0.51 at `medium`, 0.59 at `high` and 3.5 at `max`. A guess of $K$ against the smallest file takes 9 of the 19 compressions (the MAC key and the tag) and no ChaCha20 block function at all (@sec:an-5-7).
+The compressions per block tend to $0.5 + 3/2^n$: 0.51 at `medium`, 1.25 at `high` and 3.5 at `max`. A guess of $K$ against the smallest file takes 9 of the 19 compressions (the MAC key and the tag) and no ChaCha20 block function at all (@sec:an-5-7).
 
-Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux (`taskset`), the build of the `ci` preset, best of three: 16 MiB take 0.079 s to encrypt and 0.069 s to decrypt at `medium`, about 212 MB/s, 0.086 s and 0.077 s at `high`, about 195 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s; with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`) 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.146 s and 0.139 s at `high`, and 0.408 s and 0.398 s at `max`. At `max` the compressions of SHA-512 set the speed. At `medium` and `high` the keys cost little, and the three block functions and the tag of every block set it, so there the vector code of ChaCha20 makes the program faster, about 1.8 times at `medium`. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.8 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
+Measured with a key file on one core of an Intel Core Ultra 7 265 under Linux (`taskset`), the build of the `ci` preset, best of three: 16 MiB take 0.079 s to encrypt and 0.069 s to decrypt at `medium`, about 212 MB/s, 0.146 s and 0.139 s at `high`, about 115 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s; with the portable ChaCha20 code (`-DGROOVYCHACHA_SIMD=OFF`) 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.205 s and 0.193 s at `high`, and 0.408 s and 0.398 s at `max`. At `max` the compressions of SHA-512 set the speed. At `medium` the keys cost little, and the three block functions and the tag of every block set it, so there the vector code of ChaCha20 makes the program faster, about 1.8 times. At `high` the keys take more than the tag, and the vector code makes the program about 1.4 times faster. The ChaCha20 keystream alone, the info line of `test_primitives` on the same machine, runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i and about 1.8 s with Argon2id; the peak memory with a phrase is 2.0 GiB.
 
 For why the construction is built like this, read @part:security. For the functions behind each box, `derive_keys`, `keys_ab`, `keys_c`, `crypt`, `chacha20_blocks`, `pad64`, `unpad64`, `seal`, `unseal` and the constructor of `GroovyChaChaCipher`, read @part:implementation, `src/keys.cpp`, `src/groovychacha_cipher.cpp`, `src/chacha20.cpp`, `src/sha512.cpp` and `src/container.cpp`.

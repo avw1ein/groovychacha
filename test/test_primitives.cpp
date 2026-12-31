@@ -599,7 +599,7 @@ int main()
   {
     bool ok = BLOCK_LEN == 64 && SALT_LEN == 32 && STREAMS == 3 && NONCE_LEN == 12 && TAG_LEN == 64 && KEY_LEN == 64 &&
               NL == 8 && HDR_LEN == 77 && !memcmp(MAGIC, "GC\x01\x40", 4) && !strcmp(FORMAT_NAME, "GroovyChaCha 1.4.0") &&
-              LEVEL_MAX == 0 && LEVEL_HIGH == 5 && LEVEL_MEDIUM == 8 && DEFAULT_LEVEL == LEVEL_MEDIUM && N_MAX == 16;
+              LEVEL_MAX == 0 && LEVEL_HIGH == 2 && LEVEL_MEDIUM == 8 && DEFAULT_LEVEL == LEVEL_MEDIUM && N_MAX == 16;
     if (!ok) { puts("FAIL: the format, its magic and its levels"); fails++; }
     const struct { const char *name; unsigned n; } levels[] = {
       { "medium", LEVEL_MEDIUM }, { "high", LEVEL_HIGH }, { "max", LEVEL_MAX }, { "MEDIUM", LEVEL_MEDIUM }, { "High", LEVEL_HIGH }, { "mAX", LEVEL_MAX } };
@@ -960,7 +960,7 @@ int main()
     randbytes(one.data(), 64);
     Buf same;
     for (int i = 0; i < 40; i++) same.insert(same.end(), one.begin(), one.end());
-    const GroovyChaChaCipher c5(tweakkey, nonces, salt, LEVEL_HIGH);
+    const GroovyChaChaCipher c5(tweakkey, nonces, salt, 5);
     const Buf sealed = enc(c5, same);
     for (size_t b : { 1, 31, 32, 39 })
       if (diffbits(&sealed[0], &sealed[64 * b], 64) < 160) { printf("FAIL: equal blocks 0 and %zu give related ciphertext\n", b); fails++; }
@@ -969,19 +969,19 @@ int main()
       uint8_t alt[64];
       memcpy(alt, tweakkey, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher(alt, nonces, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: tweak key bit %d has no effect\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(alt, nonces, salt, 5), one).data(), 64) < 160) { printf("FAIL: tweak key bit %d has no effect\n", bit); fails++; }
     }
     for (int bit = 0; bit < STREAMS * NONCE_LEN * 8; bit += 13) {
       uint8_t alt[STREAMS * NONCE_LEN];
       memcpy(alt, nonces, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, alt, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: bit %d of the nonces has no effect\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, alt, salt, 5), one).data(), 64) < 160) { printf("FAIL: bit %d of the nonces has no effect\n", bit); fails++; }
     }
     for (int bit : { 0, 127, 128, 255 }) {
       uint8_t alt[SALT_LEN];
       memcpy(alt, salt, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, nonces, alt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: salt bit %d has no effect on a block\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, nonces, alt, 5), one).data(), 64) < 160) { printf("FAIL: salt bit %d has no effect on a block\n", bit); fails++; }
     }
     {
       Buf many(64 * 1000, 0x33);
@@ -1008,8 +1008,8 @@ int main()
     randbytes(tweakkey2, sizeof tweakkey2);
     randbytes(nonces2, sizeof nonces2);
     randbytes(salt2, sizeof salt2);
-    GroovyChaChaCipher *r[2] = { new (room[0]) GroovyChaChaCipher(tweakkey, nonces, salt, LEVEL_HIGH),
-                                    new (room[1]) GroovyChaChaCipher(tweakkey2, nonces2, salt2, LEVEL_HIGH) };
+    GroovyChaChaCipher *r[2] = { new (room[0]) GroovyChaChaCipher(tweakkey, nonces, salt, 5),
+                                    new (room[1]) GroovyChaChaCipher(tweakkey2, nonces2, salt2, 5) };
     const bool differ = memcmp(room[0], room[1], sizeof room[0]) != 0;
     r[0]->~GroovyChaChaCipher();
     r[1]->~GroovyChaChaCipher();

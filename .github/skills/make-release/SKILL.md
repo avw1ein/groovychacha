@@ -50,7 +50,7 @@ The program reads and writes one format, 1.4.0: three ChaCha20 streams on blocks
 512 bits, HMAC-SHA-512 and a key file of eight keys, with three keys for every segment of $2^n$ blocks and n
 in the header. Encryption writes it at the level that the word `level=` or the variable `GROOVYCHACHA_LEVEL`
 names: `medium` (n = 8, `DEFAULT_LEVEL` in [src/common.h](../../../src/common.h)) when neither asks, `high`
-(n = 5) or `max` (n = 0). There is no word for a format. Decryption checks the magic or the tag lines of the
+(n = 2) or `max` (n = 0). There is no word for a format. Decryption checks the magic or the tag lines of the
 e-mail text, and takes n from the header, any n from 0 to 16. Files of earlier releases open with release
 1.3.0, and a fix for them can come as a release from a branch of release 1.3.0 (README.md, section 1, "Files
 of earlier releases"); this skill has no steps for such a release: they are written when one is needed.
@@ -326,9 +326,9 @@ it read only and their sealing moved to the tests (`test/seal_frozen.cpp`), the 
    ```
    No line has a format word: the recipe takes the format that the build writes when nothing asks.
    `test/format-1.4.0/` was made this way at the level `medium`, and has beside it the 300 blocks of text of
-   `segments.txt`, encrypted with `sample.key` at the three levels (`segments-medium.bin`,
-   `segments-high.bin`, `segments-max.bin`, with `level=`) and at n = 1, which no level writes, by an
-   implementation that shares no code with the program (`segments-n1.bin`); `hello.gcha` is the e-mail form
+   `segments.txt`, encrypted with `sample.key` by the program at n = 8, 5 and 0 (`segments-medium.bin`,
+   `segments-n5.bin`, `segments-max.bin`) and at n = 1 by an implementation that shares no code with the
+   program (`segments-n1.bin`); `hello.gcha` is the e-mail form
    of its `hello.bin`, made by the `high2low` of the program. Check the result: each binary file starts with
    the magic, each e-mail text with `*BEGIN GroovyChaCha N message`, header bytes 4 to 7 are `15 01 04 00`
    for the key file and the Argon2id file and `15 06 04 01` for the two Argon2i files, and the implementation

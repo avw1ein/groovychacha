@@ -101,7 +101,7 @@ flowchart LR
 |---|---|---|
 | Magic | 4 bytes | `G`, `C`, the major version of the format (1), minor*16+patch: 1, 0x40 |
 | KDF parameters | 4 bytes | `logm`, `t`, `p`, variant |
-| n | 1 byte | a segment has 2^n blocks: 8, 5 or 0 for the levels `medium`, `high` and `max`; `unseal` opens 0 to 16 (`N_MAX`) |
+| n | 1 byte | a segment has 2^n blocks: 8, 2 or 0 for the levels `medium`, `high` and `max`; `unseal` opens 0 to 16 (`N_MAX`) |
 | Salt | 32 bytes | random, drawn in `seal` |
 | Nonces | 3 × 12 bytes | random, drawn in `seal`: nonce A, nonce B and nonce C, the nonces of the three streams, none all zero and no two equal |
 | Header in all | 77 bytes | `HDR_LEN` |

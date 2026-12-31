@@ -17,9 +17,9 @@ know:
   side. `hex_digit` for every byte value. `derive_keys` from a secret key file of eight keys, the tweak key
   of n, the salt and the three nonces, `pad64` with the secret mask, the cipher with keys A, B and C over
   secret plaintext (the salt, the nonces and n are public), and what `unseal` does with the ciphertext: the
-  same keys, the tag compare, the decryption; at n of 0, 1, 5, 8 and 16: the keys of segments of either
+  same keys, the tag compare, the decryption; at n of 0, 1, 2, 8 and 16: the keys of segments of either
   parity, also as the first, and a run from block 31 to 70 that starts in an odd segment at n = 0 and
-  inside a segment at the others, and crosses segments at n of 1 and 5. The whole `seal` at the three
+  inside a segment at the others, and crosses segments at n of 1 and 2. The whole `seal` at the three
   levels, with a secret key file and secret plaintext. `derive_keys` from a secret phrase through Argon2i
   with a table of 1 MiB, compared with a run without secrets. `utf16_to_utf8` over a secret line of a
   Windows console with pairs and halves of pairs.
@@ -203,12 +203,13 @@ file or a diagram without its figure; it runs no test of the program. What to lo
   scale 10 is a leak; one that jumps between runs is a busy machine.
 - **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, the build of the `ci` preset,
   which uses AVX2, best of three). The program, on one core (`taskset`), on 2026-12-31: with a key file 16 MiB takes 0.079 s to encrypt and 0.069 s to decrypt at `medium`, about
-  212 MB/s, 0.086 s and 0.077 s at `high`, about 195 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s;
-  1 MiB takes 0.008 s each way at `medium`, 0.009 s at `high`, and 0.028 s and 0.026 s at `max`. With
-  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.146 s and
-  0.139 s at `high`, about 115 MB/s, and 0.408 s and 0.398 s at `max`, about 41 MB/s: at `medium` and
-  `high` the keys take three SHA-512 compressions for a whole segment, and the three ChaCha20 blocks and
-  the tag of every block set the speed, so there the vector code makes the program faster. The
+  212 MB/s, 0.146 s and 0.139 s at `high`, about 115 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s;
+  1 MiB takes 0.008 s each way at `medium`, 0.013 s at `high`, and 0.028 s and 0.026 s at `max`. With
+  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.205 s and
+  0.193 s at `high`, about 82 MB/s, and 0.408 s and 0.398 s at `max`, about 41 MB/s: at `medium` the keys
+  take three SHA-512 compressions for a whole segment, and the three ChaCha20 blocks and the tag of every
+  block set the speed, so there the vector code makes the program faster; at `high` the keys take three
+  compressions for every four blocks, more than the tag. The
   ChaCha20 keystream alone (the `info:` line of `primitives`) runs at 667 MB/s with the portable code and
   3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s
   with Argon2id (2 GiB, 1 pass, 4 lanes); the peak memory with a phrase is 2.0 GiB. The flush of the output

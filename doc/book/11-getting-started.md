@@ -113,7 +113,7 @@ Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, 
 
 | Word | Variable in the environment | Used when | What it does |
 |---|---|---|---|
-| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` ([@sec:rd-1-the-file-format; @sec:rd-2-5]). |
+| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 4 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` ([@sec:rd-1-the-file-format; @sec:rd-2-5]). |
 | `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (@sec:rd-7). |
 | `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (@sec:rd-7). |
 | `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (@sec:rd-8). |
@@ -140,7 +140,7 @@ A file format has its own version, which is separate from the program's. A forma
 | Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream |
 | Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase |
 | Authentication | HMAC-SHA-512, 512-bit key and tag |
-| n | written as 8 (`medium`, the default), 5 (`high`) or 0 (`max`); read from the header of the file, from 0 to 16 |
+| n | written as 8 (`medium`, the default), 2 (`high`) or 0 (`max`); read from the header of the file, from 0 to 16 |
 | Read by | release 1.4.0 and later |
 | Smallest file | 205 bytes |
 

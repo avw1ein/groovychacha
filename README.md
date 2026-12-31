@@ -32,13 +32,13 @@ GroovyChaCha gives you a way to protect your data, whether you keep it at home o
 
 It runs on Linux, macOS and Windows, each on x86-64 and arm64, and a file made on one of them opens on every other, with a key file or with a phrase typed in any language: the same phrase gives the same keys on every system. Section 1 shows how to get it or build it.
 
-The program writes and reads file format 1.4.0, which is built on ChaCha20, the stream cipher of RFC 8439. It is a 512-bit cipher under a 512-bit key: every 512-bit block is XORed with three ChaCha20 keystream blocks, made with three secret 256-bit keys and a nonce for each, and the file is authenticated with HMAC-SHA-512. Three keys serve a *segment* of 2^n blocks, and the *level* of an encryption sets n: 256 blocks at `medium`, the default, 32 at `high` and one at `max`, where every block has keys of its own. See section 2 for the reasoning behind these choices.
+The program writes and reads file format 1.4.0, which is built on ChaCha20, the stream cipher of RFC 8439. It is a 512-bit cipher under a 512-bit key: every 512-bit block is XORed with three ChaCha20 keystream blocks, made with three secret 256-bit keys and a nonce for each, and the file is authenticated with HMAC-SHA-512. Three keys serve a *segment* of 2^n blocks, and the *level* of an encryption sets n: 256 blocks at `medium`, the default, 4 at `high` and one at `max`, where every block has keys of its own. See section 2 for the reasoning behind these choices.
 
 Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-512 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. The SHA-512 code is copied from SillyDES, a program by the same author. Only the composition of these pieces is GroovyChaCha's own: the three streams around ChaCha20, the segments and the way the keys of a file are made, all described in section 4.
 
 Features:
 
-- Three ChaCha20 streams on a 512-bit block, each with a secret 256-bit key and a nonce of its own; three keys serve a segment of 256 blocks (`level=medium`, the default), 32 blocks (`level=high`) or one block (`level=max`), and every segment of every file has keys of its own.
+- Three ChaCha20 streams on a 512-bit block, each with a secret 256-bit key and a nonce of its own; three keys serve a segment of 256 blocks (`level=medium`, the default), 4 blocks (`level=high`) or one block (`level=max`), and every segment of every file has keys of its own.
 - A 512-bit key: a key file of eight 64-bit keys, or 512 bits derived from a phrase.
 - HMAC-SHA-512 authentication (512-bit key and tag), checked before decryption.
 - CRC-32 check on e-mail output.
@@ -48,7 +48,7 @@ Features:
 - Linux, macOS and Windows on x86-64 and arm64, the same file format: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-512, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
-- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 212 MB/s at `medium`, 195 MB/s at `high` and 48 MB/s at `max` (section 2.5).
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 212 MB/s at `medium`, 115 MB/s at `high` and 48 MB/s at `max` (section 2.5).
 
 ---
 
@@ -167,7 +167,7 @@ Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, 
 
 | Word | Variable in the environment | Used when | What it does |
 |---|---|---|---|
-| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` (see "The file format" below and section 2.5). |
+| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 4 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` (see "The file format" below and section 2.5). |
 | `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (section 7). |
 | `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (section 7). |
 | `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (section 8). |
@@ -194,7 +194,7 @@ A file format has its own version, which is separate from the program's. A forma
 | Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream |
 | Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase |
 | Authentication | HMAC-SHA-512, 512-bit key and tag |
-| n | written as 8 (`medium`, the default), 5 (`high`) or 0 (`max`); read from the header of the file, from 0 to 16 |
+| n | written as 8 (`medium`, the default), 2 (`high`) or 0 (`max`); read from the header of the file, from 0 to 16 |
 | Read by | release 1.4.0 and later |
 | Smallest file | 205 bytes |
 
@@ -235,11 +235,11 @@ Two things carry it:
 
 GroovyChaCha uses ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. Every block of 64 bytes takes all 64 bytes of three block functions, one under each key of its segment. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
 
-ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of GroovyChaCha makes 2^n keystream blocks at counters that follow each other, 256 at `medium`, 32 at `high` and one at `max`, 2^19 and 2^22 times fewer than the fewest of those attacks at `medium` and `high`, and none of them is seen alone. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
+ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of GroovyChaCha makes 2^n keystream blocks at counters that follow each other, 256 at `medium`, 4 at `high` and one at `max`, 2^19 and 2^25 times fewer than the fewest of those attacks at `medium` and `high`, and none of them is seen alone. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
 
 The key K has 512 bits, twice the key of ChaCha20, and every block of 64 bytes is under three ChaCha20 keys. With one key on such a block, a known block would test a guess of that key: about 2^256 work. With two keys, 512 bits of key on 512 bits of block, a known block fixes both up to about two candidates, and a meet-in-the-middle finds them with about 2^257 block functions and memory for 2^256 keystream blocks. With three keys, 768 bits of key on 512 bits of block, about 2^256 sets of three keys fit any block: at `max`, where a segment is one block, the same search finds a set that fits, and it is the set of the block with a chance of about 2^-256. What is left is the search for K, or for the tweak key of the file, from which the keys of its segments are made (section 4.1): about 2^512 work either way, about 2^256 on a quantum computer. This takes ChaCha20 not to be a group: no single key gives the XOR of the keystream blocks of three keys. HMAC-SHA-512 is the hash function that fits a key of 512 bits: RFC 2104 asks for an HMAC key at least as long as the output of the hash, one output of 64 bytes is keys A and B of one segment, one more output gives key C to two segments, and the tag is 512 bits. [ANALYSIS.md](ANALYSIS.md), sections 5 and 7.7, gives the reasoning and the counts.
 
-At `medium` and `high` the three keys of a segment serve each of its 2^n blocks. From n = 1 on, two known blocks of one segment, 1024 bits, fix its 768 bits of key, and the meet-in-the-middle above finds them: about 2^512 steps, with 3 × 2^256 block functions and memory for 2^256 keystream blocks, or about 2^256 steps on a quantum computer with a memory that it addresses with a quantum state, and about 2^384 without one. That is the level of the search for K, and the keys it finds open the 2^n blocks of that segment of that file and nothing else: 16 KiB at `medium` and 2 KiB at `high`. [ANALYSIS.md](ANALYSIS.md), sections 3.2 and 7.8, gives the reasoning and the counts.
+At `medium` and `high` the three keys of a segment serve each of its 2^n blocks. From n = 1 on, two known blocks of one segment, 1024 bits, fix its 768 bits of key, and the meet-in-the-middle above finds them: about 2^512 steps, with 3 × 2^256 block functions and memory for 2^256 keystream blocks, or about 2^256 steps on a quantum computer with a memory that it addresses with a quantum state, and about 2^384 without one. That is the level of the search for K, and the keys it finds open the 2^n blocks of that segment of that file and nothing else: 16 KiB at `medium` and 256 bytes at `high`. [ANALYSIS.md](ANALYSIS.md), sections 3.2 and 7.8, gives the reasoning and the counts.
 
 ChaCha20 is specified in RFC 8439, an informational RFC of the IRTF; the construction around it has had no outside review.
 
@@ -262,17 +262,17 @@ Two segments of one file get the same key of one stream with an even chance only
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 212 MB/s with a key file at `medium`, 195 MB/s at `high` and 48 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| Encrypting and decrypting | about 212 MB/s with a key file at `medium`, 115 MB/s at `high` and 48 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
 | One guess at a key file | the tag check of the smallest file: 9 SHA-512 compressions (4 for the MAC key, 5 for the tag) | the attacker |
 | One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
 
 Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (vector code: AVX2), best of three, on 2026-12-31:
 
-| | `medium` (n = 8) | `high` (n = 5) | `max` (n = 0) |
+| | `medium` (n = 8) | `high` (n = 2) | `max` (n = 0) |
 |---|---|---|---|
-| 1 MiB with a key file | 0.008 s to encrypt, 0.008 s to decrypt | 0.009 s each way | 0.028 s to encrypt, 0.026 s to decrypt |
-| 16 MiB with a key file | 0.079 s to encrypt and 0.069 s to decrypt, about 212 MB/s | 0.086 s and 0.077 s, about 195 MB/s | 0.346 s and 0.340 s, about 48 MB/s |
-| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.140 s and 0.132 s, about 120 MB/s | 0.146 s and 0.139 s, about 115 MB/s | 0.408 s and 0.398 s, about 41 MB/s |
+| 1 MiB with a key file | 0.008 s to encrypt, 0.008 s to decrypt | 0.013 s each way | 0.028 s to encrypt, 0.026 s to decrypt |
+| 16 MiB with a key file | 0.079 s to encrypt and 0.069 s to decrypt, about 212 MB/s | 0.146 s and 0.139 s, about 115 MB/s | 0.346 s and 0.340 s, about 48 MB/s |
+| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.140 s and 0.132 s, about 120 MB/s | 0.205 s and 0.193 s, about 82 MB/s | 0.408 s and 0.398 s, about 41 MB/s |
 
 | What | Figure |
 |---|---|
@@ -282,7 +282,7 @@ Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as t
 | Peak memory with a phrase | 2.0 GiB |
 | File for a message of 1 byte | 205 bytes = 77 header + 64 block + 64 tag |
 
-At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` and `high` the keys take three compressions for a segment, 3/256 and 3/32 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.8 times at `medium`.
+At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.8 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the vector code makes the program about 1.4 times faster.
 
 The program flushes the output to the disk before the run ends. That is not in these times and depends on the drive: on this machine, with ext4 on an NVMe drive, it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB.
 
@@ -295,7 +295,7 @@ Encryption works on blocks of 512 bits, 64 bytes. The blocks of a file are group
 | Level | n | Blocks of a segment | Data of a segment |
 |---|---|---|---|
 | `max` | 0 | 1 | 64 bytes |
-| `high` | 5 | 32 | 2 KiB |
+| `high` | 2 | 4 | 256 bytes |
 | `medium`, the default | 8 | 256 | 16 KiB |
 
 The key K is 512 bits, the eight lines of a key file or 64 bytes that Argon2 makes from the phrase. HMAC-SHA-512 makes the key of the authentication tag and the mask of the length byte from all bits of K and the random salt of the file, and the *tweak key*, the key of the keys of the segments, from the three nonces and n as well. So every bit of the key influences every step, and two files encrypted with the same key file share no key.
@@ -369,7 +369,7 @@ The output consists of: a 4-byte header (G, C, 1, 0x40: the file format's major 
 
 A message of b bytes gives a file of 77 + 64 × (floor(b / 64) + 1) + 64 bytes.
 
-The byte n is 8, 5 or 0 in a file that the program writes, for `medium`, `high` and `max`. Decryption takes any n from 0 to 16 from the file; the tag covers it, and the tweak key is made from it, so a file whose n is changed does not open.
+The byte n is 8, 2 or 0 in a file that the program writes, for `medium`, `high` and `max`. Decryption takes any n from 0 to 16 from the file; the tag covers it, and the tweak key is made from it, so a file whose n is changed does not open.
 
 With a key file no phrase is hashed, and the four parameter bytes are 21, 1, 4, 0; nothing reads them, but the tag covers them. With a phrase they are 21, 6, 4, 1 for Argon2i and 21, 1, 4, 0 for Argon2id.
 
@@ -401,7 +401,7 @@ Encrypt using the `act=e` option, and decrypt using the `act=d` option. `act=d` 
 
 ```sh
 ./groovychacha act=e in=myfile out=myfile.gcha key=my.key              # a key file of eight keys, medium
-./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=high   # 32 blocks to a segment
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=high   # 4 blocks to a segment
 ./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=max    # every block with keys of its own
 ./groovychacha act=e in=myfile out=myfile.gcha phrase                  # a phrase, through Argon2i
 ./groovychacha act=e in=myfile out=myfile.gcha phrase argon2id         # a phrase, through Argon2id

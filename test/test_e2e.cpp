@@ -258,7 +258,7 @@ std::string crc_of(const std::string &text)
 // The levels: the word that asks for one, the value of the word and of the variable, and the
 // n that it writes in the header.
 struct Level { const char *word, *value; unsigned n; };
-const Level MAX = { "level=max", "max", 0 }, HIGH = { "level=high", "high", 5 }, MEDIUM = { "level=medium", "medium", 8 };
+const Level MAX = { "level=max", "max", 0 }, HIGH = { "level=high", "high", 2 }, MEDIUM = { "level=medium", "medium", 8 };
 const Level *const LEVELS[] = { &MAX, &HIGH, &MEDIUM };
 // The level that the program writes when nothing asks for one.
 const Level &UNASKED = MEDIUM;
@@ -317,13 +317,14 @@ void golden_files(const std::string &phrase, const std::string &utf8_phrase)
   need(get(T("j4.txt")) == hello_txt, "Argon2id phrase fixture decrypts to something else");
   passed("the fixtures decrypt (binary with the key file, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
 
-  // The 300 blocks of segments.txt at each level, so that the boundaries of the segments are frozen too
-  // (300, 10 and 2 segments), and at n = 1, which the program reads and does not write, made by an
-  // implementation outside the program.
+  // The 300 blocks of segments.txt at n = 0, 1, 5 and 8, so that the boundaries of the segments are frozen
+  // too (300, 150, 10 and 2 segments): at the levels max and medium, and at n = 1 and 5, which the program reads
+  // and no level writes. The program made the files at n = 0, 5 and 8, an implementation outside it the file at
+  // n = 1.
   const std::string segments = get(R("test/format-1.4.0/segments.txt"));
   need(segments.size() == 19150, "segments.txt is not the plain text of 300 blocks");
   const struct { const char *file; unsigned n; } segment_files[] = {
-    { "segments-max.bin", MAX.n }, { "segments-high.bin", HIGH.n }, { "segments-medium.bin", MEDIUM.n }, { "segments-n1.bin", 1 } };
+    { "segments-max.bin", MAX.n }, { "segments-n5.bin", 5 }, { "segments-medium.bin", MEDIUM.n }, { "segments-n1.bin", 1 } };
   for (const auto &sf : segment_files) {
     const std::string file = R(std::string("test/format-1.4.0/") + sf.file), c = get(file);
     need(c.size() == container_size(segments.size()) && c.compare(0, 4, WRITTEN.magic) == 0 && (unsigned char)c[8] == sf.n,
@@ -566,7 +567,7 @@ void command_line()
   for (const std::string &word : { std::string("GroovyChaCha " PACKAGE_VERSION), std::string("Usage:"), std::string("[level=medium|high|max]"),
                                    std::string("[argon2i|argon2id]"), std::string("[requirelock]"), std::string("GROOVYCHACHA_LEVEL=medium"),
                                    std::string("GROOVYCHACHA_ARGON2I=1"), std::string("GROOVYCHACHA_ARGON2ID=1"), std::string("in format 1.4.0:"),
-                                   std::string("Contains the eight keys."), std::string("256 (medium), 32 (high) or 1 (max)"),
+                                   std::string("Contains the eight keys."), std::string("256 (medium), 4 (high) or 1 (max)"),
                                    std::string("Without the word or the variable: ") + UNASKED.value + "." })
     need(r.out.find(word) != std::string::npos, "the usage text does not have " + word + ": " + r.out);
   for (const char *word : { "format=", "GROOVYCHACHA_FORMAT", "formats", "1.0.0", "1.2.0", "SHA-256" })

@@ -84,7 +84,7 @@ enum { PHRASE_MIN = 20, PHRASE_MAX = 1000, PHRASE_LINE_MAX = 16 * PHRASE_MAX };
 enum { SALT_LEN = 32, TAG_LEN = 64, NL = 8, KEY_LEN = 8 * NL, BLOCK_LEN = 64, NONCE_LEN = 12, STREAMS = 3 };
 enum { HDR_LEN = 4 + 4 + 1 + SALT_LEN + STREAMS * NONCE_LEN };  // magic, the four KDF bytes, n, salt, three nonces
 // The n that each level writes, and the largest n that a file may hold: decryption takes 0 to N_MAX.
-enum { LEVEL_MAX = 0, LEVEL_HIGH = 5, LEVEL_MEDIUM = 8, N_MAX = 16 };
+enum { LEVEL_MAX = 0, LEVEL_HIGH = 2, LEVEL_MEDIUM = 8, N_MAX = 16 };
 // The level that encryption writes when neither level= nor GROOVYCHACHA_LEVEL asks for one.
 static const unsigned DEFAULT_LEVEL = LEVEL_MEDIUM;
 // The n of the level that v names, in any case ("medium", "High", "MAX"); false if it names none.

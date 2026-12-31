@@ -161,7 +161,7 @@ int main(int argc, char **argv)
   // and padding through the cipher, and what unseal does with the ciphertext, at each level and at n = 1 and
   // 16: the tweak key of n, the salt and the three nonces; keys A and B and key C of the segments (of either
   // parity, also as the first); a run from block 31 to 70, which starts in an odd segment at n = 0 and inside a
-  // segment at the others, and crosses segments at n = 1 and 5; pad64, the tag of HMAC-SHA-512 and its compare,
+  // segment at the others, and crosses segments at n = 1 and 2; pad64, the tag of HMAC-SHA-512 and its compare,
   // the decryption.
   for (unsigned n : { (unsigned)LEVEL_MAX, 1u, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM, (unsigned)N_MAX }) {
     KeyInput in;

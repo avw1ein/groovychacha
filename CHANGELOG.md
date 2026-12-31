@@ -35,16 +35,16 @@ file for someone else needs release 1.4.0 or later on both sides.
   K takes 2^512 guesses, about 2^256 with Grover. From n = 1 on, two known blocks of a segment fix its three
   keys, and a meet-in-the-middle finds them with about 2^512 operations and a table of 2^256 keystream blocks;
   they open the 2^n blocks of that segment (ANALYSIS.md, sections 3 and 7.8).
-- **The levels `medium`, `high` and `max`**: n = 8, 5 and 0, so 256, 32 and one block of 64 bytes under three
+- **The levels `medium`, `high` and `max`**: n = 8, 2 and 0, so 256, 4 and one block of 64 bytes under three
   keys; `medium` when nothing asks. At `max` every block has keys of its own. The word `level=medium`,
   `level=high` or `level=max` chooses one, and without it the variable `GROOVYCHACHA_LEVEL` with the name of a
   level; names may be in capitals. A value that names no level is error 4, and `level=` twice error 9, before
   a phrase is asked; decryption needs no word. On one core 16 MiB encrypt at about 212 MB/s at `medium`,
-  195 MB/s at `high` and 48 MB/s at `max` (ANALYSIS.md, section 13).
+  115 MB/s at `high` and 48 MB/s at `max` (ANALYSIS.md, section 13).
 - **Fixtures of format 1.4.0.** `test/format-1.4.0/` holds `hello.bin`, a message of 152 bytes made with
   `sample.key` at `medium`, three e-mail texts made with phrases (the ASCII and the non-ASCII phrase with
-  Argon2i, the ASCII phrase with Argon2id), and `segments.txt`, 300 blocks of text, encrypted at the three
-  levels and at n = 1. `hello.gcha`, the file of the first run in the README, is the e-mail form of
+  Argon2i, the ASCII phrase with Argon2id), and `segments.txt`, 300 blocks of text, encrypted at
+  n = 0, 1, 5 and 8. `hello.gcha`, the file of the first run in the README, is the e-mail form of
   `hello.bin`. They are written once and never regenerated. The file at n = 1 comes from an implementation of
   the format that shares no code with the program, and that implementation opens all of them.
 - **Tests of format 1.4.0.** Known answers of the tweak key at several n, the keys of segments, runs of

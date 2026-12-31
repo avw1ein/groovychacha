@@ -7,7 +7,7 @@
 | Level | n | Blocks of a segment | Data of a segment |
 |---|---|---|---|
 | `max` | 0 | 1 | 64 bytes |
-| `high` | 5 | 32 | 2 KiB |
+| `high` | 2 | 4 | 256 bytes |
 | `medium`, the default | 8 | 256 | 16 KiB |
 
 The key K is 512 bits, the eight lines of a key file or 64 bytes that Argon2 makes from the phrase. HMAC-SHA-512 makes the key of the authentication tag and the mask of the length byte from all bits of K and the random salt of the file, and the *tweak key*, the key of the keys of the segments, from the three nonces and n as well. So every bit of the key influences every step, and two files encrypted with the same key file share no key.
@@ -75,7 +75,7 @@ The output consists of: a 4-byte header (G, C, 1, 0x40: the file format's major 
 
 A message of b bytes gives a file of 77 + 64 × (floor(b / 64) + 1) + 64 bytes.
 
-The byte n is 8, 5 or 0 in a file that the program writes, for `medium`, `high` and `max`. Decryption takes any n from 0 to 16 from the file; the tag covers it, and the tweak key is made from it, so a file whose n is changed does not open.
+The byte n is 8, 2 or 0 in a file that the program writes, for `medium`, `high` and `max`. Decryption takes any n from 0 to 16 from the file; the tag covers it, and the tweak key is made from it, so a file whose n is changed does not open.
 
 With a key file no phrase is hashed, and the four parameter bytes are 21, 1, 4, 0; nothing reads them, but the tag covers them. With a phrase they are 21, 6, 4, 1 for Argon2i and 21, 1, 4, 0 for Argon2id.
 
