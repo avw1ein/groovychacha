@@ -1,4 +1,4 @@
-# GroovyChaCha 1.3.0 in pictures: one block
+# GroovyChaCha 1.4.0 in pictures: one block
 
 GroovyChaCha writes and reads file format GroovyChaCha 1.4.0. Its blocks of 64 bytes are each XORed with three whole ChaCha20 keystream blocks, one of each of three streams A, B and C with nonces of their own. The blocks of a segment of $2^n$ blocks share three keys, one for each stream, and every key comes from a key of 512 bits through HMAC-SHA-512. $n$ is a byte of the header: 8 at the level `medium`, 256 blocks to a segment, 2 at `high`, 4 blocks, and 0 at `max`, one block. The format is frozen: a change to it needs a new format name and magic.
 

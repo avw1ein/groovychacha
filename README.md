@@ -1,4 +1,4 @@
-# GroovyChaCha 1.3.0
+# GroovyChaCha 1.4.0
 
 Copyright (C) by Andy van Wezel, 2026.
 Released under the MIT License (see [LICENSE](LICENSE)).

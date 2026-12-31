@@ -47,11 +47,12 @@ an-8-3	af563e17cfb7b85f	sec:an-8-3	8c3213e
 an-9	455df7b7abb46540	sec:an-9	d56e774
 an-contents	9252f9806b777837	omit	d56e774
 an-lead	e568adb51558e12d	sec:an-lead	8c3213e
+cl-1-4-0	dfede18e10c9c9cb	sec:cl-1-4-0	e206f37
+cl-1-4-0-added	004a1b16f27d8876	sec:cl-1-4-0	e206f37
+cl-1-4-0-changed	ac2b455d273568d6	sec:cl-1-4-0	e206f37
+cl-1-4-0-documentation	8187fe8690f7e5d5	sec:cl-1-4-0	e206f37
 cl-lead	823264155a32f7c1	sec:cl-lead	a5b6174
-cl-unreleased	9c9fa05966d7a158	sec:cl-unreleased	a5b6174
-cl-unreleased-added	004a1b16f27d8876	sec:cl-unreleased	8c3213e
-cl-unreleased-changed	ac2b455d273568d6	sec:cl-unreleased	a5b6174
-cl-unreleased-documentation	8187fe8690f7e5d5	sec:cl-unreleased	a5b6174
+cl-unreleased	29e1e26b7452b063	sec:cl-unreleased	e206f37
 rd-1	6a3029da57cf433e	sec:rd-1	868e0cc
 rd-1-files-of-earlier-releases	f65874d30d1747b1	sec:rd-1-files-of-earlier-releases	a5b6174
 rd-1-first-run	0cbc9fbca437ab59	sec:rd-1-first-run	a5b6174
@@ -88,7 +89,7 @@ se-verifying-a-build	f6cd89bb63a77321	sec:se-verifying-a-build	868e0cc
 se-verifying-a-download	e2046b2927305a21	sec:se-verifying-a-download	868e0cc
 se-what-groovychacha-is-meant-to-protect	8f1aaf53802bd665	sec:se-what-groovychacha-is-meant-to-protect	8c3213e
 se-what-has-not-been-verified	128ad78d00eb5883	sec:se-what-has-not-been-verified	a5b6174
-se-what-is-supported	737186b4e51a261d	sec:se-what-is-supported	8c3213e
+se-what-is-supported	be80f00b55447364	sec:se-what-is-supported	e206f37
 se-what-it-does-not-protect-against	c925d64e3fd236e9	sec:se-what-it-does-not-protect-against	a5b6174
 st-1	851725a9284e230b	sec:st-1	8c3213e
 st-10	ce20ed8e5c4818bc	sec:st-10	a5b6174

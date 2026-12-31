@@ -13,6 +13,8 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
 **Format GroovyChaCha 1.4.0 is added, and it is the one format that this release reads and writes**, at one
 of three levels. Files of releases 1.0.0 to 1.3.0, of formats 1.0.0, 1.2.0 and 1.3.0, open with release 1.3.0
 and not with this one ([README.md, "Files of earlier releases"](README.md#files-of-earlier-releases)).
