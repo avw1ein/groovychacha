@@ -181,7 +181,7 @@ compressions of SHA-512: 8 for the keys, 2 for the key pads of the tweak key, 2 
 | 1 MiB with a phrase through Argon2id (2 GiB, 1 pass, 4 lanes), program 1.0.0 | 1.88 s in all |
 | Peak memory of a run with a phrase, program 1.0.0 | 2,102,452 KiB, 2.0 GiB |
 | 1 MiB with a phrase, to encrypt, with release 1.3.0, which derives 64 bytes from Argon2 as this release does, 2026-12-27 | through Argon2i 7.35 s in all, through Argon2id 1.79 s; peak memory 2,102,464 KiB. Argon2 takes as long for 64 bytes as for 32 |
-| `tools/check_local.sh`, all 19 builds, with release 1.3.0, 2026-12-27 | 583 s; the times of the builds add up to 4263 s, `arm64` under QEMU takes 561 s of them and the timing test 22 s |
+| `tools/check_local.sh`, all 19 builds, with this release, 2026-12-31 | 585 s; the times of the builds add up to 3853 s, the static `arm64` build under QEMU takes 566 s of them and the timing test 19 s |
 | The smallest file | 205 bytes: 77 of header, 64 of one block, 64 of tag |
 
 The keys take three compressions of SHA-512 for every segment. At `medium` the three block functions and the half compression of the tag for every block and the reading and writing of the file set the speed, so that there the vector code of ChaCha20 makes the program faster: with the portable code it encrypts about 120 MB/s. At `high` the keys take three compressions for every four blocks, more than the tag, and the vector code makes the program about 1.4 times faster: with the portable code it encrypts about 82 MB/s. At `max` the three compressions of the keys of every block set it, beside the three block functions. The $2^{46.6}$, $2^{45.7}$ and $2^{44.4}$ blocks a year of @sec:an-2-1 are 212, 115 and 48 MB/s in blocks of 64 bytes.
