@@ -4,7 +4,7 @@
 
 With no partial-key test (@sec:an-3), the generic attack is a search over the whole key, and for a quantum attacker Grover over it:
 
-| | ChaCha20 | GroovyChaCha, key file, formats of 256 bits | GroovyChaCha, key file, format 1.3.0 |
+| | ChaCha20 | GroovyChaCha, key file, formats of 256 bits | GroovyChaCha, key file, formats 1.3.0 and 1.4.0 |
 |---|---|---|---|
 | Key bits | 256 | 256: $K$, the key of HMAC-SHA-256 | 512: $K$, the key of HMAC-SHA-512 |
 | Guesses, classical | $2^{256}$ | $2^{256}$ | $2^{512}$ |
@@ -13,7 +13,7 @@ With no partial-key test (@sec:an-3), the generic attack is a search over the wh
 | Data | a known keystream block | one file, any file made with the key file | one file, any file made with the key file |
 | Memory | one state of 64 bytes | a SHA-256 state and a message block, a few hundred bytes | a SHA-512 state and a message block, a few hundred bytes |
 
-The search for a 256-bit key is the reference of [NIST](#ref-nist-pqc)'s highest post-quantum category (category 5, defined by the key search on AES-256); GroovyChaCha with a key file of random keys stands at the same $2^{128}$ Grover iterations in the formats of 256 bits, and at $2^{256}$ in format 1.3.0.
+The search for a 256-bit key is the reference of [NIST](#ref-nist-pqc)'s highest post-quantum category (category 5, defined by the key search on AES-256); GroovyChaCha with a key file of random keys stands at the same $2^{128}$ Grover iterations in the formats of 256 bits, and at $2^{256}$ in formats 1.3.0 and 1.4.0.
 
 Where the quantum bound of the whole scheme lies, in the formats of 256 bits:
 
@@ -28,7 +28,7 @@ Where the quantum bound of the whole scheme lies, in the formats of 256 bits:
 
 - This is a cost model of the keys and the tag, not a proof. The MAC key comes from the same secret as the tweaks, so the parts are not independent, and nobody else has reviewed the construction.
 - In phrase mode the limit is the entropy of the phrase, halved by Grover (@sec:an-9).
-- **Unicity.** The tag of a file gives 256 bits of constraint against the 256 bits of $K$, so beside the right $K$ about one wrong $K$ is expected to pass the tag of one file. Every known plaintext block gives 256 bits more, and so does the tag of a second file made with the same key file. One file with one known block decides $K$. In format 1.3.0 the tag and a block give 512 bits each against the 512 bits of $K$, and the same holds.
+- **Unicity.** The tag of a file gives 256 bits of constraint against the 256 bits of $K$, so beside the right $K$ about one wrong $K$ is expected to pass the tag of one file. Every known plaintext block gives 256 bits more, and so does the tag of a second file made with the same key file. One file with one known block decides $K$. In formats 1.3.0 and 1.4.0 the tag and a block give 512 bits each against the 512 bits of $K$, and the same holds.
 
 In format 1.3.0:
 
@@ -41,6 +41,15 @@ In format 1.3.0:
 | Tag forgery | $2^{256}$ iterations | by way of the MAC key, as in the formats of 256 bits; a guessed tag takes $2^{512}$ tries of the key holder's program |
 | **Whole scheme, key file of eight keys** | **about $2^{256}$** | every key of the format has 512 bits, and the three keys of a block have 768 |
 
+In format 1.4.0 the rows of format 1.3.0 hold, with the keys of a segment in the place of those of a block:
+
+| Part | Quantum cost | Reason |
+|---|---|---|
+| $K$, the tweak key of a file, the MAC key, tag forgery | as in format 1.3.0 | keys of 512 bits; a guess of the tweak key gives the keys of segment 0 with 6 SHA-512 compressions and is tested by three block functions on one known block. It opens that one file |
+| The three ChaCha20 keys of one segment, $n = 0$ | $2^{256}$ iterations for a triple that fits | a segment is a block, as in format 1.3.0 |
+| The three ChaCha20 keys of one segment, $n\ge 1$ | about $2^{256}$ iterations, with a table of $2^{256}$ keystream blocks in a quantum memory; about $2^{384}$ without it | two known blocks of the segment fix the triple, and a search over the pairs of keys B and C looks up the third in the table (@sec:an-7-8). The keys open the $2^n$ blocks of that segment and no other |
+| **Whole scheme, key file of eight keys** | **about $2^{256}$** | every key of the format has 512 bits; the triple of a segment is found at no less than the iterations of the search for $K$ |
+
 **Many keys at once.** A search machine that is given many keys, each used at the same input, finds one of them at about the cost of the search for one key divided by their number. The saving rests on one function for all the keys: keys that are used at inputs that do not overlap cannot be searched together ([Bernstein](#ref-bernstein-2005-brute), sections 2 and 4). In this format the test of every key has an input of its own, apart from the blocks of files that draw one nonce (the fourth row below), so $N$ targets share little of a guess, and a search for the first of $N$ keys costs about what the search for one costs:
 
 | Targets | What keeps them apart | What a guess shares between them | Work for the first of them |
@@ -52,12 +61,14 @@ In format 1.3.0:
 | $K$ of $N$ key files of eight keys, with one smallest file of each (format 1.3.0) | the salt, which is in every message under $K$ | the two key pads of HMAC-SHA-512 under the guess: 2 of the 9 compressions | $2^{512}\cdot(7 + 2/N)$ compressions of SHA-512, against $2^{512}\cdot 9$ for one key file |
 | The tweak keys of $N$ files of format 1.3.0, with a known first block of each | the salt, which is in the messages of the keys of a block, and the three nonces, which are in the inputs of ChaCha20 | the two key pads of HMAC-SHA-512 under the guess: 2 of the 6 compressions for the keys of block 0 | $3\cdot 2^{512}$ block functions and $2^{512}\cdot(4 + 2/N)$ compressions |
 | The keys of $N$ known blocks of format 1.3.0 | the counter within a file, the nonces between files | nothing that decides a block | not determined: about $2^{256}$ triples of keys fit any block, and a triple found is that of the block with probability $2^{-256}$ (@sec:an-7-7) |
+| $K$ of $N$ key files of eight keys, or the tweak keys of $N$ files, of format 1.4.0 | as in format 1.3.0 | as in format 1.3.0; for the tweak keys 2 of the 6 compressions for the keys of segment 0 | as in format 1.3.0 |
+| The keys of $N$ known segments of format 1.4.0, $n\ge 1$, with two known blocks of each | the counter of the first block of each segment within a file, the nonces between files | the tables of the meet-in-the-middle are those of one counter and one nonce of a stream: nothing, up to about $2^{44}$ files | about $2^{512}$ operations and a table of $2^{256}$ keystream blocks, as for one segment (@sec:an-7-8) |
 
-$N$ files of one key file are one target: they have one $K$, and a guess is tested on any one of them. For the keys of the blocks, this count is part of the bound of @sec:an-3-2 in both formats, with the permutation of ChaCha20 taken as a random permutation; in format 1.2.0 it is part of that bound for the tweak keys too. @Sec:an-3-3 makes it part of a bound for the files of both formats of many key files, for $K$ and the MAC keys as well, with HMAC-SHA-256 taken as a keyed random function. In format 1.0.0 a call of the block function under the value that a guess of a tweak key gives is a guess of the key of the block as well: the searches of the second and the fourth row share their calls, which is the 2 of the factor $\omega$ of @sec:an-3-3. In format 1.3.0 every message under $K$, under a MAC key and under a tweak key holds the salt of its file, and the bound of @sec:an-3-4 makes the count of its rows part of a bound for any number of key files, with HMAC-SHA-512 taken as a keyed random function.
+$N$ files of one key file are one target: they have one $K$, and a guess is tested on any one of them. For the keys of the blocks, this count is part of the bound of @sec:an-3-2 in both formats, with the permutation of ChaCha20 taken as a random permutation; in format 1.2.0 it is part of that bound for the tweak keys too. @Sec:an-3-3 makes it part of a bound for the files of both formats of many key files, for $K$ and the MAC keys as well, with HMAC-SHA-256 taken as a keyed random function. In format 1.0.0 a call of the block function under the value that a guess of a tweak key gives is a guess of the key of the block as well: the searches of the second and the fourth row share their calls, which is the 2 of the factor $\omega$ of @sec:an-3-3. In formats 1.3.0 and 1.4.0 every message under $K$, under a MAC key and under a tweak key holds the salt of its file, and the bounds of [@sec:an-3-4; @sec:an-3-5] make the count of their rows part of a bound for any number of key files, with HMAC-SHA-512 taken as a keyed random function.
 
-## The choice of x: why HMAC-SHA-256, and HMAC-SHA-512 in format 1.3.0 {#sec:an-5}
+## The choice of x: why HMAC-SHA-256, and HMAC-SHA-512 in formats 1.3.0 and 1.4.0 {#sec:an-5}
 
-Every key of a file, every tweak and the tag are outputs of one function, HMAC-SHA-$x$. This section sets out what the format asks of it and why $x = 256$ in the formats of 256 bits ([@sec:an-5-1; to @sec:an-5-6]), and why $x = 512$ in format 1.3.0, whose key has 512 bits (@sec:an-5-7).
+Every key of a file, every tweak and the tag are outputs of one function, HMAC-SHA-$x$. This section sets out what the format asks of it and why $x = 256$ in the formats of 256 bits ([@sec:an-5-1; to @sec:an-5-6]), and why $x = 512$ in formats 1.3.0 and 1.4.0, whose key has 512 bits (@sec:an-5-7).
 
 ### Requirement 1: a key as long as the ChaCha20 key {#sec:an-5-1}
 
@@ -65,7 +76,7 @@ The formats of 256 bits encrypt with ChaCha20, whose key has 256 bits. The key $
 
 ### Requirement 2: the quantum level of a 256-bit key {#sec:an-5-2}
 
-Against a quantum computer, Grover's search over a 256-bit $K$ takes about $2^{128}$ evaluations, the level of [NIST](#ref-nist-pqc)'s category 5. 256 bits is therefore the smallest $K$ that does not fall below the 256-bit key of ChaCha20. A longer $K$ would raise the level of the search for $K$ above that of a ChaCha20 key, which the format cannot pass on: every block lies behind a ChaCha20 key of 256 bits, and behind a salt used twice (@sec:an-7-4) that key is searched in $2^{128}$ Grover iterations whatever $K$ is. Format 1.3.0 passes a longer $K$ on, with three keys for every block (@sec:an-5-7).
+Against a quantum computer, Grover's search over a 256-bit $K$ takes about $2^{128}$ evaluations, the level of [NIST](#ref-nist-pqc)'s category 5. 256 bits is therefore the smallest $K$ that does not fall below the 256-bit key of ChaCha20. A longer $K$ would raise the level of the search for $K$ above that of a ChaCha20 key, which the format cannot pass on: every block lies behind a ChaCha20 key of 256 bits, and behind a salt used twice (@sec:an-7-4) that key is searched in $2^{128}$ Grover iterations whatever $K$ is. Formats 1.3.0 and 1.4.0 pass a longer $K$ on, with three keys for every block or segment (@sec:an-5-7).
 
 ### Requirement 3: a key as long as the output of HMAC {#sec:an-5-3}
 
@@ -96,7 +107,7 @@ One output of HMAC-SHA-256 is 32 bytes: exactly one tweak, which is exactly one 
 
 ### Conclusion: x = 256 {#sec:an-5-6}
 
-The format uses HMAC-SHA-256, a key file of 256 bits, 256 bits of output of Argon2, a tweak of 256 bits and a tag of 32 bytes. Of the two functions that meet all five requirements, HMAC-SHA-256 is the one implemented; [RFC 4231](#ref-rfc-4231) gives test vectors for it. SHA-256 and HMAC-SHA-256 are implemented from [FIPS 180-4](#ref-fips-180-4) and [RFC 2104](#ref-rfc-2104) in `src/sha256.cpp`, and they are checked against the examples of FIPS 180-4 (the empty message, "abc", the message of two blocks, one million times "a") and against test cases 2 and 6 of RFC 4231 **(tested)**. SHA-512 and HMAC-SHA-512 serve format 1.3.0 (@sec:an-5-7).
+The format uses HMAC-SHA-256, a key file of 256 bits, 256 bits of output of Argon2, a tweak of 256 bits and a tag of 32 bytes. Of the two functions that meet all five requirements, HMAC-SHA-256 is the one implemented; [RFC 4231](#ref-rfc-4231) gives test vectors for it. SHA-256 and HMAC-SHA-256 are implemented from [FIPS 180-4](#ref-fips-180-4) and [RFC 2104](#ref-rfc-2104) in `src/sha256.cpp`, and they are checked against the examples of FIPS 180-4 (the empty message, "abc", the message of two blocks, one million times "a") and against test cases 2 and 6 of RFC 4231 **(tested)**. SHA-512 and HMAC-SHA-512 serve formats 1.3.0 and 1.4.0 (@sec:an-5-7).
 
 **The cost of one guess of a key file.** A key of 32 bytes fills half a block of SHA-256, so HMAC uses it as it is. Testing a guess of $K$ on the smallest file takes exactly 9 compressions of SHA-256:
 
@@ -112,7 +123,7 @@ The format uses HMAC-SHA-256, a key file of 256 bits, 256 bits of output of Argo
 
 The count follows `Hmac256` in `src/sha256.cpp`, `derive_keys` in `src/keys.cpp` and `unseal` in `src/container.cpp`: the constructor of `Hmac256` absorbs each key pad in one compression, `mac` finishes the inner hash over the message and the outer hash over the digest, and a guess needs the MAC key and the tag and neither the tweak key nor the mask. The tag of a longer file takes one more compression for every 64 bytes, that is for every two blocks. No time for one guess is measured. Memory: one SHA-256 state of 32 bytes and one block of 64 bytes.
 
-### Format 1.3.0: x = 512 {#sec:an-5-7}
+### Formats 1.3.0 and 1.4.0: x = 512 {#sec:an-5-7}
 
 Format 1.3.0 has a key $K$ of 512 bits, and the five requirements give HMAC-SHA-512, the last column of the table of @sec:an-5-5:
 
@@ -137,3 +148,11 @@ Every message of format 1.3.0 under HMAC-SHA-512 has at most 92 bytes, and with 
 | **Total** | **9** |
 
 The count follows `Hmac512` in `src/sha512.cpp`, `derive_keys_130` in `src/keys.cpp` and `unseal` in `src/container.cpp`, as for the formats of 256 bits. The tag of a longer file takes one more compression for every 128 bytes, that is for every two blocks. Memory: one SHA-512 state of 64 bytes and one block of 128 bytes. A whole file of $n$ blocks takes $13 + 2n + 2\lceil n/2\rceil + \lceil (93+64n)/128\rceil$ compressions of SHA-512 and $3n$ block functions (@sec:an-13).
+
+**Format 1.4.0** has the $K$, the HMAC-SHA-512, the tag and the derivation of format 1.3.0, and the five requirements hold for it with these changes:
+
+- **Requirement 1, a key as long as the keys behind a block.** A block lies behind the three keys of its segment, 768 bits. From $n = 1$ on, two known blocks of a segment fix them (@sec:an-7-8), and the search for them is a meet-in-the-middle of about $2^{512}$ operations with $2^{256}$ keystream blocks of memory: no search below $K$ costs less work than the search over $K$, $2^{512}$ guesses.
+- **Requirement 2, the quantum level.** Grover's search over $K$ takes about $2^{256}$ iterations, and the search for the keys of a segment about as many, with a table of $2^{256}$ keystream blocks in a quantum memory (@sec:an-7-8).
+- **Requirement 5, one output, one use.** One output gives keys A and B of a segment, or key C of the two segments of a pair, and every bit of it is a key bit. The keys of a segment serve its $2^n$ blocks, at counters that follow each other, as one key serves the blocks of a message in the standard use of ChaCha20.
+
+Requirements 3 and 4 are those of format 1.3.0. Every message under HMAC-SHA-512 has at most 93 bytes, the message of the tweak key with $n$, and fits one block of SHA-512 with its padding. A guess of $K$ on the smallest file takes the 9 compressions of the table above: the header and one block have 141 bytes, two blocks with the padding. The count follows `derive_keys_140` in `src/keys.cpp` and `unseal` in `src/container.cpp`. A whole file of $N$ blocks in $S = \lceil N/2^n\rceil$ segments takes $13 + 2S + 2\lceil S/2\rceil + \lceil (94+64N)/128\rceil$ compressions of SHA-512 and $3N$ block functions (@sec:an-13).

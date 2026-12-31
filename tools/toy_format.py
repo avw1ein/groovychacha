@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# The format at toy sizes (ANALYSIS.md, section 3.3). It is the model of that section with small numbers in
+# The format at toy sizes (ANALYSIS.md, sections 3.3 to 3.5). It is the model of that section with small numbers in
 # the place of 256, 128 and 96: a keyed random function R with keys and values of k bits in the place of
 # HMAC-SHA-256, and a random permutation pi in the place of the 20 rounds of ChaCha20, on a state of
 # a + k + c + v bits: a field of a bits for the constants, a key of k bits, a counter of c bits and a nonce
@@ -75,11 +75,16 @@
 #      reaches the last state of a block in runs that differ for no other reason. An attacker that calls pi
 #      at every key of the three streams of a block has that event in every run, and gains no more than the
 #      count over the triples.
+#   8. Format 1.4.0 (sections 3.5 and 7.8). Step 4b of section 3.5: the world of part 7 with one triple of keys
+#      for every segment of 2 or 4 blocks, files of up to 4 blocks, and the same attacker; the lists of events
+#      of part 7 stay complete. Two blocks of a segment: with random functions from keys of k bits to blocks of
+#      2k bits at two counters, a meet-in-the-middle over the keys of the three streams finds the true triple
+#      among about 1 + 2^-k that fit both blocks, where two uniform blocks have 2^-k on average.
 #
 # Parts 1 to 3 show that the lists of events are complete at these sizes; what the events cost is the
 # count of the derivation, which they set beside their frequencies for this attacker; parts 6 and 7 do
-# the same for files of format 1.0.0 and of format 1.3.0. Parts 5 to 7 show what their attacks reach, not
-# that no attack reaches more. The script needs Python 3 and nothing else, takes no argument and about
+# the same for files of format 1.0.0 and of format 1.3.0, and part 8 for format 1.4.0. Parts 5 to 8 show what
+# their attacks reach, not that no attack reaches more. The script needs Python 3 and nothing else, takes no argument and about
 # 20 seconds, and exits with 1 if a check fails. The runs have fixed seeds.
 #
 #   tools/toy_format.py
@@ -1192,16 +1197,16 @@ class World130:
         return val
 
 
-def attack130(w, seed, steps):
-    """The attacker of part 7: it makes files; calls pi at the three inputs of block 0 of its first file with
-    the keys in turn, and at the inputs of other blocks with keys of its own; and calls the inverse of pi at
-    values of its own."""
+def attack130(w, seed, steps, longest=3):
+    """The attacker of part 7: it makes files of up to longest blocks; calls pi at the three inputs of block 0
+    of its first file with the keys in turn, and at the inputs of other blocks with keys of its own; and calls
+    the inverse of pi at values of its own."""
     rng = random.Random(H(seed, "attacker130"))
     files, swept = [], [0, 0, 0]
     for _ in range(steps):
         r = rng.random()
         if r < 0.08 or not files:
-            message = [rng.randrange(w.vb) for _ in range(rng.randint(1, 3))]
+            message = [rng.randrange(w.vb) for _ in range(rng.randint(1, longest))]
             files.append((w.seal(rng.randrange(w.u), message)[0], len(message)))
         elif r < 0.5:
             st = rng.randrange(3)
@@ -1329,5 +1334,91 @@ check(abs(sum(r[0] for r in res) / trials - ideal_sd) < 0.1 * ideal_sd,
       f"pi at every key of the three streams of a block, {res[0][1]} calls, keys of {k} bits on a state of "
       f"{a + k + c + v}: the event of the three states in every run, and the count over the triples shows "
       f"{sum(r[0] for r in res) / trials:.4f}, sqrt(2/pi)/2 2^(-(3k - b)/2) = {ideal_sd:.4f}")
+
+print("8. Format 1.4.0: three streams on a segment")
+
+
+class World140(World130):
+    """Step 4b of format 1.4.0 (section 3.5): World130 with the keys of segment l >> n for block l. Keys A and B
+    of segment g are the halves of theta at the instance, the word AB and g; key C is the half of theta at the
+    instance, the word C and g // 2 that the parity of g chooses. The states of the blocks of a segment differ in
+    the counter, which has c bits, and a segment of 2^n blocks with n <= c never crosses its wrap."""
+
+    def __init__(self, kind, seed, n, *sizes):
+        super().__init__(kind, seed, *sizes)
+        self.n = n
+
+    def keys(self, inst, l):
+        g = l >> self.n
+        ab = H(self.seed, "theta140", inst, self.n, "AB", g) % (1 << 2 * self.k)
+        cc = H(self.seed, "theta140", inst, self.n, "C", g // 2) % (1 << 2 * self.k)
+        return ab >> self.k, ab % self.vk, cc >> self.k if g % 2 == 0 else cc % self.vk
+
+
+for n in (1, 2):
+    runs140 = []
+    for seed in seeds:
+        wa = attack130(World140("w4lazy", seed, n, *SIZES7), seed, STEPS7, 4)
+        wb = attack130(World140("w4", seed, n, *SIZES7), seed, STEPS7, 4)
+        runs140.append((wa.trace != wb.trace, events_130(wb), wb, wa))
+    unexplained = sum(1 for differ, ev, _, _ in runs140 if differ and not ev)
+    shared_keys = sum(1 for _, _, w, _ in runs140 if any(len(f["states"]) > 1 for f in w.made))
+    print(f"        step 4b with segments of {2**n} blocks: the sizes and the attacker of part 7, files of up to "
+          f"4 blocks, {RUNS} runs")
+    check(unexplained == 0 and shared_keys > RUNS // 2,
+          f"world 4a with pi drawn value by value and world 4 differ in {sum(r[0] for r in runs140)} runs, all of them "
+          f"with an event of the list; {sum(1 for r in runs140 if not r[1])} runs without an event, alike in all "
+          f"answers; {shared_keys} runs with a segment of more than one block")
+    frequencies(runs140, counts_130, ("the three states of a block reached", "two streams of blocks, one state",
+                                      "pi^-1 answers with the state of a block"))
+
+
+def streams140(seed, k):
+    """Random functions from keys of k bits to blocks of 2k bits, one for each stream at each of two counters."""
+    size = 1 << (2 * k)
+    return [[[H(seed, "F140", st, ctr, key) % size for key in range(1 << k)] for ctr in range(2)] for st in range(3)]
+
+
+def two_blocks(seed, k):
+    """A meet-in-the-middle on two blocks of a segment: the blocks of all keys A at the first counter in a table,
+    a look-up for every pair of keys B and C, and the second block as the test. It returns whether the true triple
+    is among those found, how many fit both blocks, and the look-ups."""
+    F = streams140(seed, k)
+    rng = random.Random(H(seed, "triple140"))
+    true = tuple(rng.randrange(1 << k) for _ in range(3))
+    z = [F[0][ctr][true[0]] ^ F[1][ctr][true[1]] ^ F[2][ctr][true[2]] for ctr in range(2)]
+    table = defaultdict(list)
+    for key in range(1 << k):
+        table[F[0][0][key]].append(key)
+    found, lookups = [], 0
+    for kb in range(1 << k):
+        for kc in range(1 << k):
+            lookups += 1
+            for ka in table.get(z[0] ^ F[1][0][kb] ^ F[2][0][kc], ()):
+                if F[0][1][ka] ^ F[1][1][kb] ^ F[2][1][kc] == z[1]:
+                    found.append((ka, kb, kc))
+    return true in found, len(found), lookups
+
+
+def uniform_pairs(seed, k, draws):
+    """The triples that fit two uniform blocks, over draws pairs of blocks under the functions of one seed."""
+    F = streams140(seed, k)
+    bc = Counter((F[1][0][kb] ^ F[2][0][kc], F[1][1][kb] ^ F[2][1][kc]) for kb in range(1 << k) for kc in range(1 << k))
+    rng = random.Random(H(seed, "uniform140"))
+    size, total = 1 << (2 * k), 0
+    for _ in range(draws):
+        z = (rng.randrange(size), rng.randrange(size))
+        total += sum(bc[(z[0] ^ F[0][0][ka], z[1] ^ F[0][1][ka])] for ka in range(1 << k))
+    return total
+
+
+k, trials140, draws140 = 6, 64, 512
+real = [two_blocks(seed, k) for seed in range(trials140)]
+fit_real = sum(r[1] for r in real) / trials140
+fit_fake = sum(uniform_pairs(seed, k, draws140) for seed in range(8)) / (8 * draws140)
+check(all(r[0] for r in real) and abs(fit_real - 1 - 2**-k) < 0.05 and abs(fit_fake - 2**-k) < 0.5 * 2**-k,
+      f"keys of {k} bits on blocks of {2 * k}, two blocks of a segment: a meet-in-the-middle of {real[0][2]} look-ups "
+      f"finds the true triple in all {trials140} trials, among {fit_real:.2f} triples that fit both blocks on "
+      f"average; for {8 * draws140} pairs of uniform blocks it finds {fit_fake:.4f} on average, 2^-k = {2**-k:.4f}")
 
 sys.exit(1 if failed else 0)

@@ -90,7 +90,7 @@ For a quick demonstration in normal style, encrypt and decrypt a file:
 ./groovychacha act=d in=myfile.gcha out=myfile.out key=sample512.key
 ```
 
-Encryption writes format 1.3.0, which takes a key file of eight keys such as `sample512.key`. A key file of four keys, such as `sample.key`, is for formats 1.2.0 and 1.0.0: add `format=1.2.0` or `format=1.0.0` to encrypt with it.
+Encryption writes format 1.4.0, which takes a key file of eight keys such as `sample512.key`. A key file of four keys, such as `sample.key`, opens files of formats 1.2.0 and 1.0.0 and encrypts nothing.
 
 To see how to make a key file:
 
@@ -108,48 +108,49 @@ To get help:
 
 ```
 groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile
-         [format=1.0.0|1.2.0|1.3.0] [argon2i|argon2id] [requirelock]
+         [level=medium|high|max] [argon2i|argon2id] [requirelock]
 ```
 
 Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, `act=em` and `act=dm` do the same in e-mail style, [@sec:rd-5; @sec:rd-6]), the input file, the output file, and `phrase` or `key=` with a key file (@sec:rd-7). The other three are optional words. The arguments may stand in any order, and each may be given once; a run takes four to seven arguments, and fewer or more is error 3.
 
 | Word | Variable in the environment | Used when | What it does |
 |---|---|---|---|
-| `format=1.0.0`, `format=1.2.0`, `format=1.3.0` | `GROOVYCHACHA_FORMAT=1.0.0`, `GROOVYCHACHA_FORMAT=1.2.0`, `GROOVYCHACHA_FORMAT=1.3.0` | encrypting | Writes that file format. Without the word or the variable the program writes format 1.3.0 (see "The file formats" below). |
+| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` ([@sec:rd-1-the-file-formats; @sec:rd-2-5]). |
 | `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (@sec:rd-7). |
 | `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (@sec:rd-7). |
 | `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (@sec:rd-8). |
 
-- A variable counts when its value is exactly `1`; `GROOVYCHACHA_FORMAT` counts when it is set and not empty, and its value must then name a format, `1.0.0`, `1.2.0` or `1.3.0`, or encryption stops with error 4 before the phrase is asked for.
-- A word goes before a variable: `argon2id` gives Argon2id when `GROOVYCHACHA_ARGON2I=1` is set, and `format=1.0.0` gives format 1.0.0 when `GROOVYCHACHA_FORMAT=1.2.0` is set. When both `GROOVYCHACHA_ARGON2I=1` and `GROOVYCHACHA_ARGON2ID=1` are set and no word is given, Argon2i is used.
+- A variable counts when its value is exactly `1`; `GROOVYCHACHA_LEVEL` counts when it is set and not empty, and its value must then name a level, `medium`, `high` or `max`, or encryption stops with error 4 before the phrase is asked for. The name of a level may be written in capitals, in the word and in the variable.
+- A word goes before a variable: `argon2id` gives Argon2id when `GROOVYCHACHA_ARGON2I=1` is set, and `level=max` gives `max` when `GROOVYCHACHA_LEVEL=high` is set. When both `GROOVYCHACHA_ARGON2I=1` and `GROOVYCHACHA_ARGON2ID=1` are set and no word is given, Argon2i is used.
 - For `requirelock` the word or the variable is enough.
 - `argon2i` together with `argon2id` is error 9.
 - `phrase` together with `key=` is error 9: the key comes from the phrase or from the key file, and a key file next to a phrase would not be used.
 - `argon2i` or `argon2id` when encrypting with `key=` is error 10: there is no phrase. The two variables are ignored with `key=`.
-- `format=` with a value that names no format is error 4, when encrypting and when decrypting; `format=` twice is error 9.
-- A key file must fit the format: eight keys for format 1.3.0, four for formats 1.2.0 and 1.0.0 (@sec:rd-7). One that does not is error 5, when encrypting and when decrypting, so encrypting with a key file of four keys takes `format=1.2.0` or `format=1.0.0`. A phrase fits every format.
-- Decryption needs none of the words. The file says which format it is, and for a phrase which Argon2 variant made its key; `format=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_FORMAT` is not read.
+- `level=` with a value that names no level is error 4, when encrypting and when decrypting; `level=` twice is error 9.
+- There is no word for a format: encryption writes format 1.4.0. `format=`, as every word that the program does not know, is error 4, and `GROOVYCHACHA_FORMAT` is not read.
+- A key file must fit the format: eight keys for formats 1.4.0 and 1.3.0, four for formats 1.2.0 and 1.0.0 (@sec:rd-7). One that does not is error 5, when encrypting and when decrypting, so encrypting takes a key file of eight keys or a phrase. A phrase fits every format.
+- Decryption needs none of the words. The file says which format it is, its level, and for a phrase which Argon2 variant made its key; `level=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_LEVEL` is not read.
 
 @Sec:rd-9 lists the error levels.
 
 ## The file formats {#sec:rd-1-the-file-formats}
 
-A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.3.0 message`, `*BEGIN GroovyChaCha 1.2.0 message` or `*BEGIN GroovyChaCha 1.0.0 message`, and a binary file with the bytes `G`, `C`, 1, 0x30, the bytes `G`, `C`, 1, 0x20 or the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
+A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.4.0 message`, `*BEGIN GroovyChaCha 1.3.0 message`, `*BEGIN GroovyChaCha 1.2.0 message` or `*BEGIN GroovyChaCha 1.0.0 message`, and a binary file with the bytes `G`, `C`, 1, 0x40, the bytes `G`, `C`, 1, 0x30, the bytes `G`, `C`, 1, 0x20 or the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
 
-| | Format 1.3.0 | Format 1.2.0 | Format 1.0.0 |
-|---|---|---|---|
-| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per block, made from the salt and the block number, and a nonce for each stream | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key, made from the salt and the block number | the same as format 1.2.0, with the tweak made from the block number |
-| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase | 256 bits: a key file of four keys, or Argon2 output from a phrase | the same as format 1.2.0 |
-| Authentication | HMAC-SHA-512, 512-bit key and tag | HMAC-SHA-256, 256-bit key and tag | the same as format 1.2.0 |
-| Written | when nothing asks, or with `format=1.3.0` | with `format=1.2.0` or `GROOVYCHACHA_FORMAT=1.2.0` | with `format=1.0.0` or `GROOVYCHACHA_FORMAT=1.0.0` |
-| Read | always: decryption takes the format from the file | always | always |
-| A binary file starts with | the bytes `G`, `C`, 1, 0x30 | the bytes `G`, `C`, 1, 0x20 | the bytes `G`, `C`, 1, 0 |
-| An e-mail message starts with | `*BEGIN GroovyChaCha 1.3.0 message` | `*BEGIN GroovyChaCha 1.2.0 message` | `*BEGIN GroovyChaCha 1.0.0 message` |
-| Read by | release 1.3.0 and later | release 1.2.0 and later | every release |
-| Smallest file | 204 bytes | 100 bytes | 100 bytes |
+| | Format 1.4.0 | Format 1.3.0 | Format 1.2.0 | Format 1.0.0 |
+|---|---|---|---|---|
+| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream | the same as format 1.4.0, with three keys per block, made from the salt and the block number | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key, made from the salt and the block number | the same as format 1.2.0, with the tweak made from the block number |
+| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase | the same as format 1.4.0 | 256 bits: a key file of four keys, or Argon2 output from a phrase | the same as format 1.2.0 |
+| Authentication | HMAC-SHA-512, 512-bit key and tag | the same as format 1.4.0 | HMAC-SHA-256, 256-bit key and tag | the same as format 1.2.0 |
+| Written | always, with n = 8 (`medium`, the default), 5 (`high`) or 0 (`max`) | no | no | no |
+| Read | always: decryption takes the format from the file, and n, from 0 to 16, from its header | always | always | always |
+| A binary file starts with | the bytes `G`, `C`, 1, 0x40 | the bytes `G`, `C`, 1, 0x30 | the bytes `G`, `C`, 1, 0x20 | the bytes `G`, `C`, 1, 0 |
+| An e-mail message starts with | `*BEGIN GroovyChaCha 1.4.0 message` | `*BEGIN GroovyChaCha 1.3.0 message` | `*BEGIN GroovyChaCha 1.2.0 message` | `*BEGIN GroovyChaCha 1.0.0 message` |
+| Read by | release 1.4.0 and later | release 1.3.0 and later | release 1.2.0 and later | every release |
+| Smallest file | 205 bytes | 204 bytes | 100 bytes | 100 bytes |
 
-Releases 1.0.0 to 1.1.1 read format 1.0.0 only, and releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0: a file of a later format stops them with error 13, and its e-mail text with error 8. For someone who still runs one of them, write the format that release reads, with a key file of four keys or a phrase: `format=1.2.0` for releases 1.2.0 to 1.2.3, `format=1.0.0` for the releases before. A key file of four keys opens formats 1.2.0 and 1.0.0, one of eight keys format 1.3.0, and a phrase opens all three. Never give a key file of eight keys to a release before 1.3.0 (@sec:rd-7).
+Release 1.3.0 reads formats 1.0.0 to 1.3.0, releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0, and releases 1.0.0 to 1.1.1 format 1.0.0 only: a file of a later format stops them with error 13, and its e-mail text with error 8. A file for someone else is of format 1.4.0, so both sides need release 1.4.0 or later. A key file of four keys opens formats 1.2.0 and 1.0.0, one of eight keys formats 1.4.0 and 1.3.0, and a phrase opens all four. Never give a key file of eight keys to a release before 1.3.0 (@sec:rd-7).
 
-The three formats are frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these.
+The four formats are frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these. Which values of n the program writes is not part of the format: a file of format 1.4.0 holds its n, and a release that reads the format reads every n from 0 to 16.
 
 The rules that turn a typed phrase into a key (@sec:rd-7) are part of every format. They make a phrase give the same key on every system, and they stay as they are for as long as a format that uses them is read.

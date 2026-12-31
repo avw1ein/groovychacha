@@ -19,9 +19,12 @@ know:
   over secret plaintext (the salt and the nonce are public), and what `unseal` does with the ciphertext: the
   same keys, the tag compare, the decryption. In format 1.3.0 the same with `derive_keys_130` from a secret
   key file of eight keys, the tweak key of the salt and the three nonces, `pad64`, and the cipher with keys
-  A, B and C, from block 0 and from an odd first block. In every format the whole `seal` with a secret key
-  file of the size of the format and secret plaintext. `derive_keys` and `derive_keys_130` from a secret
-  phrase through Argon2i with a table of 1 MiB, each compared with a run without secrets. `utf16_to_utf8` over a secret
+  A, B and C, from block 0 and from an odd first block. In format 1.4.0 the same with `derive_keys_140`, at
+  n of 0, 1, 5, 8 and 16 (n is public): the keys of segments of either parity, also as the first, and a run
+  from block 30 to 69 that starts inside a segment and crosses segments at n of 1 and 5. The whole `seal`
+  at the three levels, and the sealing of the older formats that the tests keep, with a secret key file of
+  the size of the format and secret plaintext. `derive_keys`, `derive_keys_130` and `derive_keys_140` from
+  a secret phrase through Argon2i with a table of 1 MiB, each compared with a run without secrets. `utf16_to_utf8` over a secret
   line of a Windows console with pairs and halves of pairs.
 - **Out of scope by design:** Argon2id (its second half pass addresses memory by data), and `unpad32` and
   `unpad64`, which run after authentication and branch on the length of the last block, which is public
@@ -101,15 +104,15 @@ C library is. On a native arm64 machine the same two arm64 commands run without 
 x86-64 build copied over. Every file name is `<label>.<case>.gcha`; the directory may hold the files of any
 number of builds, and every label named to `--interop-check` must have all the cases.
 
-Cases, thirteen for every build, seven of them made without a word and so in format 1.3.0: binary and armored, each with the key file `sample512.key`, the ASCII phrase
+Cases, fourteen for every build, all of them in format 1.4.0. Seven are made without a word, and so at `medium`: binary and armored, each with the key file `sample512.key`, the ASCII phrase
 (`The quick brown fox jumps over the lazy dog, again and again.`) and the non-ASCII phrase of the fixtures
 (`build/ci/test_e2e --nfc-phrase` prints it), and armored with the same text typed another way (a byte order
 mark, decomposed accents, a no-break space, the ohm and micro signs, full-width and half-width forms, a zero
-width space, a soft hyphen, a trailing ideographic space; it must open with the NFC form). Three more are made with `format=1.0.0` and three with `format=1.2.0`, with the key file `sample.key`:
-`f100-binary-keyfile`, `f100-armored-keyfile` and `f100-armored-nfc-phrase`, and the same names with `f120`.
-The check insists on the format of every file before it
-opens it: a binary file must begin with the magic of the format of its case (`G C 01 30`, `G C 01 20` or `G C 01 00`) and
-an armored one must hold the BEGIN line of that format. The phrase files are made with `argon2id`, which takes
+width space, a soft hyphen, a trailing ideographic space; it must open with the NFC form). Three more are made with `level=max` and three with `level=high`:
+`max-binary-keyfile`, `max-armored-keyfile` and `max-binary-nfc-phrase`, and the same names with `high`; and one with
+`level=medium`, `medium-binary-keyfile`. The check insists on the format and the level of every file before it
+opens it: a binary file must begin with the magic `G C 01 40` and hold the n of the level of its case, and
+an armored one must hold the BEGIN line of format 1.4.0. The phrase files are made with `argon2id`, which takes
 a quarter of the time, except `binary-ascii-phrase`, which is made with what the program does when nothing
 asks, Argon2i; decryption follows the header. The text has all 256 byte values and all three line endings
 (70001 bytes, then CR LF, CR and LF). The time of every file is logged in milliseconds, made and opened.
@@ -130,7 +133,7 @@ opens every file on `macos-26` and on `macos-15-intel`, so both of its slices do
 
 Big endian. The preset `s390x` builds the program for s390x and runs, under QEMU, the unit tests and the test
 `interop` (`cmake/interop_test.cmake`): the s390x build and the `ci` build
-(`GROOVYCHACHA_INTEROP_PEER`) each make the thirteen files (labels `s390x` and `linux-x64`), and each opens all 26.
+(`GROOVYCHACHA_INTEROP_PEER`) each make the fourteen files (labels `s390x` and `linux-x64`), and each opens all 28.
 The s390x build has the portable ChaCha20 only (`GROOVYCHACHA_SIMD` is forced OFF). `test_e2e` is not run there as a whole: QEMU does not limit the
 address space of a child, and the residue scan looks for the little-endian form of some marks.
 
@@ -203,19 +206,29 @@ file or a diagram without its figure; it runs no test of the program. What to lo
   at |t| = 245 on arm64 and 5071 on Intel.
 - **The timing test.** Read the |t| of every line, not only the verdict: a |t| that grows from scale 1 to
   scale 10 is a leak; one that jumps between runs is a busy machine.
-- **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, program 1.0.0, the build of
-  the `ci` preset, which uses AVX2, best of three): with a key file 1 MiB takes 0.036 s to encrypt and
-  0.038 s to decrypt, and 16 MiB 0.41 s and 0.40 s, about 41 MB/s. With `-DGROOVYCHACHA_SIMD=OFF` 16 MiB
-  takes 0.38 s and 0.37 s, about 45 MB/s: one HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets
-  the speed, so the vector code does not make the program faster. The program that writes all three formats,
-  built and measured the same way, takes 0.448 s and 0.441 s for 16 MiB in format 1.3.0, about 37 MB/s,
-  0.391 s and 0.382 s in format 1.2.0, and 0.405 s and 0.398 s in format 1.0.0: formats 1.2.0 and 1.0.0 run at
-  about the same speed, and format 1.3.0, with three SHA-512 compressions and three ChaCha20 blocks for every
-  64 bytes, takes about 10 to 15% longer. The ChaCha20 keystream alone (the `info:`
-  line of `primitives`) runs at 667 MB/s with the portable code and 3011 MB/s with AVX2. A phrase adds about
-  7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s with Argon2id (2 GiB, 1 pass, 4 lanes); the
-  peak memory with a phrase is 2.0 GiB. The flush of the output to the disk is not in these times: it adds
-  about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB, on ext4 on an NVMe drive (the medians of 9
+- **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, the build of the `ci` preset,
+  which uses AVX2, best of three). The program that writes format 1.4.0, on one core (`taskset`), on
+  2026-12-31: with a key file 16 MiB takes 0.079 s to encrypt and 0.069 s to decrypt at `medium`, about
+  212 MB/s, 0.086 s and 0.077 s at `high`, about 195 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s;
+  1 MiB takes 0.008 s each way at `medium`, 0.009 s at `high`, and 0.028 s and 0.026 s at `max`. With
+  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.146 s and
+  0.139 s at `high`, about 115 MB/s, and 0.408 s and 0.398 s at `max`, about 41 MB/s: at `medium` and
+  `high` the keys take three SHA-512 compressions for a whole segment, and the three ChaCha20 blocks and
+  the tag of every block set the speed, so there the vector code makes the program faster. The same program
+  decrypts 16 MiB of format 1.3.0 in 0.341 s, of format 1.2.0 in 0.317 s and of format 1.0.0 in 0.328 s.
+  Program 1.0.0, built and measured the same way: with a key file 1 MiB takes 0.036 s to encrypt and
+  0.038 s to decrypt, and 16 MiB 0.41 s and 0.40 s, about 41 MB/s; with `-DGROOVYCHACHA_SIMD=OFF` 16 MiB
+  takes 0.38 s and 0.37 s, about 45 MB/s: one HMAC-SHA-256 per 32-byte block, two SHA-256 compressions,
+  sets the speed of formats 1.2.0 and 1.0.0, so the vector code does not make them faster. Release 1.3.0,
+  which writes formats 1.3.0, 1.2.0 and 1.0.0, built and measured the same way, takes 0.448 s and 0.441 s
+  for 16 MiB in format 1.3.0, about 37 MB/s, 0.391 s and 0.382 s in format 1.2.0, and 0.405 s and 0.398 s
+  in format 1.0.0: formats 1.2.0 and 1.0.0 run at about the same speed, and format 1.3.0, with three
+  SHA-512 compressions and three ChaCha20 blocks for every 64 bytes, takes about 10 to 15% longer. The
+  ChaCha20 keystream alone (the `info:` line of `primitives`) runs at 667 MB/s with the portable code and
+  3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s
+  with Argon2id (2 GiB, 1 pass, 4 lanes); the peak memory with a phrase is 2.0 GiB. The flush of the output
+  to the disk is not in these times: it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB,
+  on ext4 on an NVMe drive (the medians of 9
   runs, with and without the flush). The interop step logs the time of every file.
 
 ## What the tests cannot show {#sec:te-8}

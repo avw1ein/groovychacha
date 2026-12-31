@@ -19,8 +19,8 @@
 | Text the program reads | Key file, armor and phrase are accepted with every line ending and in the common encodings ([@sec:st-6-3; @sec:st-6-2; @sec:st-7]) |
 | File names | Never normalised: Linux passes the bytes to the kernel, macOS and Windows hand the name to the system as given |
 | Phrase | One canonical form, part of the file format (@sec:st-7-1). Anything that changes the bytes of a phrase is a format change |
-| File formats | 1.3.0, 1.2.0 and 1.0.0, byte-identical on every system and architecture, big-endian s390x included. `test/format-*/*` and `hello.gcha` must decrypt with every build, and the files of each build must open with every other (@sec:te-6) |
-| ChaCha20 | One portable implementation on every architecture. Next to it the vector code, in a build that has it (`GROOVYCHACHA_SIMD`, ON by default) and on a CPU that can run it: AVX2 on x86-64 where `cpu_has_avx2` says so, NEON on every arm64 CPU. Which one runs is decided when the program runs, at every call of `chacha20_blocks`; both give the same bytes, so a file does not depend on it |
+| File formats | 1.4.0, 1.3.0, 1.2.0 and 1.0.0, byte-identical on every system and architecture, big-endian s390x included. `test/format-*/*` and `hello.gcha` must decrypt with every build, and the files of each build must open with every other (@sec:te-6) |
+| ChaCha20 | One portable implementation on every architecture. Next to it the vector code, in a build that has it (`GROOVYCHACHA_SIMD`, ON by default) and on a CPU that can run it: AVX2 on x86-64 where `cpu_has_avx2` says so, NEON on every arm64 CPU. Which one runs is decided when the program runs, once, at the first call of `chacha20_blocks`; both give the same bytes, so a file does not depend on it |
 | Where it is verified | On the local machine first: Linux x86-64 natively, Linux arm64 and s390x under QEMU user mode, the Windows code compiled and linked with MinGW-w64. Then on the runners: Linux, macOS and Windows natively on both architectures, on every push of code to a branch (`build.yml`) and for a release (@part:verification) |
 | KDF side channel | Argon2i, what a phrase goes through when nothing asks, addresses its memory independently of the phrase. Argon2id (`argon2id`) takes about a quarter of the time, and its data-dependent addressing is documented (@sec:an-9) |
 
@@ -119,16 +119,17 @@ How the program keeps secrets from leaving the process, and how that is checked.
 
 | Secret | Held in | Wiped by |
 |---|---|---|
-| K: the 32 bytes of the key file, or of Argon2 for a phrase | `KeyInput::key`; a local of `derive_keys`; the `SecretBuf` that `argon2` returns | `~KeyInput`; `wipe` before `derive_keys` returns; `wipe` and the allocator of the `SecretBuf` |
+| K: the 32 or 64 bytes of the key file, or of Argon2 for a phrase | `KeyInput::key`; a local of `derive_keys`, `derive_keys_130` or `derive_keys_140`; the `SecretBuf` that `argon2` returns | `~KeyInput`; `wipe` before the derivation returns; `wipe` and the allocator of the `SecretBuf` |
 | The phrase, its line and its cells | `KeyInput::phrase` and the buffers of `read_secret_line`, `getphrase` and `phrase_scan` | their `LockedAllocator` |
 | The Argon2 table, its initial hash and its blocks | `Arena`, locals of `argon2` and `compress` | `secure_free` (2 GiB), `wipe` of every intermediate |
-| The tweak key, the MAC key, the mask of the length byte | `KeyMaterial`; the HMAC output of `derive_keys` that is not kept | `~KeyMaterial`, every member with `wipe`; `wipe` before `derive_keys` returns |
-| The HMAC states keyed with K, with the tweak key and with the MAC key | `Hmac256`, two `Sha256` each, and the copies that `mac` makes | `~Sha256`; `Sha256::block` wipes its message schedule |
+| The tweak key, the MAC key, the mask of the length byte | `KeyMaterial`, or `KeyMaterial130` in formats 1.3.0 and 1.4.0; the HMAC output of the derivation that is not kept | `~KeyMaterial` and `~KeyMaterial130`, every member with `wipe`; `wipe` before the derivation returns |
+| The HMAC states keyed with K, with the tweak key and with the MAC key | `Hmac256`, two `Sha256` each, or `Hmac512`, two `Sha512` each, and the copies that `mac` makes | `~Sha256` and `~Sha512`; `Sha256::block` wipes its message schedule |
 | The tweaks of a batch of up to eight blocks (their ChaCha20 keys) and their keystream blocks | locals of `GroovyChaChaCipher::crypt` | `wipe` before the function returns |
+| The keys of the segments of a batch of up to eight blocks (keys of blocks in format 1.3.0), the outputs that hold keys A and B and key C of a segment, and the keystream blocks | locals of `GroovyChaChaCipher512::crypt` | `wipe` before the function returns |
 | The ChaCha20 state with the key in it, the round state, and in the vector code the words of every lane | locals of the portable `block` in `chacha20.cpp`, of `chacha20_avx2` and of `chacha20_neon` | `wipe` before the function returns |
-| The padding that `unpad32` removes; the stale tail and the tag after decryption | the data buffer | `wipe` in `unpad32` and in `unseal` |
+| The padding that `unpad32` or `unpad64` removes; the stale tail and the tag after decryption | the data buffer | `wipe` in `unpad32`, `unpad64` and `strip` of `unseal` |
 
-`test_primitives` checks what the destructors of `GroovyChaChaCipher`, `GroovyChaChaCipher130`, `KeyMaterial` and `KeyMaterial130` leave: two objects made with different keys (and for the cipher different nonces and, in formats 1.3.0 and 1.2.0, salts) must be the same bytes afterwards, in every format. The residue scan looks for these values in the finished process (@sec:te-3).
+`test_primitives` checks what the destructors of `GroovyChaChaCipher`, `GroovyChaChaCipher130`, `GroovyChaChaCipher140`, `KeyMaterial` and `KeyMaterial130` leave: two objects made with different keys (and for the cipher different nonces and, in formats 1.4.0, 1.3.0 and 1.2.0, salts) must be the same bytes afterwards, in every format. The residue scan looks for these values in the finished process (@sec:te-3).
 
 **Best effort, silent.** Locking limits differ by distribution and by account. Every hardening call may fail and is then ignored; the tests skip below a limit. What cannot be locked (the data buffer, the 2 GiB table without a large limit or `memfd_secret`) can be swapped (`requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` makes the table an error, level 15): encrypted swap is the remedy, and hibernation writes all of RAM, locked or not.
 

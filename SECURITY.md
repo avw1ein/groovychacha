@@ -12,42 +12,50 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 ## What is supported
 
-Release 1.3.0 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. Both read and write three file
-formats, 1.3.0, 1.2.0 and 1.0.0, and write format 1.3.0 when nothing asks. Format 1.3.0 is three ChaCha20 streams on 512-bit blocks with three
-256-bit keys per block, HMAC-SHA-512 and a 512-bit key. Formats 1.2.0 and 1.0.0 are one ChaCha20 layer on 256-bit blocks
-with a 256-bit tweak per block as its key, HMAC-SHA-256 and a 256-bit key; in format 1.2.0 the tweak of a block is also
-made from the salt of the file. No format changes: a change to the bytes of a file or to their meaning is a format with a
+Release 1.3.0 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. Release 1.3.0 reads and writes
+three file formats, 1.3.0, 1.2.0 and 1.0.0, and writes format 1.3.0 when nothing asks. `main` writes format 1.4.0, and
+reads it and formats 1.3.0, 1.2.0 and 1.0.0. Formats 1.4.0 and 1.3.0 are three ChaCha20 streams on 512-bit blocks,
+HMAC-SHA-512 and a 512-bit key, with three 256-bit keys per block in format 1.3.0 and per segment of 2^n blocks in
+format 1.4.0: 256 blocks at the level `medium`, the default, 32 at `high` and one at `max`. Formats 1.2.0 and 1.0.0 are
+one ChaCha20 layer on 256-bit blocks with a 256-bit tweak per block as its key, HMAC-SHA-256 and a 256-bit key; in
+format 1.2.0 the tweak of a block is also made from the salt of the file. No format changes: a change to the bytes of a file or to their meaning is a format with a
 name and magic bytes of its own, added next to these and announced in the [changelog](CHANGELOG.md), so a security fix
 that needs one will say so.
 
 ## What GroovyChaCha is meant to protect
 
-A file at rest, against someone who gets the encrypted file and has no key. In format 1.3.0: 512-bit
-blocks, each XORed with three ChaCha20 keystream blocks under three secret 256-bit keys of its own, with
-three random nonces per file, and HMAC-SHA-512 over everything. In formats 1.2.0 and 1.0.0: 256-bit
+A file at rest, against someone who gets the encrypted file and has no key. In formats 1.4.0 and 1.3.0:
+512-bit blocks, each XORed with three ChaCha20 keystream blocks under three secret 256-bit keys of its
+segment (format 1.4.0) or of its own (format 1.3.0), with three random nonces per file, and HMAC-SHA-512
+over everything. In formats 1.2.0 and 1.0.0: 256-bit
 blocks, each XORed with ChaCha20 keystream under its own secret 256-bit tweak as the key, with a random
 nonce per file, and HMAC-SHA-256 over everything. The tag is checked before anything is decrypted, and
 in phrase mode the key comes from Argon2i (or Argon2id on request) with 2 GiB of memory and a random
 salt. [ANALYSIS.md](ANALYSIS.md) gives the reasoning. **The construction has not been reviewed by
 others, and it is not a standard.**
 
-HMAC-SHA-512 with a 512-bit key in format 1.3.0, and HMAC-SHA-256 with a 256-bit key in the others,
-makes the keys of the blocks and the authentication key of every file from all key bits and a random
-salt, and in format 1.3.0 the keys of the blocks from the three nonces as well; with the random
-nonces, every block has instances of the cipher of its own.
+HMAC-SHA-512 with a 512-bit key in formats 1.4.0 and 1.3.0, and HMAC-SHA-256 with a 256-bit key in
+the others, makes the keys of the segments or the blocks and the authentication key of every file from
+all key bits and a random salt, and in formats 1.4.0 and 1.3.0 the keys of the segments or the blocks
+from the three nonces as well, in format 1.4.0 with n; with the random nonces, every segment, and in
+the older formats every block, has instances of the cipher of its own.
 
 The strength rests on two things: HMAC-SHA-256 with a 256-bit key, or HMAC-SHA-512 with a 512-bit key
-in format 1.3.0, as a pseudorandom function, and ChaCha20 turning the key of a block into keystream
-that cannot be told from random, with every ChaCha20 key used for one block only. With a key file of
-random keys a key search takes about 2^256 guesses, about 2^128 on a quantum computer, with one file
-and negligible memory; in format 1.3.0 about 2^512 guesses, about 2^256 on a quantum computer.
+in formats 1.4.0 and 1.3.0, as a pseudorandom function, and ChaCha20 turning the key of a block into
+keystream that cannot be told from random, with every ChaCha20 key used for one block only, or in
+format 1.4.0 for the 2^n blocks of one segment. With a key file of random keys a key search takes about
+2^256 guesses, about 2^128 on a quantum computer, with one file and negligible memory; in formats 1.4.0
+and 1.3.0 about 2^512 guesses, about 2^256 on a quantum computer.
 Someone who knows the plaintext of a block sees 32 bytes of ChaCha20 keystream, half of one
 keystream block, under a key that is used for that block alone; he never sees a tweak. In format
 1.3.0 the same knowledge shows the XOR of three whole keystream blocks under three keys that are
 used for that block alone, and about 2^256 sets of three keys fit any block, so a known block does
-not give its keys away; that takes ChaCha20 not to be a group. The published attacks on ChaCha reach
-7.5 of its 20 rounds and need many keystream blocks of one key. **The strength figures are
-estimates.**
+not give its keys away; that takes ChaCha20 not to be a group. In format 1.4.0 the three keys serve the
+2^n blocks of a segment, and from n = 1 on two known blocks of one segment fix them: a meet-in-the-middle
+finds them with about 2^512 steps and memory for 2^256 keystream blocks, the level of the key search,
+and they open that segment of that file alone, 16 KiB at `medium`. The published attacks on ChaCha reach
+7.5 of its 20 rounds and need many keystream blocks of one key, 2^27 at the least; a key of format
+1.4.0 makes 256 at `medium` and 32 at `high`. **The strength figures are estimates.**
 
 In formats 1.2.0 and 1.0.0, if the rule of one instance per block is ever broken, ChaCha20 remains as it is normally used. A
 tweak used twice needs two files of one key file with the same random salt, a chance of about
@@ -56,11 +64,11 @@ under one key with two nonces, its standard use: about 2^256 work, about 2^128 o
 computer, the figures of the key search, with a known block of one of the two files and negligible
 memory. The same random nonce as well, a chance of 2^-224 for a pair of files, about 2^-161 for
 2^32 files, would XOR the two files with the same keystream and leave the XOR of their plaintexts
-open: a key and a nonce used twice, which no use of ChaCha20 withstands. In format 1.3.0 a salt used
-twice, a chance of about 2^-193 for 2^32 files, gives two files one MAC key and nothing else, since the
-tweak key takes the three nonces as well. The salt and all three nonces used twice, a chance of about
-2^-544 for a pair of files and an even chance near 2^272 files, would XOR the two files with the same
-keystream.
+open: a key and a nonce used twice, which no use of ChaCha20 withstands. In formats 1.4.0 and 1.3.0 a
+salt used twice, a chance of about 2^-193 for 2^32 files, gives two files one MAC key and nothing else,
+since the tweak key takes the three nonces as well. The salt and all three nonces used twice, a chance
+of about 2^-544 for a pair of files and an even chance near 2^272 files, would XOR the two files with
+the same keystream; in format 1.4.0 only at the same level, since the tweak key takes n as well.
 
 A flipped ciphertext bit flips the same plaintext bit, as in any stream cipher; the tag check
 before decryption is what refuses a changed file. The program draws the salt and the nonces itself
@@ -70,7 +78,7 @@ with a fixed salt or nonce, is outside what is described here.
 If you need a reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library.
 GroovyChaCha has ChaCha20 at its core, and that does not make it one: the construction around
 ChaCha20 is GroovyChaCha's own. [ANALYSIS.md](ANALYSIS.md), section 11.1, puts the attacks on
-ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, data and memory.
+ChaCha20-Poly1305 beside those on formats 1.2.0, 1.3.0 and 1.4.0, each with its work, data and memory.
 
 ## What it does not protect against
 
@@ -82,8 +90,8 @@ ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, d
   (README, section 7).
 - **A key file of eight keys in a release before 1.3.0.** Releases 1.0.0 to 1.2.3 read the first four
   keys of a key file of eight and encrypt with those as a key of 256 bits. A file made that way puts
-  half of the 512-bit key behind a search of 2^256, and the files of format 1.3.0 of that key file
-  behind a search of 2^256 more. The same holds for a key file of eight keys made by adding four keys
+  half of the 512-bit key behind a search of 2^256, and the files of formats 1.3.0 and 1.4.0 of that
+  key file behind a search of 2^256 more. The same holds for a key file of eight keys made by adding four keys
   to a key file of four that was used. The program refuses a key file of eight keys for formats 1.2.0
   and 1.0.0 (error 5); an older release cannot (README, section 7).
 - **Someone who can run code as you, or as root or an administrator.** That person can read the process's memory, the
@@ -129,18 +137,19 @@ ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, d
 
 No part of GroovyChaCha has been reviewed by anyone outside the project: the ChaCha20 code (portable,
 and the vector code for AVX2 and NEON), SHA-256 and HMAC-SHA-256, SHA-512 and HMAC-SHA-512 (copied from
-SillyDES, a program by the same author), the tweak per block, the three streams, the key derivation and
-the three formats themselves are this project's own work. The tests check the primitives against the
+SillyDES, a program by the same author), the tweak per block, the three streams, the segments, the key
+derivation and the four formats themselves are this project's own work. The tests check the primitives against the
 vectors of their standards, the two ChaCha20 implementations against each other, and the keys, the
 tweaks, the cipher and the files of every format against known answers computed by an independent
 implementation; they do not show that the construction is sound.
 
 The strength figures come from proofs in [ANALYSIS.md](ANALYSIS.md) that rest on assumptions about
 the two primitives, as the proofs of the standard modes do; the quantum figures, 2^128 and 2^256 in
-format 1.3.0, are counts of Grover's algorithm, not proofs. What the proofs assume is not proved: that
+formats 1.3.0 and 1.4.0, are counts of Grover's algorithm, not proofs. What the proofs assume is not proved: that
 HMAC-SHA-256 and HMAC-SHA-512 give keys and tweaks that are independent, and that one ChaCha20 block
-function under a key used once gives 32 bytes, or in format 1.3.0 a whole block, that cannot be told
-from random (the published analysis of ChaCha20 is of one key that makes many keystream blocks, and it
+function under a key used once gives 32 bytes, or in format 1.3.0 a whole block, and that the 2^n
+blocks of a key of format 1.4.0 at counters that follow each other cannot be told from random either
+(the published analysis of ChaCha20 is of one key that makes many keystream blocks, and it
 reaches 7.5 of the 20 rounds). ANALYSIS.md, section 3.1, derives the confidentiality and the integrity of a file
 from these two assumptions, for a key file, in formats 1.2.0 and 1.0.0. Section 3.2 derives them for each of the two
 with no loss in the number of keys, from HMAC-SHA-256 as a PRF for many keys at once and the
@@ -157,8 +166,10 @@ reduction like that of section 3.1, for a key file, to HMAC-SHA-512 as a PRF and
 streams of a block, and a bound like that of section 3.3, for any number of key files, with HMAC-SHA-512
 in the place of HMAC-SHA-256. That bound reaches 1 at about 2^512 evaluations of HMAC-SHA-512 and at
 about 2^257.3 calls of the permutation of ChaCha20, a term that counts an event of the derivation and
-not an attack. Nobody else has checked these
-derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names, some of them
+not an attack. Section 3.5 carries the reduction and the bound to format 1.4.0, with the keys of a
+segment in the place of those of a block; there the term of the calls is reached by a search for the
+keys of a segment with two known blocks, about 2^258.6 calls in a work of about 2^512. Nobody else has
+checked these derivations. The figures for ChaCha20 are those of the papers that ANALYSIS.md names, some of them
 known from their abstracts only, and this project has made no cryptanalysis of ChaCha20 of its own.
 
 Named, because the test machines cannot show them (details in [TESTING.md](TESTING.md)):

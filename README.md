@@ -20,7 +20,7 @@ Released under the MIT License (see [LICENSE](LICENSE)).
 
 What each release contains is in [CHANGELOG.md](CHANGELOG.md). See also [VISUALIZATION.md](VISUALIZATION.md) for diagrams of one block going through the cipher, [STRUCTURE.md](STRUCTURE.md) for the code layout, [TESTING.md](TESTING.md) for the tests and how to run them, and [SECURITY.md](SECURITY.md) for the threat model and how to report a problem. All of it is also one book, a PDF that stands alone, reads from start to end and comes with every release after 1.2.3; [doc/README.md](doc/README.md) says how it is made.
 
-The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attacks in work, data and memory, the key derivation, the phrase, the tweak, the three streams of format 1.3.0, ChaCha20, and the choice of the key length and of the hash function. The analysis was done by AI models from the published literature; its latest update, for format 1.3.0, was done with Claude Opus 5.5, a fallback from Claude Mythos 5.2 because of recently introduced cryptanalysis content blocks. It is not an independent review.
+The security reasoning is in [ANALYSIS.md](ANALYSIS.md): the costs of the attacks in work, data and memory, the key derivation, the phrase, the tweak, the three streams of formats 1.3.0 and 1.4.0, the segments of format 1.4.0, ChaCha20, and the choice of the key length and of the hash function. The analysis was done by AI models from the published literature; its parts for formats 1.3.0 and 1.4.0 were done with Claude Opus 5.5, for format 1.3.0 a fallback from Claude Mythos 5.2 because of recently introduced cryptanalysis content blocks. It is not an independent review.
 
 ---
 
@@ -32,17 +32,18 @@ GroovyChaCha gives you a way to protect your data, whether you keep it at home o
 
 It runs on Linux, macOS and Windows, each on x86-64 and arm64, and a file made on one of them opens on every other, with a key file or with a phrase typed in any language: the same phrase gives the same keys on every system. Section 1 shows how to get it or build it.
 
-The program reads and writes three file formats, 1.3.0, 1.2.0 and 1.0.0, and writes format 1.3.0 when nothing asks for another. All three are built on ChaCha20, the stream cipher of RFC 8439. Format 1.3.0 is a 512-bit cipher under a 512-bit key: every 512-bit block is XORed with three ChaCha20 keystream blocks, made with three secret 256-bit keys of that block and a nonce for each, and the file is authenticated with HMAC-SHA-512. Formats 1.2.0 and 1.0.0 are one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, under a 256-bit key, and authenticated with HMAC-SHA-256. They differ in one input: in format 1.2.0 the tweak of every block is also made from the salt of the file (section 4.1). See section 2 for the reasoning behind these choices.
+The program writes file format 1.4.0, and reads it and the formats before it, 1.3.0, 1.2.0 and 1.0.0. All four are built on ChaCha20, the stream cipher of RFC 8439. Formats 1.4.0 and 1.3.0 are a 512-bit cipher under a 512-bit key: every 512-bit block is XORed with three ChaCha20 keystream blocks, made with three secret 256-bit keys and a nonce for each, and the file is authenticated with HMAC-SHA-512. In format 1.3.0 every block has three keys of its own. In format 1.4.0 three keys serve a *segment* of 2^n blocks, and the *level* of an encryption sets n: 256 blocks at `medium`, the default, 32 at `high` and one at `max`, where every block has keys of its own as in format 1.3.0. Formats 1.2.0 and 1.0.0 are one ChaCha20 layer on a 256-bit block, with a secret 256-bit tweak for every block that is the ChaCha20 key of that block, under a 256-bit key, and authenticated with HMAC-SHA-256. They differ in one input: in format 1.2.0 the tweak of every block is also made from the salt of the file (section 4.1). See section 2 for the reasoning behind these choices.
 
-Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-256 and SHA-512 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. The SHA-512 code is copied from SillyDES, a program by the same author. Only the composition of these pieces is GroovyChaCha's own: the tweak per block around ChaCha20, the three streams of format 1.3.0 and the way the keys of a file are made, all described in section 4.
+Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-256 and SHA-512 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. The SHA-512 code is copied from SillyDES, a program by the same author. Only the composition of these pieces is GroovyChaCha's own: the tweak per block around ChaCha20, the three streams of formats 1.3.0 and 1.4.0, the segments of format 1.4.0 and the way the keys of a file are made, all described in section 4.
 
 Features:
 
-- Three file formats, 1.3.0, 1.2.0 and 1.0.0, all read and written; format 1.3.0 when nothing asks.
+- Format 1.4.0 written, and four file formats read: 1.4.0, 1.3.0, 1.2.0 and 1.0.0.
+- Format 1.4.0: three ChaCha20 streams on a 512-bit block, each with a secret 256-bit key and a nonce of its own; three keys serve a segment of 256 blocks (`level=medium`, the default), 32 blocks (`level=high`) or one block (`level=max`), and every segment of every file has keys of its own.
 - Format 1.3.0: three ChaCha20 streams on a 512-bit block, each with a secret 256-bit key of the block and a nonce of its own, so every block is encrypted by three instances of the cipher of its own.
 - Formats 1.2.0 and 1.0.0: ChaCha20 on a 256-bit block, with a secret 256-bit tweak as the ChaCha20 key of the block, so every block is encrypted by its own instance of the cipher.
-- A 512-bit key in format 1.3.0: a key file of eight 64-bit keys, or 512 bits derived from a phrase. A 256-bit key in formats 1.2.0 and 1.0.0: a key file of four 64-bit keys, or 256 bits derived from a phrase.
-- HMAC-SHA-512 authentication in format 1.3.0 (512-bit key and tag), HMAC-SHA-256 in formats 1.2.0 and 1.0.0 (256-bit key and tag), checked before decryption.
+- A 512-bit key in formats 1.4.0 and 1.3.0: a key file of eight 64-bit keys, or 512 bits derived from a phrase. A 256-bit key in formats 1.2.0 and 1.0.0: a key file of four 64-bit keys, or 256 bits derived from a phrase.
+- HMAC-SHA-512 authentication in formats 1.4.0 and 1.3.0 (512-bit key and tag), HMAC-SHA-256 in formats 1.2.0 and 1.0.0 (256-bit key and tag), checked before decryption.
 - CRC-32 check on e-mail output.
 - Key phrase (Argon2i, or Argon2id on request, 2 GiB of memory, salted) or key file.
 - One phrase gives the same keys on every system, however it is typed (Unicode NFKC).
@@ -50,7 +51,7 @@ Features:
 - Linux, macOS and Windows on x86-64 and arm64, the same file formats: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-256, SHA-512, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
-- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 37 MB/s in format 1.3.0 and about 41 MB/s in the others (section 2.5).
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 212 MB/s at `medium`, 195 MB/s at `high` and 48 MB/s at `max` (section 2.5).
 
 ---
 
@@ -146,7 +147,7 @@ For a quick demonstration in normal style, encrypt and decrypt a file:
 ./groovychacha act=d in=myfile.gcha out=myfile.out key=sample512.key
 ```
 
-Encryption writes format 1.3.0, which takes a key file of eight keys such as `sample512.key`. A key file of four keys, such as `sample.key`, is for formats 1.2.0 and 1.0.0: add `format=1.2.0` or `format=1.0.0` to encrypt with it.
+Encryption writes format 1.4.0, which takes a key file of eight keys such as `sample512.key`. A key file of four keys, such as `sample.key`, opens files of formats 1.2.0 and 1.0.0 and encrypts nothing.
 
 To see how to make a key file:
 
@@ -164,49 +165,50 @@ To get help:
 
 ```
 groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile
-         [format=1.0.0|1.2.0|1.3.0] [argon2i|argon2id] [requirelock]
+         [level=medium|high|max] [argon2i|argon2id] [requirelock]
 ```
 
 Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, `act=em` and `act=dm` do the same in e-mail style, sections 5 and 6), the input file, the output file, and `phrase` or `key=` with a key file (section 7). The other three are optional words. The arguments may stand in any order, and each may be given once; a run takes four to seven arguments, and fewer or more is error 3.
 
 | Word | Variable in the environment | Used when | What it does |
 |---|---|---|---|
-| `format=1.0.0`, `format=1.2.0`, `format=1.3.0` | `GROOVYCHACHA_FORMAT=1.0.0`, `GROOVYCHACHA_FORMAT=1.2.0`, `GROOVYCHACHA_FORMAT=1.3.0` | encrypting | Writes that file format. Without the word or the variable the program writes format 1.3.0 (see "The file formats" below). |
+| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` (see "The file formats" below and section 2.5). |
 | `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (section 7). |
 | `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (section 7). |
 | `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (section 8). |
 
-- A variable counts when its value is exactly `1`; `GROOVYCHACHA_FORMAT` counts when it is set and not empty, and its value must then name a format, `1.0.0`, `1.2.0` or `1.3.0`, or encryption stops with error 4 before the phrase is asked for.
-- A word goes before a variable: `argon2id` gives Argon2id when `GROOVYCHACHA_ARGON2I=1` is set, and `format=1.0.0` gives format 1.0.0 when `GROOVYCHACHA_FORMAT=1.2.0` is set. When both `GROOVYCHACHA_ARGON2I=1` and `GROOVYCHACHA_ARGON2ID=1` are set and no word is given, Argon2i is used.
+- A variable counts when its value is exactly `1`; `GROOVYCHACHA_LEVEL` counts when it is set and not empty, and its value must then name a level, `medium`, `high` or `max`, or encryption stops with error 4 before the phrase is asked for. The name of a level may be written in capitals, in the word and in the variable.
+- A word goes before a variable: `argon2id` gives Argon2id when `GROOVYCHACHA_ARGON2I=1` is set, and `level=max` gives `max` when `GROOVYCHACHA_LEVEL=high` is set. When both `GROOVYCHACHA_ARGON2I=1` and `GROOVYCHACHA_ARGON2ID=1` are set and no word is given, Argon2i is used.
 - For `requirelock` the word or the variable is enough.
 - `argon2i` together with `argon2id` is error 9.
 - `phrase` together with `key=` is error 9: the key comes from the phrase or from the key file, and a key file next to a phrase would not be used.
 - `argon2i` or `argon2id` when encrypting with `key=` is error 10: there is no phrase. The two variables are ignored with `key=`.
-- `format=` with a value that names no format is error 4, when encrypting and when decrypting; `format=` twice is error 9.
-- A key file must fit the format: eight keys for format 1.3.0, four for formats 1.2.0 and 1.0.0 (section 7). One that does not is error 5, when encrypting and when decrypting, so encrypting with a key file of four keys takes `format=1.2.0` or `format=1.0.0`. A phrase fits every format.
-- Decryption needs none of the words. The file says which format it is, and for a phrase which Argon2 variant made its key; `format=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_FORMAT` is not read.
+- `level=` with a value that names no level is error 4, when encrypting and when decrypting; `level=` twice is error 9.
+- There is no word for a format: encryption writes format 1.4.0. `format=`, as every word that the program does not know, is error 4, and `GROOVYCHACHA_FORMAT` is not read.
+- A key file must fit the format: eight keys for formats 1.4.0 and 1.3.0, four for formats 1.2.0 and 1.0.0 (section 7). One that does not is error 5, when encrypting and when decrypting, so encrypting takes a key file of eight keys or a phrase. A phrase fits every format.
+- Decryption needs none of the words. The file says which format it is, its level, and for a phrase which Argon2 variant made its key; `level=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_LEVEL` is not read.
 
 Section 9 lists the error levels.
 
 ### The file formats
 
-A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.3.0 message`, `*BEGIN GroovyChaCha 1.2.0 message` or `*BEGIN GroovyChaCha 1.0.0 message`, and a binary file with the bytes `G`, `C`, 1, 0x30, the bytes `G`, `C`, 1, 0x20 or the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
+A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.4.0 message`, `*BEGIN GroovyChaCha 1.3.0 message`, `*BEGIN GroovyChaCha 1.2.0 message` or `*BEGIN GroovyChaCha 1.0.0 message`, and a binary file with the bytes `G`, `C`, 1, 0x40, the bytes `G`, `C`, 1, 0x30, the bytes `G`, `C`, 1, 0x20 or the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
 
-| | Format 1.3.0 | Format 1.2.0 | Format 1.0.0 |
-|---|---|---|---|
-| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per block, made from the salt and the block number, and a nonce for each stream | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key, made from the salt and the block number | the same as format 1.2.0, with the tweak made from the block number |
-| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase | 256 bits: a key file of four keys, or Argon2 output from a phrase | the same as format 1.2.0 |
-| Authentication | HMAC-SHA-512, 512-bit key and tag | HMAC-SHA-256, 256-bit key and tag | the same as format 1.2.0 |
-| Written | when nothing asks, or with `format=1.3.0` | with `format=1.2.0` or `GROOVYCHACHA_FORMAT=1.2.0` | with `format=1.0.0` or `GROOVYCHACHA_FORMAT=1.0.0` |
-| Read | always: decryption takes the format from the file | always | always |
-| A binary file starts with | the bytes `G`, `C`, 1, 0x30 | the bytes `G`, `C`, 1, 0x20 | the bytes `G`, `C`, 1, 0 |
-| An e-mail message starts with | `*BEGIN GroovyChaCha 1.3.0 message` | `*BEGIN GroovyChaCha 1.2.0 message` | `*BEGIN GroovyChaCha 1.0.0 message` |
-| Read by | release 1.3.0 and later | release 1.2.0 and later | every release |
-| Smallest file | 204 bytes | 100 bytes | 100 bytes |
+| | Format 1.4.0 | Format 1.3.0 | Format 1.2.0 | Format 1.0.0 |
+|---|---|---|---|---|
+| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream | the same as format 1.4.0, with three keys per block, made from the salt and the block number | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key, made from the salt and the block number | the same as format 1.2.0, with the tweak made from the block number |
+| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase | the same as format 1.4.0 | 256 bits: a key file of four keys, or Argon2 output from a phrase | the same as format 1.2.0 |
+| Authentication | HMAC-SHA-512, 512-bit key and tag | the same as format 1.4.0 | HMAC-SHA-256, 256-bit key and tag | the same as format 1.2.0 |
+| Written | always, with n = 8 (`medium`, the default), 5 (`high`) or 0 (`max`) | no | no | no |
+| Read | always: decryption takes the format from the file, and n, from 0 to 16, from its header | always | always | always |
+| A binary file starts with | the bytes `G`, `C`, 1, 0x40 | the bytes `G`, `C`, 1, 0x30 | the bytes `G`, `C`, 1, 0x20 | the bytes `G`, `C`, 1, 0 |
+| An e-mail message starts with | `*BEGIN GroovyChaCha 1.4.0 message` | `*BEGIN GroovyChaCha 1.3.0 message` | `*BEGIN GroovyChaCha 1.2.0 message` | `*BEGIN GroovyChaCha 1.0.0 message` |
+| Read by | release 1.4.0 and later | release 1.3.0 and later | release 1.2.0 and later | every release |
+| Smallest file | 205 bytes | 204 bytes | 100 bytes | 100 bytes |
 
-Releases 1.0.0 to 1.1.1 read format 1.0.0 only, and releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0: a file of a later format stops them with error 13, and its e-mail text with error 8. For someone who still runs one of them, write the format that release reads, with a key file of four keys or a phrase: `format=1.2.0` for releases 1.2.0 to 1.2.3, `format=1.0.0` for the releases before. A key file of four keys opens formats 1.2.0 and 1.0.0, one of eight keys format 1.3.0, and a phrase opens all three. Never give a key file of eight keys to a release before 1.3.0 (section 7).
+Release 1.3.0 reads formats 1.0.0 to 1.3.0, releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0, and releases 1.0.0 to 1.1.1 format 1.0.0 only: a file of a later format stops them with error 13, and its e-mail text with error 8. A file for someone else is of format 1.4.0, so both sides need release 1.4.0 or later. A key file of four keys opens formats 1.2.0 and 1.0.0, one of eight keys formats 1.4.0 and 1.3.0, and a phrase opens all four. Never give a key file of eight keys to a release before 1.3.0 (section 7).
 
-The three formats are frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these.
+The four formats are frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these. Which values of n the program writes is not part of the format: a file of format 1.4.0 holds its n, and a release that reads the format reads every n from 0 to 16.
 
 The rules that turn a typed phrase into a key (section 7) are part of every format. They make a phrase give the same key on every system, and they stay as they are for as long as a format that uses them is read.
 
@@ -218,74 +220,81 @@ The rules that turn a typed phrase into a key (section 7) are part of every form
 
 What you get, with a key file of random keys:
 
-- **A 512-bit key in format 1.3.0.** Every guess at the key is checked on the authentication tag of a file. The best approach known is to try every key: about 2^512 guesses, or about 2^256 steps on a quantum computer (Grover's algorithm), each checked on one file, with negligible memory. These are the figures of a 512-bit key. A block is encrypted under three ChaCha20 keys of 256 bits at once, and about 2^256 sets of three keys fit any block, so a known block does not give its keys away.
+- **A 512-bit key in formats 1.4.0 and 1.3.0.** Every guess at the key is checked on the authentication tag of a file. The best approach known is to try every key: about 2^512 guesses, or about 2^256 steps on a quantum computer (Grover's algorithm), each checked on one file, with negligible memory. These are the figures of a 512-bit key. A block is encrypted under three ChaCha20 keys of 256 bits at once, and about 2^256 sets of three keys fit any block, so a known block does not give its keys away. In format 1.4.0 the keys of a segment serve its 2^n blocks, and two known blocks of one segment fix them: the search for them takes about 2^512 steps and memory for 2^256 keystream blocks, the level of the key search, and opens that segment alone (section 2.3).
 - **A 256-bit key in formats 1.2.0 and 1.0.0.** The same, with about 2^256 guesses, or about 2^128 steps on a quantum computer. These are the figures of a 256-bit key, which is also the key length of ChaCha20.
 - **Authentication.** A file that is changed, damaged or opened with the wrong key is refused before anything is decrypted.
 - **Expensive guessing of a phrase.** One guess at a phrase takes 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds when the file is made with Argon2id (section 2.5).
 
 What you pay:
 
-- **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by AI models, its latest update with Claude Opus 5.5. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7). For format 1.3.0 the bound of section 3.4 of the analysis reaches about 2^512 evaluations of HMAC-SHA-512 but only about 2^257 calls of ChaCha20: the second figure counts an event of the proof, not an attack, and the best attack known is the key search of 2^512.
+- **Review.** GroovyChaCha is a hobby project, and no person has reviewed the construction. The figures above are those of the best attacks known: no attack on the scheme is known that does better than trying every key. How far they are proven, and from which assumptions, is in [ANALYSIS.md](ANALYSIS.md), section 3, an analysis done by AI models, its latest update with Claude Opus 5.5. They hold for a key file of random keys; with a phrase, the phrase sets the strength (section 7). For formats 1.3.0 and 1.4.0 the bounds of sections 3.4 and 3.5 of the analysis reach about 2^512 evaluations of HMAC-SHA-512 but only about 2^257 calls of ChaCha20. In format 1.3.0 the second figure counts an event of the proof, not an attack; in format 1.4.0 the search for the keys of a segment makes about 2^258.6 such calls, in a work of about 2^512. The best attack known is the key search of 2^512 in both.
 
-If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20, the three streams of format 1.3.0 and the key derivation are GroovyChaCha's own. [ANALYSIS.md](ANALYSIS.md), section 11.1, puts the attacks on ChaCha20-Poly1305 beside those on formats 1.2.0 and 1.3.0, each with its work, data and memory.
+If you need a standard, reviewed construction, use ChaCha20-Poly1305 or AES-256-GCM from a reviewed library. GroovyChaCha has ChaCha20 at its core, and that does not make it a standard mode: the tweak per block around ChaCha20, the three streams of formats 1.3.0 and 1.4.0, the segments of format 1.4.0 and the key derivation are GroovyChaCha's own. [ANALYSIS.md](ANALYSIS.md), section 11.1, puts the attacks on ChaCha20-Poly1305 beside those on formats 1.2.0, 1.3.0 and 1.4.0, each with its work, data and memory.
 
 ### 2.2 Where the strength comes from
 
 Two things carry it:
 
-- **HMAC under all key bits.** From the 64 key bytes and the random salt of a file, HMAC-SHA-512 makes the key of the authentication tag and the mask of the length byte in format 1.3.0, and with the three random nonces of the file the key of the tweaks as well; formats 1.2.0 and 1.0.0 make all three with HMAC-SHA-256 from the 32 key bytes and the salt. Each of them depends on every key bit, and a guess at the key is checked on the tag. So no part of the key can be tested on its own: a guess needs all 512 bits, or all 256. That is where the figures 2^512 and 2^256 come from: the key lengths of HMAC-SHA-512 and HMAC-SHA-256 as the program uses them.
-- **Cipher instances of its own for every block.** The secret tweak of a block is the ChaCha20 key of that block, and with the random salt and the random nonce every block of every file is encrypted by its own instance of ChaCha20. In format 1.3.0 every block has three ChaCha20 keys of its own, one for each stream, and every stream a random nonce of its own. The program draws the salt and the nonces for every encryption, and no option switches that randomness off (section 4). An attacker therefore never gets two blocks of one instance to compare: of each ChaCha20 key he sees at most 32 bytes of keystream, half of one keystream block at one nonce and counter, and only where he knows the plaintext. In format 1.3.0 no keystream of a single key is seen at all, only the XOR of the three keystream blocks of a block. This is a limit on data, not on computing, and it is the one that no budget moves. An attacker can add machines to try more keys. Keystream of an instance is made by your machine only, and it makes no more than that. The stated strength depends on this rule.
+- **HMAC under all key bits.** From the 64 key bytes and the random salt of a file, HMAC-SHA-512 makes the key of the authentication tag and the mask of the length byte in formats 1.4.0 and 1.3.0, and with the three random nonces of the file the key of the tweaks as well, in format 1.4.0 with n; formats 1.2.0 and 1.0.0 make all three with HMAC-SHA-256 from the 32 key bytes and the salt. Each of them depends on every key bit, and a guess at the key is checked on the tag. So no part of the key can be tested on its own: a guess needs all 512 bits, or all 256. That is where the figures 2^512 and 2^256 come from: the key lengths of HMAC-SHA-512 and HMAC-SHA-256 as the program uses them.
+- **Cipher instances of their own for every block or segment.** The secret tweak of a block is the ChaCha20 key of that block, and with the random salt and the random nonce every block of every file is encrypted by its own instance of ChaCha20. In format 1.3.0 every block has three ChaCha20 keys of its own, one for each stream, and every stream a random nonce of its own; in format 1.4.0 every segment of 2^n blocks has. The program draws the salt and the nonces for every encryption, and no option switches that randomness off (section 4). An attacker therefore gets little of any instance: in formats 1.2.0 and 1.0.0 he sees of each ChaCha20 key at most 32 bytes of keystream, half of one keystream block at one nonce and counter, and only where he knows the plaintext. In formats 1.4.0 and 1.3.0 no keystream of a single key is seen at all, only the XOR of the three keystream blocks of a block; a key of format 1.4.0 makes 2^n keystream blocks at counters that follow each other, 256 at `medium`, where the published attacks on reduced-round ChaCha need 2^27 or more of one key. This is a limit on data, not on computing, and it is the one that no budget moves. An attacker can add machines to try more keys. Keystream of an instance is made by your machine only, and it makes no more than that. The stated strength depends on this rule.
 
 ### 2.3 Why ChaCha20
 
-All three formats use ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. Formats 1.2.0 and 1.0.0 use the first 32 bytes of each, with the tweak of a block as the 256-bit key; format 1.3.0 uses all 64 bytes of three block functions for every block, one under each key of the block. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
+All four formats use ChaCha20 as RFC 8439 specifies it: a 256-bit key, a 96-bit nonce and a 32-bit block counter, giving 64 bytes of keystream per block function. Formats 1.2.0 and 1.0.0 use the first 32 bytes of each, with the tweak of a block as the 256-bit key; formats 1.4.0 and 1.3.0 use all 64 bytes of three block functions for every block, one under each key of the segment or of the block. ChaCha20 runs as portable code on every CPU, or as vector code (AVX2 on x86-64, NEON on arm64), with the same bytes as the result. Both use only additions, XORs and fixed rotations: there are no table lookups, and no memory access and no branch depends on the key or the data.
 
-ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of formats 1.2.0 and 1.0.0 makes half a keystream block, at one input; a key of format 1.3.0 makes one keystream block, at one input, and that block is never seen alone. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
+ChaCha20 is the stream cipher of Daniel J. Bernstein (2008) that RFC 8439 specifies for IETF protocols; it is one of the ciphers of TLS, SSH and WireGuard, and it has had public analysis since 2008. The published attacks reach 7.5 of its 20 rounds, and each of them needs many keystream blocks of one key at inputs that the attacker chooses, 2^27 at the least. A key of formats 1.2.0 and 1.0.0 makes half a keystream block, at one input; a key of format 1.3.0 makes one keystream block, at one input, and that block is never seen alone. A key of format 1.4.0 makes 2^n keystream blocks at counters that follow each other, 256 at `medium` and 32 at `high`, 2^19 and 2^22 times fewer than the fewest of those attacks, and none of them is seen alone either. For the 20 rounds nothing cheaper than trying every key is known: about 2^256 work, about 2^128 on a quantum computer.
 
 In formats 1.2.0 and 1.0.0 the ChaCha20 key has the length of K: the tweak of a block is the full 32 bytes that HMAC-SHA-256 gives, so the one layer stands at the level of K. A search for the key of one block takes about 2^256 work, about 2^128 on a quantum computer; it needs the plaintext of that block and opens no other block. A shorter K would cap every ChaCha20 key at the length of K; 256 bits is the smallest K that does not fall below the key of ChaCha20, also against a quantum computer, where Grover's search over 256 bits takes about 2^128 evaluations. HMAC-SHA-256 is the hash function that fits a 256-bit key: RFC 2104 asks for an HMAC key at least as long as the output of the hash, one output of 32 bytes is exactly one tweak, which is one ChaCha20 key for one block of 32 bytes, and the tag is 256 bits. [ANALYSIS.md](ANALYSIS.md) gives the reasoning in full.
 
 Format 1.3.0 has a K of 512 bits, twice the key of ChaCha20, and puts three ChaCha20 keys on every block of 64 bytes. With one key on such a block, a known block would test a guess of that key: about 2^256 work. With two keys, 512 bits of key on 512 bits of block, a known block fixes both up to about two candidates, and a meet-in-the-middle finds them with about 2^257 block functions and memory for 2^256 keystream blocks. With three keys, 768 bits of key on 512 bits of block, about 2^256 sets of three keys fit any block: the same search finds a set that fits, and it is the set of the block with a chance of about 2^-256. What is left is the search for K, or for the tweak key of the file: about 2^512 work either way, about 2^256 on a quantum computer. This takes ChaCha20 not to be a group: no single key gives the XOR of the keystream blocks of three keys. HMAC-SHA-512 fits a key of 512 bits as HMAC-SHA-256 fits one of 256: one output of 64 bytes is keys A and B of one block, one more output gives key C to two blocks, and the tag is 512 bits. [ANALYSIS.md](ANALYSIS.md), sections 3.4, 5.7 and 7.7, gives the reasoning and the counts.
 
+Format 1.4.0 puts the three keys of a segment on each of its 2^n blocks, and its keys A and B are one output for a segment, key C half of an output for two segments. From n = 1 on, two known blocks of one segment, 1024 bits, fix its 768 bits of key, and the meet-in-the-middle above finds them: about 2^512 steps, with 3 × 2^256 block functions and memory for 2^256 keystream blocks, or about 2^256 steps on a quantum computer with a memory that it addresses with a quantum state, and about 2^384 without one. That is the level of the search for K, and the keys it finds open the 2^n blocks of that segment of that file and nothing else: 16 KiB at `medium` and 2 KiB at `high`. At `max` every segment is one block, and what is said above of format 1.3.0 holds. [ANALYSIS.md](ANALYSIS.md), sections 3.5 and 7.8, gives the reasoning and the counts.
+
 ChaCha20 is specified in RFC 8439, an informational RFC of the IRTF; the construction around it has had no outside review.
 
 ### 2.4 What the ChaCha20 layer does
 
-A guess at the key is checked on the tag; the cipher is not run for it. The ChaCha20 layer is the only step between a plaintext block and its ciphertext block: the block is XORed with keystream made under the tweak of the block, or in format 1.3.0 under its three keys. The tweaks and the keys of the blocks are never written to a file; each one is used only as a ChaCha20 key of its block. The one HMAC value that a file holds is the tag at its end, and every file has its own MAC key.
+A guess at the key is checked on the tag; the cipher is not run for it. The ChaCha20 layer is the only step between a plaintext block and its ciphertext block: the block is XORed with keystream made under the tweak of the block, or in formats 1.4.0 and 1.3.0 under the three keys of its segment or of the block. The tweaks and the keys of the segments and the blocks are never written to a file; each one is used only as a ChaCha20 key of its block. The one HMAC value that a file holds is the tag at its end, and every file has its own MAC key.
 
-The 2^256 of a key search comes from HMAC-SHA-256, and the 2^512 of format 1.3.0 from HMAC-SHA-512. The ChaCha20 layer does two things:
+The 2^256 of a key search comes from HMAC-SHA-256, and the 2^512 of formats 1.4.0 and 1.3.0 from HMAC-SHA-512. The ChaCha20 layer does two things:
 
 - **It is necessary.** A tweak XORed onto the data before and after a keystream would cancel, and a tweak XORed onto the data alone would be HMAC output laid onto the plaintext. The tweak has to go through the cipher, and it does so as the key.
-- **It keeps the HMAC values out of sight.** Someone who knows the plaintext sees keystream and never a tweak, so an attack on HMAC-SHA-256 or HMAC-SHA-512 that needs its outputs has nothing to start from. Guessing a tag succeeds with a chance of 2^-256 per try, 2^-512 in format 1.3.0; the generic forgery by an internal collision needs about 2^128 tagged messages under one MAC key, 2^256 in format 1.3.0, and a MAC key makes one tag. The tag carries all of the integrity: the cipher does not mix the bits of a block, so someone who knows a plaintext block and could make a changed file pass the tag could put a text of his choice in its place.
+- **It keeps the HMAC values out of sight.** Someone who knows the plaintext sees keystream and never a tweak, so an attack on HMAC-SHA-256 or HMAC-SHA-512 that needs its outputs has nothing to start from. Guessing a tag succeeds with a chance of 2^-256 per try, 2^-512 in formats 1.4.0 and 1.3.0; the generic forgery by an internal collision needs about 2^128 tagged messages under one MAC key, 2^256 in formats 1.4.0 and 1.3.0, and a MAC key makes one tag. The tag carries all of the integrity: the cipher does not mix the bits of a block, so someone who knows a plaintext block and could make a changed file pass the tag could put a text of his choice in its place.
 
 In formats 1.2.0 and 1.0.0, if the rule of one instance per block is ever broken, ChaCha20 remains as it is normally used. That needs a tweak used twice: two files of one key file with the same random 128-bit salt, a chance of about 2^-65 for 2^32 files. Their nonces then still differ, and the blocks concerned are protected by ChaCha20 under one key with two nonces, which is the standard use of ChaCha20: about 2^256 work for a key search, about 2^128 on a quantum computer, the same figures as the search for K, with a known block of one of the two files and negligible memory. Only the same 96-bit nonce as well, a chance of 2^-224 for a pair of files, about 2^-161 for 2^32 files, would XOR the two files with the same keystream, so that the XOR of their plaintexts could be read without any work. That is a key and a nonce used twice, which no use of ChaCha20 withstands.
 
-In format 1.3.0 the salt has 256 bits, and two files of one key file share it with a chance of about 2^-193 for 2^32 files. They then share the MAC key and nothing else: the tweak key takes the three nonces as well, so the keys of their blocks still differ. Two files share the keys of their blocks only with the same salt and the same three nonces, a chance of about 2^-544 for a pair of files and an even chance near 2^272 files; their blocks would then have the same keystream, and the XOR of their plaintexts could be read without any work.
+In formats 1.4.0 and 1.3.0 the salt has 256 bits, and two files of one key file share it with a chance of about 2^-193 for 2^32 files. They then share the MAC key and nothing else: the tweak key takes the three nonces as well, and in format 1.4.0 n, so the keys of their blocks still differ. Two files share the keys of their blocks only with the same salt and the same three nonces, in format 1.4.0 at the same level, a chance of about 2^-544 for a pair of files and an even chance near 2^272 files; their blocks would then have the same keystream, and the XOR of their plaintexts could be read without any work.
 
-The counter of ChaCha20 is the number of the block, and it wraps after 2^32 blocks (128 GiB, 256 GiB in format 1.3.0); every block has its own key. Files are made by the owner's machine only.
+The counter of ChaCha20 is the number of the block, and it wraps after 2^32 blocks (128 GiB, 256 GiB in formats 1.4.0 and 1.3.0); every block has its own key, and in format 1.4.0 every segment, which never crosses the wrap, so that no key meets one counter twice. Files are made by the owner's machine only.
 
-Two blocks of one file get the same tweak with an even chance only after about 2^128 blocks (2^133 bytes), and even then their counters differ; in format 1.3.0 the same holds for the keys of a stream. After the wrap of the counter two blocks run ChaCha20 at the same nonce and counter under different keys, so no keystream repeats there either. The quantum attacks on tweaked constructions that find a hidden period (Simon's algorithm) need a secret value XORed onto an input that the attacker chooses, and the encryption to be run on a superposition of inputs. No format has such a value, because the tweak is the key and the message never enters the cipher, and there is no such access.
+Two blocks of one file get the same tweak with an even chance only after about 2^128 blocks (2^133 bytes), and even then their counters differ; in formats 1.4.0 and 1.3.0 the same holds for the keys of a stream, in format 1.4.0 after about 2^128 segments. After the wrap of the counter two blocks run ChaCha20 at the same nonce and counter under different keys, so no keystream repeats there either. The quantum attacks on tweaked constructions that find a hidden period (Simon's algorithm) need a secret value XORed onto an input that the attacker chooses, and the encryption to be run on a superposition of inputs. No format has such a value, because the tweak is the key and the message never enters the cipher, and there is no such access.
 
 ### 2.5 What "slow" means
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 37 MB/s with a key file in format 1.3.0, about 41 MB/s in formats 1.2.0 and 1.0.0 | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
-| One guess at a key file | the tag check of the smallest file: 9 SHA-256 compressions (4 for the MAC key, 5 for the tag), or 9 SHA-512 compressions in format 1.3.0 | the attacker |
+| Encrypting and decrypting | about 212 MB/s with a key file at `medium`, 195 MB/s at `high` and 48 MB/s at `max`; files of formats 1.3.0, 1.2.0 and 1.0.0 decrypt at about 49, 53 and 51 MB/s | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| One guess at a key file | the tag check of the smallest file: 9 SHA-512 compressions in formats 1.4.0 and 1.3.0, or 9 SHA-256 compressions (4 for the MAC key, 5 for the tag) in formats 1.2.0 and 1.0.0 | the attacker |
 | One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
 
-Measured on an Intel Core Ultra 7 265 under Linux, on one core, as the `ci` preset builds the program (vector code: AVX2), best of three: formats 1.2.0 and 1.0.0 with program 1.0.0, format 1.3.0 with the program that writes all three formats. That program, built and measured the same way, takes 0.448 s to encrypt and 0.441 s to decrypt 16 MiB in format 1.3.0, 0.391 s and 0.382 s in format 1.2.0, and 0.405 s and 0.398 s in format 1.0.0. Formats 1.2.0 and 1.0.0 run at about the same speed, since a tweak is two compressions in both, and format 1.3.0 takes about 10 to 15% longer. A phrase costs the same in every format.
+Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (vector code: AVX2), best of three, with the program that writes format 1.4.0, on 2026-12-31:
 
-| | Format 1.3.0 | Formats 1.2.0 and 1.0.0 |
-|---|---|---|
-| 1 MiB with a key file | 0.035 s to encrypt, 0.034 s to decrypt | 0.036 s to encrypt, 0.038 s to decrypt |
-| 16 MiB with a key file | 0.448 s to encrypt and 0.441 s to decrypt, about 37 MB/s (0.404 s and 0.397 s, about 42 MB/s, with the portable ChaCha20 code only, `-DGROOVYCHACHA_SIMD=OFF`) | 0.41 s to encrypt and 0.40 s to decrypt, about 41 MB/s (0.38 s and 0.37 s, about 45 MB/s, with the portable ChaCha20 code only) |
-| ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) | the same |
-| A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s | the same |
-| A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.8 s | the same |
-| Peak memory with a phrase | 2.0 GiB | the same |
-| File for a message of 1 byte | 204 bytes = 76 header + 64 block + 64 tag | 100 bytes = 36 header + 32 block + 32 tag |
+| | `medium` (n = 8) | `high` (n = 5) | `max` (n = 0) |
+|---|---|---|---|
+| 1 MiB with a key file | 0.008 s to encrypt, 0.008 s to decrypt | 0.009 s each way | 0.028 s to encrypt, 0.026 s to decrypt |
+| 16 MiB with a key file | 0.079 s to encrypt and 0.069 s to decrypt, about 212 MB/s | 0.086 s and 0.077 s, about 195 MB/s | 0.346 s and 0.340 s, about 48 MB/s |
+| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.140 s and 0.132 s, about 120 MB/s | 0.146 s and 0.139 s, about 115 MB/s | 0.408 s and 0.398 s, about 41 MB/s |
 
-One HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets the speed of formats 1.2.0 and 1.0.0, and three SHA-512 compressions with three ChaCha20 block functions per 64-byte block set that of format 1.3.0, so the vector code does not make the program faster.
+| What | Figure |
+|---|---|
+| Decrypting files of the formats that are read only | 16 MiB of format 1.3.0 in 0.341 s, of format 1.2.0 in 0.317 s and of format 1.0.0 in 0.328 s; 1 MiB in 0.027 s, 0.025 s and 0.027 s |
+| ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) |
+| A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s, in every format |
+| A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.8 s, in every format |
+| Peak memory with a phrase | 2.0 GiB |
+| File for a message of 1 byte | 205 bytes = 77 header + 64 block + 64 tag in format 1.4.0; 204 bytes in format 1.3.0, with a header of 76; 100 bytes = 36 header + 32 block + 32 tag in formats 1.2.0 and 1.0.0 |
+
+At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed, as in format 1.3.0. At `medium` and `high` the keys take three compressions for a segment, 3/256 and 3/32 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.8 times at `medium`. In formats 1.2.0 and 1.0.0 one HMAC-SHA-256 per 32-byte block, two SHA-256 compressions, sets the speed.
 
 The program flushes the output to the disk before the run ends. That is not in these times and depends on the drive: on this machine, with ext4 on an NVMe drive, it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB.
 
@@ -293,19 +302,19 @@ The program flushes the output to the disk before the run ends. That is not in t
 
 ## 3. How does it work?
 
-Encryption works on blocks of 512 bits, 64 bytes, in format 1.3.0, and of 256 bits, 32 bytes, in formats 1.2.0 and 1.0.0. In format 1.3.0 every block is XORed with three blocks of 64 bytes of ChaCha20 keystream, one under each of the three *keys of the block*, each with a random nonce of the file of its own and the number of the block as the counter. In formats 1.2.0 and 1.0.0 every block is XORed with 32 bytes of ChaCha20 keystream, made with the *tweak* of the block as the ChaCha20 key, the random nonce of the file and the number of the block as the counter. The blocks are not chained: each one is encrypted on its own, and decryption is the same operation.
+Encryption works on blocks of 512 bits, 64 bytes, in formats 1.4.0 and 1.3.0, and of 256 bits, 32 bytes, in formats 1.2.0 and 1.0.0. In format 1.4.0 the blocks of a file are grouped in *segments* of 2^n blocks, the last of which may have fewer, and every block is XORed with three blocks of 64 bytes of ChaCha20 keystream, one under each of the three *keys of its segment*, each with a random nonce of the file of its own and the number of the block as the counter. The level sets n: 8 at `medium`, the default, 5 at `high` and 0 at `max`, where a segment is one block. Format 1.3.0 does the same with three *keys of the block* for every block. In formats 1.2.0 and 1.0.0 every block is XORed with 32 bytes of ChaCha20 keystream, made with the *tweak* of the block as the ChaCha20 key, the random nonce of the file and the number of the block as the counter. The blocks are not chained: each one is encrypted on its own, and decryption is the same operation.
 
-| | Format 1.3.0 | Formats 1.2.0 and 1.0.0 |
-|---|---|---|
-| Block | 512 bits | 256 bits |
-| Cipher steps | 3, ChaCha20 under each of the three keys of the block, XORed together | 1, ChaCha20 with the tweak of the block as its key |
-| Keys of a block | three of 256 bits, secret, made from the salt of the file and the block number | one tweak of 256 bits, secret: the ChaCha20 key of the block; in format 1.2.0 made from the salt of the file as well |
-| Nonces | three of 96 bits, one for each stream, random for every file | one of 96 bits, random for every file |
-| Key | 512 bits: the eight lines of a key file, or what the phrase derivation gives | 256 bits: the four lines of a key file, or what the phrase derivation gives |
+| | Format 1.4.0 | Format 1.3.0 | Formats 1.2.0 and 1.0.0 |
+|---|---|---|---|
+| Block | 512 bits | 512 bits | 256 bits |
+| Cipher steps | 3, ChaCha20 under each of the three keys of the segment, XORed together | 3, ChaCha20 under each of the three keys of the block, XORed together | 1, ChaCha20 with the tweak of the block as its key |
+| Keys of a block | the three of its segment of 2^n blocks, 256 bits each, secret, made from the salt of the file and the segment number | three of 256 bits, secret, made from the salt of the file and the block number | one tweak of 256 bits, secret: the ChaCha20 key of the block; in format 1.2.0 made from the salt of the file as well |
+| Nonces | three of 96 bits, one for each stream, random for every file | the same as format 1.4.0 | one of 96 bits, random for every file |
+| Key | 512 bits: the eight lines of a key file, or what the phrase derivation gives | the same as format 1.4.0 | 256 bits: the four lines of a key file, or what the phrase derivation gives |
 
-The key K is 512 bits in format 1.3.0, the eight lines of a key file or 64 bytes that Argon2 makes from the phrase, and 256 bits in formats 1.2.0 and 1.0.0, four lines or 32 bytes. HMAC-SHA-512 in format 1.3.0, and HMAC-SHA-256 in the others, makes the key of the tweaks, the key of the authentication tag and the mask of the length byte from all bits of K and the random salt of the file, and in format 1.3.0 the key of the tweaks from the three nonces as well. So every bit of the key influences every step, and two files encrypted with the same key file share no key.
+The key K is 512 bits in formats 1.4.0 and 1.3.0, the eight lines of a key file or 64 bytes that Argon2 makes from the phrase, and 256 bits in formats 1.2.0 and 1.0.0, four lines or 32 bytes. HMAC-SHA-512 in formats 1.4.0 and 1.3.0, and HMAC-SHA-256 in the others, makes the key of the tweaks, the key of the authentication tag and the mask of the length byte from all bits of K and the random salt of the file, and in formats 1.4.0 and 1.3.0 the key of the tweaks from the three nonces as well, in format 1.4.0 with n. So every bit of the key influences every step, and two files encrypted with the same key file share no key.
 
-In format 1.3.0 every block gets three keys of its own, made with HMAC-SHA-512 under the key of the tweaks: keys A and B are the two halves of one output for the block, and key C is half of an output for a pair of blocks. In formats 1.2.0 and 1.0.0 every block gets its own tweak, an HMAC-SHA-256 under the key of the tweaks of the block number (in format 1.2.0 of the salt of the file and the block number), and that tweak is the ChaCha20 key of the block. So every block, within one file or across files, is encrypted by ChaCha20 instances of its own. No two blocks share a keystream, so equal plaintext blocks give unrelated ciphertext blocks and a large file shows no pattern; and an attacker never has more than half a keystream block of one ChaCha20 key, and in format 1.3.0 only the XOR of the three keystream blocks of a block, which is what the strength of the cipher depends on (section 2). The whole output is protected by an HMAC tag, HMAC-SHA-512 in format 1.3.0 and HMAC-SHA-256 in the others, which is checked before anything is decrypted, so a changed file is rejected rather than decrypted to garbage.
+In format 1.4.0 every segment gets three keys of its own, made with HMAC-SHA-512 under the key of the tweaks: keys A and B are the two halves of one output for the segment, and key C is half of an output for a pair of segments. Format 1.3.0 makes them in the same way for every block. In formats 1.2.0 and 1.0.0 every block gets its own tweak, an HMAC-SHA-256 under the key of the tweaks of the block number (in format 1.2.0 of the salt of the file and the block number), and that tweak is the ChaCha20 key of the block. So every segment, and in the older formats every block, within one file or across files, is encrypted by ChaCha20 instances of its own; the blocks of a segment differ in the counter. No two blocks share a keystream, so equal plaintext blocks give unrelated ciphertext blocks and a large file shows no pattern. An attacker has no more than half a keystream block of one ChaCha20 key in formats 1.2.0 and 1.0.0, and in formats 1.4.0 and 1.3.0 only the XOR of the three keystream blocks of a block, which is what the strength of the cipher depends on (section 2). The whole output is protected by an HMAC tag, HMAC-SHA-512 in formats 1.4.0 and 1.3.0 and HMAC-SHA-256 in the others, which is checked before anything is decrypted, so a changed file is rejected rather than decrypted to garbage.
 
 On completion of encryption, the result can be translated into Low-ASCII (e-mail style) using the following characters:
 
@@ -319,13 +328,23 @@ This makes the output file about 133% of the size of the input file. Very small 
 
 ## 4. The encryption scheme
 
-Section 4.1 gives the keys of a file, section 4.2 the steps that one block goes through, and section 4.3 what is written to the file, each for format 1.3.0 first and then for formats 1.2.0 and 1.0.0.
+Section 4.1 gives the keys of a file, section 4.2 the steps that one block goes through, and section 4.3 what is written to the file, each for format 1.4.0 first, then for format 1.3.0, and then for formats 1.2.0 and 1.0.0.
 
 ### 4.1 The keys of a file
 
-Every key of a file is made with HMAC under K from a label and the salt: HMAC-SHA-512 in format 1.3.0, HMAC-SHA-256 in formats 1.2.0 and 1.0.0. Each label starts with the name of the format.
+Every key of a file is made with HMAC under K from a label and the salt: HMAC-SHA-512 in formats 1.4.0 and 1.3.0, HMAC-SHA-256 in formats 1.2.0 and 1.0.0. Each label starts with the name of the format.
 
-In format 1.3.0, K is 64 bytes: the eight keys of the key file in their order, or 64 bytes that Argon2 makes from the phrase and the salt. The salt has 32 bytes, and the file has three nonces of 12 bytes, nonce A, nonce B and nonce C:
+In format 1.4.0, K is 64 bytes: the eight keys of the key file in their order, or 64 bytes that Argon2 makes from the phrase and the salt. The salt has 32 bytes, the file has three nonces of 12 bytes, nonce A, nonce B and nonce C, and n is the byte of the header that the level sets. Block j lies in segment s = floor(j / 2^n):
+
+| Key | How it is made |
+|---|---|
+| Tweak key, 64 bytes | HMAC-SHA-512 under K of `GroovyChaCha 1.4.0 tweak`, the byte n, the salt and the three nonces |
+| MAC key, 64 bytes | HMAC-SHA-512 under K of `GroovyChaCha 1.4.0 mac` and the salt |
+| Mask of the length byte | the first byte of HMAC-SHA-512 under K of `GroovyChaCha 1.4.0 pad` and the salt |
+| Keys A and B of segment s, 32 bytes each | HMAC-SHA-512 under the tweak key of `GroovyChaCha 1.4.0 segment AB`, the salt, and the number s as 8 bytes, most significant first: the first 32 bytes of the output are key A, the last 32 key B; the first segment is number 0 |
+| Key C of segment s, 32 bytes | HMAC-SHA-512 under the tweak key of `GroovyChaCha 1.4.0 segment C`, the salt, and the number floor(s / 2) as 8 bytes, most significant first: the first 32 bytes of the output for an even s, the last 32 for an odd s |
+
+In format 1.3.0, K, the salt and the nonces are those of format 1.4.0, and there is no n; every block has keys of its own:
 
 | Key | How it is made |
 |---|---|
@@ -345,20 +364,21 @@ In formats 1.2.0 and 1.0.0, K is 32 bytes: the four keys of the key file in thei
 | Tweak T_i of block i, 32 bytes, format 1.2.0 | HMAC-SHA-256 under the tweak key of `GroovyChaCha 1.2.0 block`, the salt, and the number i as 8 bytes, most significant first; the whole output; the first block is number 0 |
 | Tweak T_i of block i, 32 bytes, format 1.0.0 | HMAC-SHA-256 under the tweak key of `GroovyChaCha 1.0.0 block` and the number i as 8 bytes, most significant first; the whole output; the first block is number 0 |
 
-There is no cipher key of the file and no label for one: the tweak of a block is its ChaCha20 key, and in format 1.3.0 the three keys of a block are its ChaCha20 keys. So every bit of K and every bit of the salt matters to every key and tweak, and two files made with the same key file share none of them. In format 1.3.0 the tweak key takes the three nonces as well, so two files with the same salt still have keys of their own in every block, and every message fits in one block of SHA-512, so an output costs two compressions: three for every block of 64 bytes, since keys A and B take one output and an output for key C serves two blocks. In format 1.2.0 the salt is also in the message of every tweak, so the tweaks of two files differ in their input even under the same tweak key; that gives format 1.2.0 the better bound of [ANALYSIS.md](ANALYSIS.md) section 3.2 when an attacker has the files of many keys at once, and the bound of section 3.3 for the files of many key files. The message of a tweak is 48 bytes in format 1.2.0 and 32 in format 1.0.0; both fit in one block of SHA-256, so a tweak costs the same in both.
+There is no cipher key of the file and no label for one: the tweak of a block is its ChaCha20 key, and in formats 1.4.0 and 1.3.0 the three keys of a segment or of a block are its ChaCha20 keys. So every bit of K and every bit of the salt matters to every key and tweak, and two files made with the same key file share none of them. In formats 1.4.0 and 1.3.0 the tweak key takes the three nonces as well, so two files with the same salt still have keys of their own in every segment and every block, and every message fits in one block of SHA-512, so an output costs two compressions: three for every segment of format 1.4.0 and for every block of format 1.3.0, since keys A and B take one output and an output for key C serves two. In format 1.4.0 the tweak key takes n as well, so two files with the same salt and the same nonces at two levels have keys of their own. In format 1.2.0 the salt is also in the message of every tweak, so the tweaks of two files differ in their input even under the same tweak key; that gives format 1.2.0 the better bound of [ANALYSIS.md](ANALYSIS.md) section 3.2 when an attacker has the files of many keys at once, and the bound of section 3.3 for the files of many key files. The message of a tweak is 48 bytes in format 1.2.0 and 32 in format 1.0.0; both fit in one block of SHA-256, so a tweak costs the same in both.
 
 ### 4.2 One block
 
-Encryption is performed in four steps. In format 1.3.0:
+Encryption is performed in four steps. In format 1.4.0:
 
 ```
 Step  0: Rounding the file size up to a multiple of 64 bytes.
          The missing bytes (1 to 64) are filled up with random
          information from the system random generator; the last
          byte holds the masked length.
-Step  1: The three 256-bit keys A, B and C of block j, made with
-         the tweak key from the labels, the salt and the block
-         number.
+Step  1: The three 256-bit keys A, B and C of segment
+         s = floor(j / 2^n), made with the tweak key from the
+         labels, the salt and the segment number. They serve the
+         2^n blocks of the segment.
 Step  2: The ChaCha20 block function (RFC 8439) three times: with
          key A and nonce A, key B and nonce B, and key C and
          nonce C, each with counter j mod 2^32. Each gives 64
@@ -367,7 +387,9 @@ Step  3: XOR of the plaintext block with the three keystream
          blocks. The result is the ciphertext block.
 ```
 
-In one line, for block j with plaintext P_j, keys A_j, B_j and C_j and the nonces N_A, N_B and N_C: the ciphertext block is P_j XOR ChaCha20(A_j, N_A, j mod 2^32) XOR ChaCha20(B_j, N_B, j mod 2^32) XOR ChaCha20(C_j, N_C, j mod 2^32), with all 64 bytes of each. Decryption is the same operation. The counter wraps after 2^32 blocks (256 GiB); every block has its own keys. The last byte of the padding holds the number of data bytes in the last block (0 to 63) in its low six bits and two random bits above them, XORed with the mask of the length byte.
+In one line, for block j of segment s with plaintext P_j, keys A_s, B_s and C_s and the nonces N_A, N_B and N_C: the ciphertext block is P_j XOR ChaCha20(A_s, N_A, j mod 2^32) XOR ChaCha20(B_s, N_B, j mod 2^32) XOR ChaCha20(C_s, N_C, j mod 2^32), with all 64 bytes of each. Decryption is the same operation. Within a segment each stream is ChaCha20 as it is normally used, one key and one nonce at counters that follow each other. The counter wraps after 2^32 blocks (256 GiB); 2^n divides 2^32, so a segment never crosses the wrap, and every segment has its own keys. The last byte of the padding holds the number of data bytes in the last block (0 to 63) in its low six bits and two random bits above them, XORed with the mask of the length byte.
+
+Format 1.3.0 takes the same steps with the keys A_j, B_j and C_j of block j, made from the number j, in the place of those of a segment: it is format 1.4.0 at n = 0, with labels of its own and without n in the tweak key.
 
 In formats 1.2.0 and 1.0.0:
 
@@ -390,21 +412,23 @@ In one line, for block i with plaintext P_i, tweak T_i and the nonce N: C_i = P_
 
 ### 4.3 The file
 
-The output consists of: a 4-byte header (G, C, 1, 0x30 for format 1.3.0, G, C, 1, 0x20 for format 1.2.0 and G, C, 1, 0 for format 1.0.0: the file format's major version, then minor times 16 plus patch), the phrase hashing parameters (4 bytes: log2 of the memory in KiB, the passes, the lanes, and which Argon2 variant, 0 for Argon2id and 1 for Argon2i), the salt (32 bytes in format 1.3.0, 16 in the others), the nonces (three of 12 bytes in format 1.3.0, nonce A, nonce B and nonce C, and one in the others), the encrypted blocks, and an HMAC tag over all of it: 64 bytes of HMAC-SHA-512 in format 1.3.0, 32 bytes of HMAC-SHA-256 in the others. The MAC key is as long as K, made from the same key as the tweaks. Decryption reads the format from the first four bytes, and stops with error 13 if they name no format. A key file that does not fit the format is error 5. Decryption checks the tag before it decrypts anything and stops with error 13 if the tag does not match. Formats 1.2.0 and 1.0.0 have the same layout and the same sizes, and format 1.3.0 has the same layout with sizes of its own:
+The output consists of: a 4-byte header (G, C, 1, 0x40 for format 1.4.0, G, C, 1, 0x30 for format 1.3.0, G, C, 1, 0x20 for format 1.2.0 and G, C, 1, 0 for format 1.0.0: the file format's major version, then minor times 16 plus patch), the phrase hashing parameters (4 bytes: log2 of the memory in KiB, the passes, the lanes, and which Argon2 variant, 0 for Argon2id and 1 for Argon2i), in format 1.4.0 the byte n, the salt (32 bytes in formats 1.4.0 and 1.3.0, 16 in the others), the nonces (three of 12 bytes in formats 1.4.0 and 1.3.0, nonce A, nonce B and nonce C, and one in the others), the encrypted blocks, and an HMAC tag over all of it: 64 bytes of HMAC-SHA-512 in formats 1.4.0 and 1.3.0, 32 bytes of HMAC-SHA-256 in the others. The MAC key is as long as K, made from the same key as the tweaks. Decryption reads the format from the first four bytes, and stops with error 13 if they name no format, or in format 1.4.0 if n is above 16. A key file that does not fit the format is error 5. Decryption checks the tag before it decrypts anything and stops with error 13 if the tag does not match. Formats 1.2.0 and 1.0.0 have the same layout and the same sizes, format 1.3.0 has the same layout with sizes of its own, and format 1.4.0 that of format 1.3.0 with the byte n:
 
-| | Format 1.3.0 | Formats 1.2.0 and 1.0.0 |
-|---|---|---|
-| Before the encrypted blocks | 76 bytes = 4 + 4 + 32 + 3 × 12 | 36 bytes = 4 + 4 + 16 + 12 |
-| Block | 64 bytes | 32 bytes |
-| Padding | 1 to 64 bytes | 1 to 32 bytes |
-| Tag | 64 bytes | 32 bytes |
-| File for a message of 1 byte | 204 bytes | 100 bytes |
+| | Format 1.4.0 | Format 1.3.0 | Formats 1.2.0 and 1.0.0 |
+|---|---|---|---|
+| Before the encrypted blocks | 77 bytes = 4 + 4 + 1 + 32 + 3 × 12 | 76 bytes = 4 + 4 + 32 + 3 × 12 | 36 bytes = 4 + 4 + 16 + 12 |
+| Block | 64 bytes | 64 bytes | 32 bytes |
+| Padding | 1 to 64 bytes | 1 to 64 bytes | 1 to 32 bytes |
+| Tag | 64 bytes | 64 bytes | 32 bytes |
+| File for a message of 1 byte | 205 bytes | 204 bytes | 100 bytes |
 
-A message of b bytes gives a file of 76 + 64 × (floor(b / 64) + 1) + 64 bytes in format 1.3.0, and of 36 + 32 × (floor(b / 32) + 1) + 32 bytes in formats 1.2.0 and 1.0.0.
+A message of b bytes gives a file of 77 + 64 × (floor(b / 64) + 1) + 64 bytes in format 1.4.0, of 76 + 64 × (floor(b / 64) + 1) + 64 bytes in format 1.3.0, and of 36 + 32 × (floor(b / 32) + 1) + 32 bytes in formats 1.2.0 and 1.0.0.
+
+The byte n is 8, 5 or 0 in a file that the program writes, for `medium`, `high` and `max`. Decryption takes any n from 0 to 16 from the file; the tag covers it, and the tweak key is made from it, so a file whose n is changed does not open.
 
 With a key file no phrase is hashed, and the four parameter bytes are 21, 1, 4, 0; nothing reads them, but the tag covers them. With a phrase they are 21, 6, 4, 1 for Argon2i and 21, 1, 4, 0 for Argon2id.
 
-The salt and the nonces come from the system random generator on every encryption; there is no option to choose or repeat them, and the program stops with error 14 if the generator fails or gives a salt or a nonce of zeros only, or two equal nonces in format 1.3.0. Encrypting the same file twice therefore gives two unrelated outputs. This is deliberate: it gives every file its own tweaks and its own nonces, so that every block, in one file or across files, has cipher instances of its own.
+The salt and the nonces come from the system random generator on every encryption; there is no option to choose or repeat them, and the program stops with error 14 if the generator fails or gives a salt or a nonce of zeros only, or two equal nonces in formats 1.4.0 and 1.3.0. Encrypting the same file twice therefore gives two unrelated outputs. This is deliberate: it gives every file its own tweaks and its own nonces, so that every segment and every block, in one file or across files, has cipher instances of its own.
 
 ---
 
@@ -415,13 +439,13 @@ Encrypt whatever you like to transmit, using the `act=em` option. Copy the resul
 ```sh
 ./groovychacha act=em in=letter.txt out=letter.gcha key=my.key
 ./groovychacha act=dm in=letter.gcha out=letter.txt key=my.key
-./groovychacha act=em in=letter.txt out=letter.gcha key=four.key format=1.2.0   # for a recipient with release 1.2.0 to 1.2.3
-./groovychacha act=em in=letter.txt out=letter.gcha key=four.key format=1.0.0   # for a recipient with release 1.1.1 or before
+./groovychacha act=em in=letter.txt out=letter.gcha key=my.key level=max   # every block with keys of its own
+./groovychacha act=dm in=old.gcha out=old.txt key=four.key                 # a message of format 1.2.0 or 1.0.0
 ```
 
 On Windows: `.\groovychacha.exe act=em in=letter.txt out=letter.gcha key=my.key` in PowerShell, and the same without `.\` in `cmd.exe` when the program is in a folder of the `PATH`.
 
-`my.key` is a key file of eight keys and `four.key` one of four (section 7). The identification lines name the format: `*BEGIN GroovyChaCha 1.3.0 message` and `*END GroovyChaCha 1.3.0 message`, or the same with `1.2.0` or `1.0.0`, and they must each start a line. Both lines name the same format, and the encrypted data between them is of that format. A message whose lines name no format is error 8 (the beginning) or error 11 (the end); an end line of another format is error 11, and data of another format between the lines is error 13. The CRC-32 on the last line catches damage in transmission (error 12); the HMAC tag is what authenticates the message. With `phrase` in the place of `key=`, the words `argon2i` and `argon2id` work as in normal style (section 7).
+`my.key` is a key file of eight keys and `four.key` one of four, which opens messages of formats 1.2.0 and 1.0.0 (section 7). The identification lines name the format: `*BEGIN GroovyChaCha 1.4.0 message` and `*END GroovyChaCha 1.4.0 message`, or the same with `1.3.0`, `1.2.0` or `1.0.0`, and they must each start a line. Both lines name the same format, and the encrypted data between them is of that format. A message whose lines name no format is error 8 (the beginning) or error 11 (the end); an end line of another format is error 11, and data of another format between the lines is error 13. The CRC-32 on the last line catches damage in transmission (error 12); the HMAC tag is what authenticates the message. With `phrase` in the place of `key=`, the words `argon2i` and `argon2id` work as in normal style (section 7).
 
 GroovyChaCha always writes the message with LF line endings. It reads it back however a mail program or an editor saved it: with CR LF or CR line endings, with a byte order mark, as UTF-16 (with its byte order mark), with the damage that quoting in a reply does to it, and with other text before and after it.
 
@@ -429,16 +453,16 @@ GroovyChaCha always writes the message with LF line endings. It reads it back ho
 
 ## 6. How to use GroovyChaCha normal style
 
-Encrypt using the `act=e` option, and decrypt using the `act=d` option. `act=d` needs no word: the header of the file says which format it is and how its key is made.
+Encrypt using the `act=e` option, and decrypt using the `act=d` option. `act=d` needs no word: the header of the file says which format it is, its level, and how its key is made.
 
 ```sh
-./groovychacha act=e in=myfile out=myfile.gcha key=my.key          # a key file of eight keys: format 1.3.0
-./groovychacha act=e in=myfile out=myfile.gcha phrase              # a phrase, through Argon2i
-./groovychacha act=e in=myfile out=myfile.gcha phrase argon2id     # a phrase, through Argon2id
-./groovychacha act=e in=myfile out=myfile.gcha key=four.key format=1.2.0   # format 1.2.0, for release 1.2.0 to 1.2.3
-./groovychacha act=e in=myfile out=myfile.gcha key=four.key format=1.0.0   # format 1.0.0, for release 1.1.1 and before
-./groovychacha act=d in=myfile.gcha out=myfile.out key=my.key      # a key file that fits the format of the file
-./groovychacha act=d in=myfile.gcha out=myfile.out phrase          # a phrase, either Argon2 variant, any format
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key              # a key file of eight keys: format 1.4.0, medium
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=high   # 32 blocks to a segment
+./groovychacha act=e in=myfile out=myfile.gcha key=my.key level=max    # every block with keys of its own
+./groovychacha act=e in=myfile out=myfile.gcha phrase                  # a phrase, through Argon2i
+./groovychacha act=e in=myfile out=myfile.gcha phrase argon2id         # a phrase, through Argon2id
+./groovychacha act=d in=myfile.gcha out=myfile.out key=my.key          # a key file that fits the format of the file
+./groovychacha act=d in=myfile.gcha out=myfile.out phrase              # a phrase, either Argon2 variant, any format
 ```
 
 The output file contains High-ASCII and should be treated as binary data. Your own data is never translated either: a text file with CR LF line endings decrypts to exactly that file. File names are given to the system as they are, never normalised; a name may hold any character the system allows. On Windows the program takes its arguments as Unicode from the system, so a file name in any script works in PowerShell and `cmd.exe` alike; a backslash or a forward slash both separate folders there.
@@ -447,7 +471,7 @@ The output file contains High-ASCII and should be treated as binary data. Your o
 
 ## 7. Keys
 
-There are two sorts of keys: a key file with eight random keys (four for formats 1.2.0 and 1.0.0), or a phrase from which the key is derived. Everything that matters about choosing and handling them is in this section.
+There are two sorts of keys: a key file with eight random keys, or a phrase from which the key is derived. A key file of four keys opens the files of formats 1.2.0 and 1.0.0 that were made with it. Everything that matters about choosing and handling them is in this section.
 
 ### Key file
 
@@ -455,11 +479,11 @@ There are two sorts of keys: a key file with eight random keys (four for formats
 key=sample512.key
 ```
 
-Examine the file `sample512.key` to see how to construct a key file. It's an ASCII file with eight 64-bit keys in hexadecimal: eight lines of 16 hexadecimal digits, 64 bytes in all, which make the 512-bit key K of format 1.3.0. Every bit counts. A key file for formats 1.2.0 and 1.0.0, such as `sample.key`, has four such lines, 32 bytes, which make a 256-bit key. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, and spaces and tabs before a key are allowed. After the fourth key, the next line that is neither empty nor a comment decides: when it starts with a key, the file has eight keys, and the next three such lines must start with keys as well; when it starts with anything else, the file has four keys, and that line and the rest are not read, as the text after the keys of `sample.key` is not. What follows the eighth key is not read. So a fifth key with a typing error that makes it no key, a missing digit for example, makes a file of eight keys one of four, which format 1.3.0 refuses. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (section 8).
+Examine the file `sample512.key` to see how to construct a key file. It's an ASCII file with eight 64-bit keys in hexadecimal: eight lines of 16 hexadecimal digits, 64 bytes in all, which make the 512-bit key K of formats 1.4.0 and 1.3.0. Every bit counts. A key file for formats 1.2.0 and 1.0.0, such as `sample.key`, has four such lines, 32 bytes, which make a 256-bit key. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, and spaces and tabs before a key are allowed. After the fourth key, the next line that is neither empty nor a comment decides: when it starts with a key, the file has eight keys, and the next three such lines must start with keys as well; when it starts with anything else, the file has four keys, and that line and the rest are not read, as the text after the keys of `sample.key` is not. What follows the eighth key is not read. So a fifth key with a typing error that makes it no key, a missing digit for example, makes a file of eight keys one of four, which formats 1.4.0 and 1.3.0 refuse. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (section 8).
 
-The key file must fit the format: format 1.3.0 takes a key file of eight keys, formats 1.2.0 and 1.0.0 one of four. One that does not fit is error 5, when encrypting and when decrypting, before any key is used, and the message names the file and the number of keys the format needs, for example `ERROR#5: Faulty keyfile: four.key (format 1.3.0 needs eight keys)`. The program never takes half of a key file of eight keys as a key of 256 bits, and never makes a key of 512 bits from four keys.
+The key file must fit the format: formats 1.4.0 and 1.3.0 take a key file of eight keys, formats 1.2.0 and 1.0.0 one of four. One that does not fit is error 5, when encrypting and when decrypting, before any key is used, and the message names the file and the number of keys the format needs, for example `ERROR#5: Faulty keyfile: four.key (format 1.4.0 needs eight keys)`, which is what encrypting with a key file of four keys gives. The program never takes half of a key file of eight keys as a key of 256 bits, and never makes a key of 512 bits from four keys.
 
-Fill it with random values; eight random keys give format 1.3.0 its full 512 bits, four give formats 1.2.0 and 1.0.0 their 256, and keys typed by hand have far fewer. On Linux and macOS this command makes a key file of eight keys from `/dev/urandom`:
+Fill it with random values; eight random keys give formats 1.4.0 and 1.3.0 their full 512 bits, and keys typed by hand have far fewer. On Linux and macOS this command makes a key file of eight keys from `/dev/urandom`:
 
 ```sh
 (umask 077; od -An -v -tx1 -N64 /dev/urandom | tr -d ' \n' | fold -w16 | tr a-f A-F > my.key)
@@ -478,15 +502,11 @@ D03E19D97D5A9C54
 FCD6DF7AF0CEC049
 ```
 
-For a key file of four keys, for formats 1.2.0 and 1.0.0, take 32 bytes and a name of its own:
+Give every key file a name of its own: the command replaces a file `my.key` that is already there, and the files encrypted with the old keys cannot be opened after that; a file that is replaced also keeps its old mode. On Windows, take 128 random hexadecimal digits from a password manager and write them as eight lines of 16.
 
-```sh
-(umask 077; od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n' | fold -w16 | tr a-f A-F > four.key)
-```
+A key file of four keys, such as `sample.key`, holds the 256-bit key of formats 1.2.0 and 1.0.0. It opens the files of those formats that were made with it, and the program encrypts nothing with it: keep it for as long as you keep those files.
 
-Give every key file a name of its own: the commands replace a file `my.key` or `four.key` that is already there, and the files encrypted with the old keys cannot be opened after that; a file that is replaced also keeps its old mode. On Windows, take 128 random hexadecimal digits from a password manager and write them as eight lines of 16, or 64 digits as four lines for a key file of four keys.
-
-**Never give a key file of eight keys to a release before 1.3.0.** Releases 1.0.0 to 1.2.3 read the first four keys of such a file, ignore the rest, and encrypt with those four as a key of 256 bits. A file made that way is protected by the first half of your key alone: about 2^256 guesses instead of 2^512, about 2^128 on a quantum computer. Whoever finds that half needs a search of only 2^256 more for the other half, and then opens your files of format 1.3.0 as well. For the same reason, never make a key file of eight keys by adding four keys to a key file of four that has been used: make a new one with the command above. From release 1.3.0 on, the program refuses a key file of eight keys for formats 1.2.0 and 1.0.0 (error 5).
+**Never give a key file of eight keys to a release before 1.3.0.** Releases 1.0.0 to 1.2.3 read the first four keys of such a file, ignore the rest, and encrypt with those four as a key of 256 bits. A file made that way is protected by the first half of your key alone: about 2^256 guesses instead of 2^512, about 2^128 on a quantum computer. Whoever finds that half needs a search of only 2^256 more for the other half, and then opens your files of formats 1.4.0 and 1.3.0 as well. For the same reason, never make a key file of eight keys by adding four keys to a key file of four that has been used: make a new one with the command above. From release 1.3.0 on, the program refuses a key file of eight keys for formats 1.2.0 and 1.0.0 (error 5).
 
 Keep the key file where only you can read it, and keep a copy in a safe place: without it the files cannot be opened.
 
@@ -502,7 +522,7 @@ It is a warning on the error stream, not an error: the run goes on and the level
 
 ### Phrase
 
-Put `phrase` on the command line instead of `key=` (and, if you want the program to refuse to run when the 2 GiB table could be swapped out, `requirelock` after it; section 8). The program prompts for a phrase of 20 to 1000 characters. The key is derived with Argon2 (RFC 9106), a slow function that needs 2 GiB of memory, and a random salt, so the same phrase gives different keys for every file and every guess costs an attacker that memory as well. Argon2 gives the key K of the file: 64 bytes in format 1.3.0, 32 bytes in formats 1.2.0 and 1.0.0. If the machine cannot provide 2 GiB, the program stops with error 7 rather than running with less (section 9 says how that is decided). The time that the derivation takes passes again when a file is opened.
+Put `phrase` on the command line instead of `key=` (and, if you want the program to refuse to run when the 2 GiB table could be swapped out, `requirelock` after it; section 8). The program prompts for a phrase of 20 to 1000 characters. The key is derived with Argon2 (RFC 9106), a slow function that needs 2 GiB of memory, and a random salt, so the same phrase gives different keys for every file and every guess costs an attacker that memory as well. Argon2 gives the key K of the file: 64 bytes in formats 1.4.0 and 1.3.0, 32 bytes in formats 1.2.0 and 1.0.0. If the machine cannot provide 2 GiB, the program stops with error 7 rather than running with less (section 9 says how that is decided). The time that the derivation takes passes again when a file is opened.
 
 **Argon2i and Argon2id.** The program has two variants of Argon2, and a file says in its header which one made its key:
 
@@ -537,7 +557,7 @@ What stays different: upper and lower case, and characters that only look alike,
 
 Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for every format.
 
-**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. The cipher cannot be stronger than the phrase: ordinary text carries only 1 to 1.5 bits per character, so a 20-character sentence is worth 20 to 30 bits and even a long one stays far below the 512 bits of the key of format 1.3.0, or the 256 bits of the others. Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
+**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. The cipher cannot be stronger than the phrase: ordinary text carries only 1 to 1.5 bits per character, so a 20-character sentence is worth 20 to 30 bits and even a long one stays far below the 512 bits of the key of formats 1.4.0 and 1.3.0, or the 256 bits of the others. Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
 
 **So: let a password manager generate a random string, store it there, and use that as the phrase.** How long the string must be depends on the characters it draws from:
 
@@ -545,11 +565,11 @@ Characters assigned in Unicode after version 18.0.0 are not folded, and the fold
 |---|---|---|---|---|
 | 128 bits | 20 | 22 | 32 | 10 |
 | 256 bits (the key of formats 1.2.0 and 1.0.0) | 39 | 43 | 64 | 20 |
-| 512 bits (the key of format 1.3.0) | 78 | 86 | 128 | 40 |
+| 512 bits (the key of formats 1.4.0 and 1.3.0) | 78 | 86 | 128 | 40 |
 
 The 20-character minimum is sized for such random input: 20 random printable ASCII characters carry about 131 bits. The 1000 characters that a phrase may hold are many times what any row of this table asks for.
 
-Against a quantum computer the effective strength of a phrase halves (Grover's algorithm): for 128 bits of post-quantum security, the level of a 256-bit key, take the 256-bit row, and for 256 bits, the level of the 512-bit key of format 1.3.0, the 512-bit row.
+Against a quantum computer the effective strength of a phrase halves (Grover's algorithm): for 128 bits of post-quantum security, the level of a 256-bit key, take the 256-bit row, and for 256 bits, the level of the 512-bit key of formats 1.4.0 and 1.3.0, the 512-bit row.
 
 Details are in [ANALYSIS.md](ANALYSIS.md). If you must rely on memory alone, use a long sentence that exists nowhere else, and treat it as the lesser option it is.
 
@@ -595,16 +615,16 @@ The program ends with one of sixteen levels: 0 when all went well, and 1 to 15 f
 | 1 | Unable to read from a certain file. |
 | 2 | Unable to write to a certain file; also a symbolic link as output (on Windows any link or junction), and a FIFO as output that belongs to another user (Linux, macOS). |
 | 3 | Wrong number of parameters: fewer than four or more than seven; also when the program is run without arguments, after the help text. |
-| 4 | Invalid option, also `format=` with a value that names no format, and `GROOVYCHACHA_FORMAT` with such a value when encrypting without the word; on Windows also an argument that is not valid Unicode (an unpaired surrogate). |
-| 5 | Faulty key file; also a key file that does not fit the format: eight keys for format 1.3.0, four for formats 1.2.0 and 1.0.0 (section 7). |
+| 4 | Invalid option, also a word that the program does not know, `format=` among them, `level=` with a value that names no level, and `GROOVYCHACHA_LEVEL` with such a value when encrypting without the word; on Windows also an argument that is not valid Unicode (an unpaired surrogate). |
+| 5 | Faulty key file; also a key file that does not fit the format: eight keys for formats 1.4.0 and 1.3.0, four for formats 1.2.0 and 1.0.0, so a key file of four keys when encrypting (section 7). |
 | 6 | Input file and output file must differ; so must the key file and the output file, also through a link. |
 | 7 | Not enough memory; phrase mode needs 2 GiB free (see below). |
 | 8 | Can't find beginning of code. |
-| 9 | Duplicate argument on command line (also `format=` twice); also `argon2i` together with `argon2id`, and `phrase` together with `key=`. |
+| 9 | Duplicate argument on command line (also `level=` twice); also `argon2i` together with `argon2id`, and `phrase` together with `key=`. |
 | 10 | Argument missing on command line (also `argon2i` or `argon2id` when encrypting with `key=`, where there is no phrase), or no usable phrase (too short, too long, not valid UTF-8, or with a control character, when it does not come from a terminal; also when the input ends before a phrase is typed, with Ctrl+D on Linux and macOS or Ctrl+Z and Enter in a Windows console, and when the echo of the terminal or console cannot be switched off). |
 | 11 | Can't find end of code. |
 | 12 | CRC error, e-mail style only. |
-| 13 | Authentication failed: wrong key, or data damaged or altered, or not a file of format 1.3.0, 1.2.0 or 1.0.0, or an e-mail text whose lines name one format around data of another; also a file whose header asks for another phrase derivation than the two that encryption writes. |
+| 13 | Authentication failed: wrong key, or data damaged or altered, or not a file of format 1.4.0, 1.3.0, 1.2.0 or 1.0.0, or a file of format 1.4.0 with an n above 16, or an e-mail text whose lines name one format around data of another; also a file whose header asks for another phrase derivation than the two that encryption writes. |
 | 14 | System random generator failed. |
 | 15 | The 2 GiB table could not be locked in RAM, and `requirelock` or `GROOVYCHACHA_REQUIRE_LOCK=1` is given (section 8). |
 
@@ -614,7 +634,7 @@ The program ends with one of sixteen levels: 0 when all went well, and 1 to 15 f
 
 ## 10. Disclaimer
 
-GroovyChaCha encrypts text files or executables in format 1.3.0, 1.2.0 or 1.0.0. Format 1.3.0: three ChaCha20 streams on 512-bit blocks, every block with three 256-bit keys of its own, under a 512-bit key, authenticated with HMAC-SHA-512. Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit tweak as its ChaCha20 key, under a 256-bit key, authenticated with HMAC-SHA-256. Intramural security is not trivial.
+GroovyChaCha encrypts text files or executables in format 1.4.0, and decrypts formats 1.4.0, 1.3.0, 1.2.0 and 1.0.0. Formats 1.4.0 and 1.3.0: three ChaCha20 streams on 512-bit blocks under a 512-bit key, authenticated with HMAC-SHA-512; three 256-bit keys of their own serve every segment of 2^n blocks in format 1.4.0, with n from the level, and every block in format 1.3.0. Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit tweak as its ChaCha20 key, under a 256-bit key, authenticated with HMAC-SHA-256. Intramural security is not trivial.
 
 ChaCha20 is a stream cipher by Daniel J. Bernstein; the form that GroovyChaCha uses, with a 96-bit nonce and a 32-bit block counter, is specified in RFC 8439 of the Internet Research Task Force.
 

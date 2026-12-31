@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andy van Wezel
 #
-# The figures of the bounds (ANALYSIS.md, sections 2.1, 3.1 to 3.4 and 11.1, and the sections that quote them).
+# The figures of the bounds (ANALYSIS.md, sections 2.1, 3.1 to 3.5 and 11.1, and the sections that quote them).
 # This script recomputes with exact arithmetic every number that the text gives for the bounds, and checks
 # the counts that section 3.3 takes from a union bound against their exact distribution:
 #
@@ -32,7 +32,13 @@
 #      for XChaCha20-Poly1305, drawn twice among 2^32 files, the even chance of a nonce of 96 bits drawn twice,
 #      the limits P_MAX and C_MAX of RFC 8439, the probability n/2^102 of a forged file for the longest file
 #      and for 1 MiB, and the levels at which the term p (d + 512)/2^256 and the term of the blocks of the
-#      bound for many users of Degabriele et al. reach 1.
+#      bound for many users of Degabriele et al. reach 1;
+#   7. format 1.4.0 (sections 2.1, 3.5, 4, 5.7, 7.8, 8.2, 11.1 and 13): the blocks of a year at the three levels,
+#      the levels at which the terms of the streams and of HMAC-SHA-512 of section 3.5 reach 1, the count of
+#      section 7.7 for the blocks of a year at max, the calls, look-ups and memory of the meet-in-the-middle on
+#      two blocks of a segment, the blocks of a key beside the 2^27 of the fewest of the published attacks, the
+#      pairs of counters of a segment that differ in one bit, the sizes of the messages and the header, and the
+#      compressions of SHA-512 of a file.
 #
 # It needs Python 3 and nothing else, takes no argument and a few seconds, and exits with 1 if a figure
 # is not what the analysis says.
@@ -426,5 +432,74 @@ check(all(round(x, 1) == 247.0 for x in levels) and round(wide, 1) == 224.0 and 
       f"p (d + 512)/2^256 reaches 1 at 2^{levels[0]:.3f} calls for d = 1, 2^{levels[-1]:.3f} for d = 10, "
       f"2^{at_delta:.3f} for d = delta = {float(dl64):.2f} of 2^64 files and 2^{wide:.3f} for d = 2^32")
 check(lg(2**513) / 2 == 256.5, "(sigma_e + q_e)^2/2^513 reaches 1 at sigma_e + q_e = 2^256.5")
+
+print("7. Format 1.4.0")
+speeds = (("max", 0, 346, "48", 758000, 44.4), ("high", 5, 86, "195", 3048000, 46.5), ("medium", 8, 79, "212", 3318000, 46.6))
+blocks4 = {}
+for name, n, ms, mbs, per_second, per_year in speeds:
+    r = Fraction(16 * 2**20 * 1000, ms)  # 16 MiB in ms milliseconds (section 13)
+    blocks4[name] = r / 64 * year
+    check(f"{float(r) / 1e6:.0f}" == mbs and abs(float(r / 64) - per_second) < 0.01 * per_second
+          and round(lg(blocks4[name]), 1) == per_year,
+          f"{name}: 16 MiB in 0.{ms:03d} s, {float(r) / 1e6:.2f} MB/s, {float(r / 64):.0f} blocks of 64 bytes a second, "
+          f"2^{lg(blocks4[name]):.3f} in a year")
+med = blocks4["medium"]
+check(round(256 - lg(med / 256), 1) == 217.4 and round(256 - lg(med), 1) == 209.4 and round(512 - lg(2 * med), 1) == 464.4,
+      f"medium, the blocks of a year: sigma_s t/2^256 reaches 1 at t = 2^{256 - lg(med / 256):.2f} in segments of 256 "
+      f"blocks and at 2^{256 - lg(med):.2f} for files of one block; 2q t/2^512 for files of one block at 2^{512 - lg(2 * med):.2f}")
+check(round(lg(blocks4["max"]) + math.log2(sd), 1) == -84.9,
+      f"max: 2^-129.3 per block for the blocks of a year, 2^{lg(blocks4['max']) + math.log2(sd):.2f}")
+check(round(lg(6 * 2**256), 1) == 258.6 and lg(Fraction(2**256 * 2**256)) == 512 and 3 * 256 == 768 and 2 * 512 == 1024
+      and lg(Fraction(2**768, 2**1024)) == -256 and lg(Fraction(2**768, 2**512)) == 256 and 768 // 2 == 384,
+      "two blocks of a segment: 768 bits of key on 1024 bits, about 2^256 triples fit one block and 2^-256 a wrong one "
+      f"both; pi at every key of three streams at two blocks, 6 2^256 = 2^{lg(6 * 2**256):.3f} calls; 2^512 pairs (B, C) "
+      "against a table of 2^256 keys A; 2^256 quantum iterations over the pairs, 2^384 over the triples")
+t = 2**256
+check(lg(Fraction(t * t, 2**768)) == lg(Fraction(t, 2**512)) == -256,
+      "at a work of 2^256 the two counts meet: t^2/2^768 = t/2^512 = 2^-256; t/2^512 reaches 1 at 2^512")
+check(27 - 8 == 19 and 27 - 5 == 22 and 27 - 16 == 11 and 2 ** (8 - 1) == 128 and 2**16 * 64 == 4 * 2**20
+      and 2**5 * 64 == 2 * 1024 and 2**8 * 64 == 16 * 1024,
+      "a key makes 2^8, 2^5 or up to 2^16 blocks: 2^19, 2^22 and 2^11 times fewer than 2^27; 2^(n-1) = 128 pairs of "
+      "counters that differ in one bit b < n at n = 8; segments of 16 KiB, 2 KiB and up to 4 MiB")
+lengths = (len("GroovyChaCha 1.4.0 tweak") + 1 + 32 + 36, len("GroovyChaCha 1.4.0 mac") + 32,
+           len("GroovyChaCha 1.4.0 segment AB") + 32 + 8, len("GroovyChaCha 1.4.0 segment C") + 32 + 8)
+check(lengths == (93, 54, 69, 68) and max(lengths) <= 128 - 17 and 4 + 4 + 1 + 32 + 36 == 77 and 77 + 64 + 64 == 205
+      and -(-(77 + 64 + 17) // 128) == 2,
+      "the messages of 93, 54, 69 and 68 bytes fit one block of 128 with its padding; a header of 77 bytes, the "
+      "smallest file 205 bytes, its header and block two blocks of SHA-512 for a guess")
+
+
+def compressions140(blocks, n):
+    segments = -(-blocks // 2**n)
+    return 13 + 2 * segments + 2 * -(-segments // 2) + -(-(94 + 64 * blocks) // 128)
+
+
+counts = [compressions140(1, 8), compressions140(3, 8), compressions140(300, 8), compressions140(300, 5),
+          compressions140(300, 0)]
+check(counts == [19, 20, 170, 194, 1064] and 19150 // 64 + 1 == 300 and 77 + 64 * 300 + 64 == 19341
+      and all(compressions140(b, 0) == 13 + 2 * b + 2 * -(-b // 2) + -(-(94 + 64 * b) // 128) for b in range(1, 50)),
+      "SHA-512 compressions of a file of format 1.4.0: 19 for one block, 20 for three blocks at n = 8, and for the 300 "
+      "blocks of segments.txt (19150 bytes, files of 19341) 170 at n = 8, 194 at n = 5 and 1064 at n = 0")
+mib = 2**20 // 64 + 1
+big = [compressions140(mib, n) for n in (8, 5, 0)]
+check(mib == 16385 and big == [8403, 9747, 57363] and [-(-mib // 2**n) for n in (8, 5, 0)] == [65, 513, 16385]
+      and 77 + 64 * mib + 64 == 1048781 and [round(0.5 + 3 / 2**n, 2) for n in (8, 5, 0)] == [0.51, 0.59, 3.5]
+      and round(3 / 2**5, 3) == 0.094,
+      "1 MiB of message: 16385 blocks in 65, 513 and 16385 segments, a file of 1048781 bytes, and "
+      f"{big[0]}, {big[1]} and {big[2]} compressions at n = 8, 5 and 0; per block 0.5 + 3/2^n: 0.51, 0.59, 3.5")
+check(round(3 / 2**8, 3) == 0.012 and round(346 / 79, 1) == 4.4,
+      f"keys of a segment: 3/2^8 = {3 / 2**8:.4f} compressions for a block at medium; 0.346 s / 0.079 s = "
+      f"{346 / 79:.2f}")
+portable = {"medium": 140, "high": 146, "max": 408}
+rates = {name: 16 * 2**20 / ms / 1000 for name, ms in portable.items()}
+check([f"{rates[x]:.0f}" for x in ("medium", "high", "max")] == ["120", "115", "41"] and round(140 / 79, 1) == 1.8,
+      "with the portable ChaCha20 code, 16 MiB in 0.140 s, 0.146 s and 0.408 s: "
+      + ", ".join(f"{x} {rates[x]:.2f} MB/s" for x in ("medium", "high", "max"))
+      + f"; the vector code {140 / 79:.2f} times as fast at medium")
+old = {"1.3.0": 341, "1.2.0": 317, "1.0.0": 328}
+reads = {f: 16 * 2**20 / ms / 1000 for f, ms in old.items()}
+check([f"{reads[f]:.0f}" for f in ("1.3.0", "1.2.0", "1.0.0")] == ["49", "53", "51"],
+      "decryption of 16 MiB of the older formats in 0.341 s, 0.317 s and 0.328 s: "
+      + ", ".join(f"format {f} {reads[f]:.2f} MB/s" for f in ("1.3.0", "1.2.0", "1.0.0")))
 
 sys.exit(1 if failed else 0)

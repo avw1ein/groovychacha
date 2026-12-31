@@ -2,14 +2,83 @@
 
 []{#sec:cl-lead}All notable changes to GroovyChaCha, newest first. Every release says whether the **file format**
 changed, because that decides whether files written by one release can be read by another.
-A format is named after the release that introduced it. The program reads and writes three formats,
-GroovyChaCha 1.3.0, GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0, and writes format 1.3.0 when nothing asks;
-see @sec:rd-1.
+A format is named after the release that introduced it. The program writes format GroovyChaCha 1.4.0, and
+reads it and formats GroovyChaCha 1.3.0, GroovyChaCha 1.2.0 and GroovyChaCha 1.0.0; see @sec:rd-1.
 
 Maintainers: add the entry for a release here before tagging it. The section of the tag's version is
 the text of the GitHub Release (the skill make-release, `.github/skills/make-release/SKILL.md`).
 
 ## Unreleased {#sec:cl-unreleased}
+
+**Format GroovyChaCha 1.4.0 is added**, and encryption writes it alone, at one of three levels. Formats
+1.3.0, 1.2.0 and 1.0.0 are unchanged and still read; no word writes them. Releases 1.0.0 to 1.3.0 cannot read
+files of format 1.4.0: error 13, and error 8 for an e-mail message. A file for someone else needs release
+1.4.0 or later on both sides.
+
+### Added {-}
+
+- **File format GroovyChaCha 1.4.0.** Format 1.3.0 with three keys for every *segment* of 2^n blocks of 64
+  bytes, where format 1.3.0 has three for every block. n is a byte of the header, after the KDF bytes, from 0
+  to 16, and goes into the message of the tweak key: HMAC-SHA-512 under K of `"GroovyChaCha 1.4.0 tweak"`, n,
+  the salt and the three nonces. HMAC-SHA-512 under the tweak key of `"GroovyChaCha 1.4.0 segment AB"`, the
+  salt and the number of a segment gives keys A and B of the segment, and of `"GroovyChaCha 1.4.0 segment C"`,
+  the salt and half the number key C of two segments. Each stream runs at the number of the block as its
+  counter, so within a segment it is ChaCha20 in its standard use, one key and one nonce at counters that
+  follow each other. The header has 77 bytes (`G`, `C`, 1, 0x40, the KDF bytes, n, the salt and the three
+  nonces) and the smallest file 205 bytes. Decryption takes n from the file; an n above 16 is error 13 before
+  any key is derived. A search for K takes 2^512 guesses, about 2^256 with Grover. From n = 1 on, two known
+  blocks of a segment fix its three keys, and a meet-in-the-middle finds them with about 2^512 operations and
+  a table of 2^256 keystream blocks; they open the 2^n blocks of that segment
+  ([@sec:an-3-5; @sec:an-7-8]).
+- **The levels `medium`, `high` and `max`**: n = 8, 5 and 0, so 256, 32 and one block of 64 bytes under three
+  keys; `medium` when nothing asks. At `max` every block has keys of its own, as in format 1.3.0. The word
+  `level=medium`, `level=high` or `level=max` chooses one, and without it the variable `GROOVYCHACHA_LEVEL`
+  with the name of a level; names may be in capitals. A value that names no level is error 4, and `level=`
+  twice error 9, before a phrase is asked; decryption needs no word. On one core 16 MiB encrypt at about
+  212 MB/s at `medium`, 195 MB/s at `high` and 48 MB/s at `max` (@sec:an-13).
+- **Fixtures of format 1.4.0.** `test/format-1.4.0/` holds a binary file of the text of `hello.gcha` made
+  with `sample512.key` at `medium`, three e-mail texts made with phrases (the ASCII and the non-ASCII phrase
+  with Argon2i, the ASCII phrase with Argon2id), and `segments.txt`, 300 blocks of text, encrypted at the
+  three levels and at n = 1. They are written once and never regenerated. The file at n = 1 comes from an
+  implementation of the format that shares no code with the program, and that implementation opens all
+  nine files.
+- **Tests of format 1.4.0.** Known answers of the tweak key at several n, the keys of segments, runs of
+  blocks across the ends of segments and across the wrap of the counter, and three containers, from that
+  implementation; the segment of every block for every n from 0 to 16; the round trips at every level and
+  around the segments of `high` and `medium`, the block tests, the levels on the command line, the residue
+  scan, the constant-time checks, the fuzzer, which seals in all four formats and at n from 0 to 12, and the
+  interop between the builds: fourteen cases, all of format 1.4.0, at the three levels.
+- **`test/seal_frozen.cpp`** makes the files of formats 1.3.0, 1.2.0 and 1.0.0 for the tests, the fuzzer and
+  the constant-time checks. No code of the program writes those formats.
+
+### Changed {-}
+
+- **Encryption writes format 1.4.0 alone**, with a key file of eight keys or a phrase, at `medium` when
+  nothing asks. A key file of four keys opens files of formats 1.2.0 and 1.0.0 and encrypts nothing: error
+  5, as in `ERROR#5: Faulty keyfile: four.key (format 1.4.0 needs eight keys)`.
+- **The word `format=` is unknown to the program**, error 4 as any word that it does not know, and the
+  variable `GROOVYCHACHA_FORMAT` is not read.
+- **The vector code of ChaCha20 is chosen once per run**: `chacha20_vector_available` asks the CPU at its
+  first call and keeps the answer. The older formats decrypt faster with it: on one core 16 MiB of format
+  1.3.0 in 0.341 s, of format 1.2.0 in 0.317 s and of format 1.0.0 in 0.328 s, where release 1.3.0 takes
+  0.441 s, 0.382 s and 0.398 s.
+
+### Documentation {-}
+
+- **[@Part:program; @part:scheme; @part:implementation; @part:verification] and @ch:threat-model** describe
+  format 1.4.0, its levels and the four formats that the program reads: @sec:rd-1 has the word `level=` and
+  the variable `GROOVYCHACHA_LEVEL`, @sec:rd-2-5 the cost of each level, and @sec:rd-4 the keys of a segment.
+  @Sec:vi-9 draws format 1.4.0: the container with the byte n, the messages of the keys of a segment, a
+  segment through three streams and the work at each level.
+- **The analysis** (@part:security) gives format 1.4.0 next to the others: the argument, a reduction and the
+  bound for many key files in @sec:an-3-5, the meet-in-the-middle over the three keys of a segment and its
+  quantum form in @sec:an-7-8, the data that a key gives beside the published attacks and beside
+  ChaCha20-Poly1305 in @sec:an-11-1, and the counts and the speed of every level in @sec:an-13.
+- **tools/bound_figures.py** checks the figures of [@sec:an-3-5; @sec:an-7-8; @sec:an-11-1; @sec:an-13], and
+  **tools/toy_format.py** runs the last step of @sec:an-3-5 with segments of two and of four blocks, and the
+  meet-in-the-middle over the keys of a segment, at toy sizes.
+- **The skill make-release** adds a format that the program writes alone, with the sealing of the older
+  formats in the tests, and its recipe of the fixtures names those of `test/format-1.4.0/`.
 
 ## Version 1.3.0 (2026-12-27) {#sec:cl-1-3-0}
 
