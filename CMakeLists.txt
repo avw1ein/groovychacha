@@ -110,7 +110,6 @@ set(GROOVYCHACHA_CORE_SOURCES
   src/kdf.cpp
   src/keys.cpp
   ${GROOVYCHACHA_PLATFORM_SOURCE}
-  src/sha256.cpp
   src/sha512.cpp
   src/text.cpp)
 

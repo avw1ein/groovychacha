@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Andy van Wezel
 //
-// GroovyChaCha - file encryption with ChaCha20 and a tweak per block, for Linux and Windows on x86-64 and arm64.
+// GroovyChaCha - file encryption with three ChaCha20 streams and keys per segment, for Linux, macOS and Windows on
+// x86-64 and arm64.
 //
 // Build: cmake --preset default && cmake --build --preset default
 
@@ -25,7 +26,7 @@ struct Args {
   bool requirelock = false;
   bool argon2i = false, argon2id = false;  // the phrase KDF; neither: the variables, else DEFAULT_KDF
   bool level_given = false;  // level= names the level to write; else GROOVYCHACHA_LEVEL, else DEFAULT_LEVEL
-  unsigned level = DEFAULT_LEVEL;  // n of format 1.4.0: segments of 2^n blocks
+  unsigned level = DEFAULT_LEVEL;  // n: segments of 2^n blocks
   std::string in, out, keyfile;
 };
 
@@ -41,8 +42,7 @@ void usage()
     " dm           Decryption from e-mail message.\n"
     " infile       Data to be en/decrypted.\n"
     " outfile      Result of en/decryption.\n"
-    " keyfile      Contains the keys: eight for formats 1.4.0 and 1.3.0, four for formats 1.2.0\n"
-    "              and 1.0.0.\n"
+    " keyfile      Contains the eight keys.\n"
     " phrase       Prompt for a phrase (20 to 1000 characters, 2 GiB of memory).\n"
     " level=medium, level=high, level=max\n"
     "              Optional, when encrypting: how many 512-bit blocks share their three ChaCha20\n"
@@ -55,16 +55,10 @@ void usage()
     "              Argon2id (GROOVYCHACHA_ARGON2ID=1) is about four times faster. A word goes before\n"
     "              a variable. Decryption needs no word.\n"
     " requirelock  Optional, with phrase: stop (error 15) if the 2 GiB cannot be locked in RAM.\n\n"
-    "*GroovyChaCha encrypts textfiles or executables in format 1.4.0 and decrypts formats\n"
-    " 1.4.0, 1.3.0, 1.2.0 and 1.0.0. Release 1.3.0 reads formats 1.0.0 to 1.3.0, releases\n"
-    " 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0, releases 1.0.0 to 1.1.1 format 1.0.0 only.\n"
-    " Formats 1.4.0 and 1.3.0: three ChaCha20 streams on 512-bit blocks under a 512-bit key;\n"
-    " three 256-bit keys of their own serve every segment of 2^n blocks in format 1.4.0, with\n"
-    " n from the level, and every block in format 1.3.0. Output is authenticated\n"
+    "*GroovyChaCha encrypts and decrypts textfiles or executables in format 1.4.0: three\n"
+    " ChaCha20 streams on 512-bit blocks under a 512-bit key, and three 256-bit keys of their\n"
+    " own serve every segment of 2^n blocks, with n from the level. Output is authenticated\n"
     " (HMAC-SHA-512).\n"
-    " Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit\n"
-    " tweak as its key, under a 256-bit key; in format 1.2.0 the message of every tweak also\n"
-    " holds the salt of the file. Output is authenticated (HMAC-SHA-256).\n"
     "*GroovyChaCha is free software released under the MIT License (see the LICENSE file),\n"
     " and provided as is. Andy van Wezel makes no claims and offers no warranties\n"
     " of any sort with GroovyChaCha.\n"
@@ -152,9 +146,9 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
   if (argv.size() == 1) { usage(); return 3; }
   Args args = parse_args(argv);
 
-  // What encryption writes: format 1.4.0 at a level. A word goes before a variable, and of the two KDF
-  // variables Argon2i goes first. Decryption follows the file: its magic or its tag lines for the format,
-  // its header for the level and the KDF. All of it is settled before a phrase is asked for.
+  // What encryption writes: a level and a KDF. A word goes before a variable, and of the two KDF variables
+  // Argon2i goes first. Decryption follows the header of the file for the level and the KDF. All of it is
+  // settled before a phrase is asked for.
   unsigned level = args.level;
   if (args.encrypt && !args.level_given) {
     const std::string v = level_requested();
@@ -173,8 +167,7 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
       (!args.keyfile.empty() && same_file(args.keyfile, args.out))) errorexit(6);
 
   if (!args.keyfile.empty()) {
-    keys.nkeys = readkeyfile(args.keyfile, keys.key);
-    keys.keyfile = args.keyfile;
+    readkeyfile(args.keyfile, keys.key);
     // A warning, not an error: the keys are read and the run goes on.
     if (readable_by_others(args.keyfile))
       write_message(MSG_ERR, "WARNING: other users can read the key file: " + args.keyfile + "\n");
@@ -183,14 +176,10 @@ GROOVYCHACHA_NOINLINE int run(const std::vector<std::string> &argv)
   Buf d = readfile(args.in);
   if (args.encrypt) {
     seal(d, keys, level, kdf);
-    if (!args.binary) d = high2low(d, FORMAT_140);
-  } else if (args.binary) {
-    unseal(d, keys);
+    if (!args.binary) d = high2low(d);
   } else {
-    // The tag lines of an e-mail text name a format, and the container inside must be of that format.
-    Format tagged = FORMAT_100;
-    d = low2high(d, args.in, &tagged);
-    unseal(d, keys, &tagged);
+    if (!args.binary) d = low2high(d, args.in);
+    unseal(d, keys);
   }
   writefile(args.out, d);
   return 0;

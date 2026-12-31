@@ -20,15 +20,11 @@
 #include "keys.h"
 #include "platform.h"
 #include "groovychacha_cipher.h"
-#include "sha256.h"
 #include "sha512.h"
 #include "test_os.h"
 #include "text.h"
 #include "text_reference.h"
 #include "unicode_tables.h"
-
-// The format that the tag lines of the last text that low2high read named.
-static Format armor_format;
 
 static std::string hex(const uint8_t *p, size_t n)
 {
@@ -102,15 +98,6 @@ static std::string blake2b(const std::string &m, size_t n)
   b.update((const uint8_t *)m.data(), m.size());
   b.final(o);
   return hex(o, n);
-}
-
-static std::string sha256(const std::string &m)
-{
-  Sha256 s;
-  uint8_t o[32];
-  s.update((const uint8_t *)m.data(), m.size());
-  s.final(o);
-  return hex(o, 32);
 }
 
 static std::string sha512(const std::string &m)
@@ -289,7 +276,7 @@ static bool same_canonical_form(const std::string &in)
   return f == w && (f != PHRASE_OK || got == want);
 }
 
-static void hash32(Sha256 &h, uint32_t v)
+static void hash32(Sha512 &h, uint32_t v)
 {
   const uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
   h.update(b, 4);
@@ -316,23 +303,8 @@ int main()
           "98a2b0773a3ce2e410532fa7c72f0bb61ccca0c24c362f337555cbf2998f2d3601be70d1");
   }
 
-  // SHA-256: the examples of FIPS 180-4 (one block, two blocks) and the empty message, one million
-  // times "a", and HMAC-SHA-256 with the test cases 2 and 6 of RFC 4231.
-  check("sha256 empty", sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-  check("sha256 abc", sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-  check("sha256 two blocks", sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
-        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
-  check("sha256 a million a", sha256(std::string(1000000, 'a')), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-
-  uint8_t mac256[32];
-  const std::string msg = "what do ya want for nothing?";
-  Hmac256((const uint8_t *)"Jefe", 4).mac((const uint8_t *)msg.data(), msg.size(), mac256);
-  check("hmac-sha256 rfc4231 #2", hex(mac256, 32), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-  const std::string longmsg = "Test Using Larger Than Block-Size Key - Hash Key First";
-  Hmac256(Buf(131, 0xaa).data(), 131).mac((const uint8_t *)longmsg.data(), longmsg.size(), mac256);
-  check("hmac-sha256 rfc4231 #6", hex(mac256, 32), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
-
-  // SHA-512: the same tests, with the two-block example of FIPS 180-4 for SHA-512.
+  // SHA-512: the examples of FIPS 180-4 (one block, two blocks) and the empty message, one million times "a",
+  // and HMAC-SHA-512 with the test cases 2 and 6 of RFC 4231.
   check("sha512 empty", sha512(""),
         "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
   check("sha512 abc", sha512("abc"),
@@ -343,9 +315,11 @@ int main()
         "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
 
   uint8_t mac512[64];
+  const std::string msg = "what do ya want for nothing?";
   Hmac512((const uint8_t *)"Jefe", 4).mac((const uint8_t *)msg.data(), msg.size(), mac512);
   check("hmac-sha512 rfc4231 #2", hex(mac512, 64),
         "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737");
+  const std::string longmsg = "Test Using Larger Than Block-Size Key - Hash Key First";
   Hmac512(Buf(131, 0xaa).data(), 131).mac((const uint8_t *)longmsg.data(), longmsg.size(), mac512);
   check("hmac-sha512 rfc4231 #6", hex(mac512, 64),
         "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598");
@@ -546,25 +520,24 @@ int main()
     else puts(" (what the program uses here: the build or the CPU has no vector code)");
   }
 
-  uint8_t key[NL_130][8];
-  randbytes(&key[0][0], KEY_LEN_130);
+  uint8_t key[NL][8];
+  randbytes(&key[0][0], KEY_LEN);
 
   // The container must draw a fresh salt and fresh nonces every time: equal input never yields a shared
   // cipher instance, which is what keeps every segment a single use of its three keys.
   {
     KeyInput ki;
-    ki.nkeys = NL_130;
     memcpy(ki.key, key, sizeof key);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf f1 = msg, f2 = msg;
     seal(f1, ki, DEFAULT_LEVEL, KEYFILE_KDF);
     seal(f2, ki, DEFAULT_LEVEL, KEYFILE_KDF);
-    size_t want = HDR_LEN_140 + BLOCK_LEN_130 * (msg.size() / BLOCK_LEN_130 + 1) + TAG_LEN_130;
-    if (f1.size() != want || memcmp(f1.data(), MAGIC_140, 4) != 0 || f1[7] != 0) { puts("FAIL: container format"); fails++; }
-    if (!memcmp(&f1[9], &f2[9], SALT_LEN_130)) { puts("FAIL: salt repeated"); fails++; }
-    if (diffbits(&f1[9 + SALT_LEN_130], &f2[9 + SALT_LEN_130], NONCE_LEN) < 20) { puts("FAIL: nonce repeated"); fails++; }
-    if (diffbits(&f1[HDR_LEN_140], &f2[HDR_LEN_140], BLOCK_LEN_130) < 160) { puts("FAIL: first blocks related across encryptions"); fails++; }
+    size_t want = HDR_LEN + BLOCK_LEN * (msg.size() / BLOCK_LEN + 1) + TAG_LEN;
+    if (f1.size() != want || memcmp(f1.data(), MAGIC, 4) != 0 || f1[7] != 0) { puts("FAIL: container format"); fails++; }
+    if (!memcmp(&f1[9], &f2[9], SALT_LEN)) { puts("FAIL: salt repeated"); fails++; }
+    if (diffbits(&f1[9 + SALT_LEN], &f2[9 + SALT_LEN], NONCE_LEN) < 20) { puts("FAIL: nonce repeated"); fails++; }
+    if (diffbits(&f1[HDR_LEN], &f2[HDR_LEN], BLOCK_LEN) < 160) { puts("FAIL: first blocks related across encryptions"); fails++; }
     // In-place sealing must leave no plaintext in the buffer: search the whole container for a
     // 16-byte window of the message (a random message cannot occur in ciphertext by chance).
     for (size_t i = 0; i + 16 <= f1.size(); i++)
@@ -612,31 +585,22 @@ int main()
 
   // Errors are exceptions, so the destructors on the way out wipe the keys and the data.
   {
-    Buf junk(HDR_LEN_140 + BLOCK_LEN_130 + TAG_LEN_130, 0x42);
-    memcpy(junk.data(), MAGIC_140, 4);
+    Buf junk(HDR_LEN + BLOCK_LEN + TAG_LEN, 0x42);
+    memcpy(junk.data(), MAGIC, 4);
     junk[4] = 21; junk[5] = 1; junk[6] = 4; junk[7] = 0; junk[8] = LEVEL_MEDIUM;
     KeyInput ki;
-    ki.nkeys = NL_130;
     memcpy(ki.key, key, sizeof key);
     if (exit_code([&] { unseal(junk, ki); }) != 13) { puts("FAIL: unseal of garbage does not throw ExitError 13"); fails++; }
     if (exit_code([] { errorexit(14); }) != 14) { puts("FAIL: errorexit does not throw its code"); fails++; }
   }
 
-  // The format: what its containers look like, its magic, and which format a magic names. The levels: which
-  // n each name gives, in any case, and none for anything else.
+  // The format: what its containers look like, and its magic. The levels: which n each name gives, in any case,
+  // and none for anything else.
   {
-    bool ok = BLOCK_LEN_130 == 64 && SALT_LEN_130 == 32 && STREAMS_130 == 3 && NONCE_LEN == 12 && TAG_LEN_130 == 64 && KEY_LEN_130 == 64 &&
-              NL_130 == 8 && HDR_LEN_140 == 77 && !memcmp(MAGIC_140, "GC\x01\x40", 4) && !strcmp(FORMAT_NAME_140, "GroovyChaCha 1.4.0") &&
-              LEVEL_MAX == 0 && LEVEL_HIGH == 5 && LEVEL_MEDIUM == 8 && DEFAULT_LEVEL == LEVEL_MEDIUM && N_MAX_140 == 16;
+    bool ok = BLOCK_LEN == 64 && SALT_LEN == 32 && STREAMS == 3 && NONCE_LEN == 12 && TAG_LEN == 64 && KEY_LEN == 64 &&
+              NL == 8 && HDR_LEN == 77 && !memcmp(MAGIC, "GC\x01\x40", 4) && !strcmp(FORMAT_NAME, "GroovyChaCha 1.4.0") &&
+              LEVEL_MAX == 0 && LEVEL_HIGH == 5 && LEVEL_MEDIUM == 8 && DEFAULT_LEVEL == LEVEL_MEDIUM && N_MAX == 16;
     if (!ok) { puts("FAIL: the format, its magic and its levels"); fails++; }
-    const FormatInfo &d = format_info(FORMAT_140);
-    ok = !strcmp(d.name, FORMAT_NAME_140) && !memcmp(d.magic, MAGIC_140, 4) && d.keys == NL_130 && d.salt_len == SALT_LEN_130 &&
-         d.nonces == STREAMS_130 && d.block_len == BLOCK_LEN_130 && d.hdr_len == HDR_LEN_140 && d.tag_len == TAG_LEN_130;
-    if (!ok) { puts("FAIL: the table of formats"); fails++; }
-    Format f;
-    if (!format_of_magic((const uint8_t *)MAGIC_140, &f) || f != FORMAT_140) { puts("FAIL: format_of_magic of the format"); fails++; }
-    for (const char *m : { "GC\x01\x10", "GC\x01\x21", "GC\x01\x31", "GC\x01\x41", "GC\x01\x50", "GC\x02\x00", "gc\x01\x40", "\0\0\0\0" })
-      if (format_of_magic((const uint8_t *)m, &f)) { printf("FAIL: format_of_magic takes %02x %02x %02x %02x\n", m[0] & 0xff, m[1] & 0xff, m[2] & 0xff, m[3] & 0xff); fails++; }
     const struct { const char *name; unsigned n; } levels[] = {
       { "medium", LEVEL_MEDIUM }, { "high", LEVEL_HIGH }, { "max", LEVEL_MAX }, { "MEDIUM", LEVEL_MEDIUM }, { "High", LEVEL_HIGH }, { "mAX", LEVEL_MAX } };
     for (const auto &l : levels) {
@@ -653,8 +617,7 @@ int main()
   // container cut short.
   {
     KeyInput ki;
-    ki.nkeys = NL_130;
-    randbytes(&ki.key[0][0], KEY_LEN_130);
+    randbytes(&ki.key[0][0], KEY_LEN);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
@@ -666,30 +629,29 @@ int main()
         t[at] ^= (uint8_t)flip;
         if (exit_code([&] { unseal(t, ki); }) != 13 || memcmp(&t[4], &sealed[4], sealed.size() - 4) != 0) { printf("FAIL: magic byte %d changed by %02x is not error 13\n", at, flip); fails++; }
       }
-    for (size_t n : { (size_t)0, (size_t)3, (size_t)4, (size_t)HDR_LEN_140, (size_t)(HDR_LEN_140 + TAG_LEN_130), (size_t)(HDR_LEN_140 + BLOCK_LEN_130 - 1 + TAG_LEN_130),
-                      sealed.size() - 1, sealed.size() - BLOCK_LEN_130 }) {
+    for (size_t n : { (size_t)0, (size_t)3, (size_t)4, (size_t)HDR_LEN, (size_t)(HDR_LEN + TAG_LEN), (size_t)(HDR_LEN + BLOCK_LEN - 1 + TAG_LEN),
+                      sealed.size() - 1, sealed.size() - BLOCK_LEN }) {
       t.assign(sealed.begin(), sealed.begin() + n);
       if (exit_code([&] { unseal(t, ki); }) != 13) { printf("FAIL: a container cut to %zu bytes is not error 13\n", n); fails++; }
     }
     // Bytes of the size of a container under the magic, with KDF bytes that encryption writes.
-    Buf other(HDR_LEN_140 + BLOCK_LEN_130 + TAG_LEN_130, 0x42);
-    memcpy(other.data(), MAGIC_140, 4);
+    Buf other(HDR_LEN + BLOCK_LEN + TAG_LEN, 0x42);
+    memcpy(other.data(), MAGIC, 4);
     other[4] = 21; other[5] = 1; other[6] = 4; other[7] = 0; other[8] = LEVEL_MEDIUM;
     t = other;
     if (exit_code([&] { unseal(t, ki); }) != 13 || t != other) { puts("FAIL: bytes under the magic are not error 13"); fails++; }
   }
 
-  // Known answers of format 1.4.0, from an implementation that shares no code with the program (Python's hmac
+  // Known answers, from an implementation that shares no code with the program (Python's hmac
   // and hashlib, the ChaCha20 of the cryptography package and OpenSSL's Argon2), with the key bytes 0 .. 63,
   // the salt a0 .. bf and the nonces 40 .. 4b, 50 .. 5b and 60 .. 6b of streams A, B and C. n enters the
   // tweak key, and the keys of a segment depend on n through the tweak key only.
   {
     KeyInput ki;
-    ki.nkeys = NL_130;
-    for (int i = 0; i < KEY_LEN_130; i++) ki.key[i / 8][i % 8] = (uint8_t)i;
-    uint8_t s[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
-    for (int i = 0; i < SALT_LEN_130; i++) s[i] = (uint8_t)(0xa0 + i);
-    for (int n = 0; n < STREAMS_130; n++)
+    for (int i = 0; i < KEY_LEN; i++) ki.key[i / 8][i % 8] = (uint8_t)i;
+    uint8_t s[SALT_LEN], nonces[STREAMS * NONCE_LEN];
+    for (int i = 0; i < SALT_LEN; i++) s[i] = (uint8_t)(0xa0 + i);
+    for (int n = 0; n < STREAMS; n++)
       for (int i = 0; i < NONCE_LEN; i++) nonces[NONCE_LEN * n + i] = (uint8_t)(0x40 + 0x10 * n + i);
     static const struct { unsigned n; const char *tweakkey; } tweaks[] = {
       { 0, "6bfd08e92df3b80293edfd34eaf653a79278561d62f8196757a4624c37ce000f07ebf67efbad63f30459d7836dbc3ff1"
@@ -704,37 +666,37 @@ int main()
         "b06ca348405ffb4ee3d69c6ef3a8ee36" },
     };
     for (const auto &t : tweaks) {
-      const KeyMaterial130 km = derive_keys_140(ki, s, t.n, nonces, KEYFILE_KDF);
-      check(("tweak key of 1.4.0, n = " + std::to_string(t.n)).c_str(), hex(km.tweakkey, 64), t.tweakkey);
-      check(("MAC key of 1.4.0, n = " + std::to_string(t.n)).c_str(), hex(km.mackey, 64),
+      const KeyMaterial km = derive_keys(ki, s, t.n, nonces, KEYFILE_KDF);
+      check(("tweak key, n = " + std::to_string(t.n)).c_str(), hex(km.tweakkey, 64), t.tweakkey);
+      check(("MAC key, n = " + std::to_string(t.n)).c_str(), hex(km.mackey, 64),
             "5f6fcc64da02be563f9d1542058099c2634eccc22d5ef4248b5a451252b6bb7288d15b9500508ca0e963882b251e431a"
             "1dc4afd66d5fe6de061fe9dcf08dabd9");
-      if (km.lenmask != 0xaa) { printf("FAIL: mask of the length byte of 1.4.0, n = %u\n", t.n); fails++; }
+      if (km.lenmask != 0xaa) { printf("FAIL: mask of the length byte, n = %u\n", t.n); fails++; }
     }
 
     // The keys of segments 0, 1 and 259 under the tweak key of n = 8: A and B of each, the output for key C of
     // segments 0 and 1, and that of segment 259, which is its last half.
-    const KeyMaterial130 km = derive_keys_140(ki, s, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
-    const GroovyChaChaCipher140 c(km.tweakkey, nonces, s, LEVEL_MEDIUM);
+    const KeyMaterial km = derive_keys(ki, s, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
+    const GroovyChaChaCipher c(km.tweakkey, nonces, s, LEVEL_MEDIUM);
     uint8_t t[64];
     c.keys_ab(0, t);
-    check("keys A and B of segment 0 of 1.4.0", hex(t, 64),
+    check("keys A and B of segment 0", hex(t, 64),
           "4e63168ef3cab0653dd2168c47a01c9078454fcf663f303dc59b4da8fcd8e7a5c38fd466090df62ec1f65776316eb7ce"
           "d3fdb09bb02adcb5a27ab0110bbb28d7");
     c.keys_ab(1, t);
-    check("keys A and B of segment 1 of 1.4.0", hex(t, 64),
+    check("keys A and B of segment 1", hex(t, 64),
           "2d7b431a027dc0fc919f6d7ec55cb41b29ee4580552aba9529c6daacc989b2cba312e039da78b8f346b597936ebed8d7"
           "92471fdcefa7060200409ac421466390");
     c.keys_c(0, t);
-    check("key C of segments 0 and 1 of 1.4.0", hex(t, 64),
+    check("key C of segments 0 and 1", hex(t, 64),
           "d2a8871dd62812a936053cd02994349559313aed50ab39ceb23d8cde5fb1b21e233f760d35aeac43ecbff7294e28ae05"
           "a2b7ee4c2960264cbca2377f76ca6f27");
     c.keys_ab(259, t);
-    check("keys A and B of segment 259 of 1.4.0", hex(t, 64),
+    check("keys A and B of segment 259", hex(t, 64),
           "2bb344e3c09ed5d5c4724748682677a9e618230408816082c856b39460315a97e6ef059422f97ea5e790a1f440b717cd"
           "b481ab046c332fb096347244261680eb");
     c.keys_c(129, t);
-    check("key C of segments 258 and 259 of 1.4.0", hex(t, 64),
+    check("key C of segments 258 and 259", hex(t, 64),
           "fde0f4e87bb2e2c1de4913eb59d02c692363984f99b94862ed33fb358de01d5524c8c1b965c4568de5d9153cd99e87f5"
           "6bd8fcb1623fd15bcb10254b9bb100c9");
 
@@ -822,11 +784,11 @@ int main()
         "3349957c619f28221cfd421a9bff9e3e3b11ccf37c4207a1dc9b38d9daac3ae8c7a3734a09a0f452f76bfa1f7bc2e50e" },
     };
     for (const auto &r : runs) {
-      const KeyMaterial130 k = derive_keys_140(ki, s, r.n, nonces, KEYFILE_KDF);
-      const GroovyChaChaCipher140 cr(k.tweakkey, nonces, s, r.n);
+      const KeyMaterial k = derive_keys(ki, s, r.n, nonces, KEYFILE_KDF);
+      const GroovyChaChaCipher cr(k.tweakkey, nonces, s, r.n);
       Buf run(data.begin(), data.begin() + r.len);
       cr.crypt(run.data(), run.size(), r.first);
-      const std::string what = "blocks " + std::to_string(r.first) + " to " + std::to_string(r.first + r.len / 64 - 1) + " of 1.4.0, n = " + std::to_string(r.n);
+      const std::string what = "blocks " + std::to_string(r.first) + " to " + std::to_string(r.first + r.len / 64 - 1) + ", n = " + std::to_string(r.n);
       check(("known answer of " + what).c_str(), hex(run.data(), run.size()), r.want);
       cr.crypt(run.data(), run.size(), r.first);
       if (!std::equal(run.begin(), run.end(), data.begin())) { printf("FAIL: round trip of %s\n", what.c_str()); fails++; }
@@ -850,10 +812,10 @@ int main()
         "ee6959f405a0e733c71653bf7a009794", 0x43 },
     };
     for (const auto &p : phrased) {
-      const KeyMaterial130 k = derive_keys_140(phrase, s, LEVEL_MEDIUM, nonces, p.kdf);
-      check((std::string("tweak key of a phrase with ") + p.name + " in 1.4.0").c_str(), hex(k.tweakkey, 64), p.tweakkey);
-      check((std::string("MAC key of a phrase with ") + p.name + " in 1.4.0").c_str(), hex(k.mackey, 64), p.mackey);
-      if (k.lenmask != p.lenmask) { printf("FAIL: mask of the length byte of a phrase with %s in 1.4.0\n", p.name); fails++; }
+      const KeyMaterial k = derive_keys(phrase, s, LEVEL_MEDIUM, nonces, p.kdf);
+      check((std::string("tweak key of a phrase with ") + p.name + "").c_str(), hex(k.tweakkey, 64), p.tweakkey);
+      check((std::string("MAC key of a phrase with ") + p.name + "").c_str(), hex(k.mackey, 64), p.mackey);
+      if (k.lenmask != p.lenmask) { printf("FAIL: mask of the length byte of a phrase with %s\n", p.name); fails++; }
     }
 
     // Whole containers that the other implementation sealed, with the KDF bytes of a key file and the padding
@@ -890,7 +852,7 @@ int main()
       Buf opened(strlen(k.hex) / 2), msg(k.len);
       unhex(k.hex, opened.data(), opened.size());
       for (size_t i = 0; i < msg.size(); i++) msg[i] = (uint8_t)(k.mul * i + k.add);
-      if (opened[8] != k.n || exit_code([&] { unseal(opened, ki); }) != -1 || opened != msg) { printf("FAIL: a container of 1.4.0 with n = %u from the other implementation\n", k.n); fails++; }
+      if (opened[8] != k.n || exit_code([&] { unseal(opened, ki); }) != -1 || opened != msg) { printf("FAIL: a container with n = %u from the other implementation\n", k.n); fails++; }
     }
   }
 
@@ -900,28 +862,27 @@ int main()
   // changed byte and for the other key.
   {
     KeyInput k, wrong;
-    k.nkeys = wrong.nkeys = NL_130;
-    randbytes(&k.key[0][0], KEY_LEN_130);
+    randbytes(&k.key[0][0], KEY_LEN);
     memcpy(wrong.key, k.key, sizeof wrong.key);
-    wrong.key[NL_130 - 1][7] ^= 1;
-    const size_t nonce_at = HDR_LEN_140 - NONCE_LEN * STREAMS_130, salt_at = nonce_at - SALT_LEN_130;
+    wrong.key[NL - 1][7] ^= 1;
+    const size_t nonce_at = HDR_LEN - NONCE_LEN * STREAMS, salt_at = nonce_at - SALT_LEN;
     for (size_t n : { 0, 1, 31, 32, 63, 64, 300 }) {
       Buf msg(n);
       randbytes(msg.data(), n);
       Buf f = msg, g = msg;
       seal(f, k, DEFAULT_LEVEL, KEYFILE_KDF);
       seal(g, k, DEFAULT_LEVEL, KEYFILE_KDF);
-      if (f.size() != HDR_LEN_140 + BLOCK_LEN_130 * (n / BLOCK_LEN_130 + 1) + TAG_LEN_130 || memcmp(f.data(), MAGIC_140, 4) != 0) { printf("FAIL: container of %zu bytes\n", n); fails++; }
+      if (f.size() != HDR_LEN + BLOCK_LEN * (n / BLOCK_LEN + 1) + TAG_LEN || memcmp(f.data(), MAGIC, 4) != 0) { printf("FAIL: container of %zu bytes\n", n); fails++; }
       if (f[8] != DEFAULT_LEVEL) { printf("FAIL: a container sealed at the default level holds n = %u\n", f[8]); fails++; }
-      if (!memcmp(&f[salt_at], &g[salt_at], SALT_LEN_130) || !memcmp(&f[HDR_LEN_140], &g[HDR_LEN_140], BLOCK_LEN_130)) { puts("FAIL: salt or first block repeat"); fails++; }
-      for (size_t a = 0; a < STREAMS_130; a++) {
+      if (!memcmp(&f[salt_at], &g[salt_at], SALT_LEN) || !memcmp(&f[HDR_LEN], &g[HDR_LEN], BLOCK_LEN)) { puts("FAIL: salt or first block repeat"); fails++; }
+      for (size_t a = 0; a < STREAMS; a++) {
         if (diffbits(&f[nonce_at + NONCE_LEN * a], &g[nonce_at + NONCE_LEN * a], NONCE_LEN) < 20) { printf("FAIL: nonce %zu repeated\n", a); fails++; }
-        for (size_t b = a + 1; b < STREAMS_130; b++)
+        for (size_t b = a + 1; b < STREAMS; b++)
           if (diffbits(&f[nonce_at + NONCE_LEN * a], &f[nonce_at + NONCE_LEN * b], NONCE_LEN) < 20) { printf("FAIL: nonces %zu and %zu of a container are related\n", a, b); fails++; }
       }
       Buf t = f;
       if (exit_code([&] { unseal(t, wrong); }) != 13 || t != f) { puts("FAIL: a container opens with another key"); fails++; }
-      for (size_t at : { (size_t)4, (size_t)8, nonce_at, nonce_at + NONCE_LEN, (size_t)HDR_LEN_140 - 1, (size_t)HDR_LEN_140, f.size() - TAG_LEN_130 - 1, f.size() - 1 }) {
+      for (size_t at : { (size_t)4, (size_t)8, nonce_at, nonce_at + NONCE_LEN, (size_t)HDR_LEN - 1, (size_t)HDR_LEN, f.size() - TAG_LEN - 1, f.size() - 1 }) {
         t = f;
         t[at] ^= 0x01;
         if (exit_code([&] { unseal(t, k); }) != 13) { printf("FAIL: a container with byte %zu changed is not error 13\n", at); fails++; }
@@ -949,19 +910,19 @@ int main()
     }
   }
 
-  // The cipher of format 1.4.0 with random keys. Block j has the keys of segment j >> n: for every n from 0 to
+  // The cipher with random keys. Block j has the keys of segment j >> n: for every n from 0 to
   // 16, the blocks on both sides of segment boundaries, and blocks far into a file, are the XOR of the three
   // keystream blocks that keys_ab and keys_c give for their segment. A run from any block gives the bytes of
   // the whole, wherever the calls of the vector code and the segments fall; twice is the identity; a bit of
   // the tweak key, of a nonce or of the salt changes a block.
   {
-    uint8_t tweakkey[64], nonces[STREAMS_130 * NONCE_LEN], salt[SALT_LEN_130];
+    uint8_t tweakkey[64], nonces[STREAMS * NONCE_LEN], salt[SALT_LEN];
     randbytes(tweakkey, sizeof tweakkey);
     randbytes(nonces, sizeof nonces);
     randbytes(salt, sizeof salt);
     uint64_t state = 0x140;
-    for (unsigned n = 0; n <= N_MAX_140; n++) {
-      const GroovyChaChaCipher140 c(tweakkey, nonces, salt, n);
+    for (unsigned n = 0; n <= N_MAX; n++) {
+      const GroovyChaChaCipher c(tweakkey, nonces, salt, n);
       std::vector<uint64_t> blocks = { 0, 1, 2, 3, 7, 8, 9, (1ull << 32) - 1, 1ull << 32, test_random(state) >> 8 };
       for (uint64_t k : { 1ull, 2ull, 3ull, 1000ull })
         for (int d : { -1, 0 }) blocks.push_back((k << n) + d);
@@ -975,21 +936,21 @@ int main()
         chacha20_blocks(u + 32 * (s & 1), (uint32_t)j, nonces + 2 * NONCE_LEN, ks[2], 1);
         for (int i = 0; i < 64; i++) want[i] = (uint8_t)(ks[0][i] ^ ks[1][i] ^ ks[2][i]);
         c.crypt(got, 64, j);
-        if (memcmp(got, want, 64) != 0) { printf("FAIL: block %llu of 1.4.0, n = %u, has not the keys of segment %llu\n", (unsigned long long)j, n, (unsigned long long)s); fails++; }
+        if (memcmp(got, want, 64) != 0) { printf("FAIL: block %llu, n = %u, has not the keys of segment %llu\n", (unsigned long long)j, n, (unsigned long long)s); fails++; }
       }
     }
-    auto enc = [](const GroovyChaChaCipher140 &with, Buf x) { with.crypt(x.data(), x.size()); return x; };
+    auto enc = [](const GroovyChaChaCipher &with, Buf x) { with.crypt(x.data(), x.size()); return x; };
     Buf part(64 * 70);
     randbytes(part.data(), part.size());
     for (unsigned n : { 0u, 1u, 2u, 3u, 5u, 8u, 16u }) {
-      const GroovyChaChaCipher140 c(tweakkey, nonces, salt, n);
+      const GroovyChaChaCipher c(tweakkey, nonces, salt, n);
       const Buf whole = enc(c, part);
-      if (enc(c, whole) != part) { printf("FAIL: crypt round trip of 1.4.0, n = %u\n", n); fails++; }
+      if (enc(c, whole) != part) { printf("FAIL: crypt round trip, n = %u\n", n); fails++; }
       for (size_t split : { 1, 2, 3, 5, 7, 8, 9, 13, 31, 32, 33, 64 }) {
         Buf x = part;
         c.crypt(x.data(), 64 * split);
         c.crypt(x.data() + 64 * split, x.size() - 64 * split, split);
-        if (x != whole) { printf("FAIL: a run of 1.4.0, n = %u, from block %zu differs from the whole\n", n, split); fails++; }
+        if (x != whole) { printf("FAIL: a run, n = %u, from block %zu differs from the whole\n", n, split); fails++; }
       }
     }
     // Equal blocks in one segment and in two give unrelated ciphertext; n changes every block but none of
@@ -999,32 +960,32 @@ int main()
     randbytes(one.data(), 64);
     Buf same;
     for (int i = 0; i < 40; i++) same.insert(same.end(), one.begin(), one.end());
-    const GroovyChaChaCipher140 c5(tweakkey, nonces, salt, LEVEL_HIGH);
+    const GroovyChaChaCipher c5(tweakkey, nonces, salt, LEVEL_HIGH);
     const Buf sealed = enc(c5, same);
     for (size_t b : { 1, 31, 32, 39 })
-      if (diffbits(&sealed[0], &sealed[64 * b], 64) < 160) { printf("FAIL: equal blocks 0 and %zu give related ciphertext in 1.4.0\n", b); fails++; }
+      if (diffbits(&sealed[0], &sealed[64 * b], 64) < 160) { printf("FAIL: equal blocks 0 and %zu give related ciphertext\n", b); fails++; }
     const Buf base = enc(c5, one);
     for (int bit : { 0, 255, 256, 511 }) {
       uint8_t alt[64];
       memcpy(alt, tweakkey, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher140(alt, nonces, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: tweak key bit %d has no effect in 1.4.0\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(alt, nonces, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: tweak key bit %d has no effect\n", bit); fails++; }
     }
-    for (int bit = 0; bit < STREAMS_130 * NONCE_LEN * 8; bit += 13) {
-      uint8_t alt[STREAMS_130 * NONCE_LEN];
+    for (int bit = 0; bit < STREAMS * NONCE_LEN * 8; bit += 13) {
+      uint8_t alt[STREAMS * NONCE_LEN];
       memcpy(alt, nonces, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher140(tweakkey, alt, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: bit %d of the nonces has no effect in 1.4.0\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, alt, salt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: bit %d of the nonces has no effect\n", bit); fails++; }
     }
     for (int bit : { 0, 127, 128, 255 }) {
-      uint8_t alt[SALT_LEN_130];
+      uint8_t alt[SALT_LEN];
       memcpy(alt, salt, sizeof alt);
       alt[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      if (diffbits(base.data(), enc(GroovyChaChaCipher140(tweakkey, nonces, alt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: salt bit %d has no effect on a block of 1.4.0\n", bit); fails++; }
+      if (diffbits(base.data(), enc(GroovyChaChaCipher(tweakkey, nonces, alt, LEVEL_HIGH), one).data(), 64) < 160) { printf("FAIL: salt bit %d has no effect on a block\n", bit); fails++; }
     }
     {
       Buf many(64 * 1000, 0x33);
-      if (enc(c5, enc(c5, many)) != many) { puts("FAIL: crypt round trip of 1000 blocks of 1.4.0"); fails++; }
+      if (enc(c5, enc(c5, many)) != many) { puts("FAIL: crypt round trip of 1000 blocks"); fails++; }
     }
 
     // The keys differ per segment in every byte of the segment number, and those of key C per pair in every
@@ -1037,22 +998,22 @@ int main()
       for (int byte = 0; byte < 8; byte++) {
         c5.keys_ab((uint64_t)1 << (8 * byte), t1);
         c5.keys_c((uint64_t)1 << (8 * byte), u1);
-        if (diffbits(t0, t1, 64) < 160 || diffbits(u0, u1, 64) < 160) { printf("FAIL: keys of 1.4.0 related (number byte %d)\n", byte); fails++; }
+        if (diffbits(t0, t1, 64) < 160 || diffbits(u0, u1, 64) < 160) { printf("FAIL: keys related (number byte %d)\n", byte); fails++; }
       }
     }
 
     // What the destructor leaves does not depend on the keys.
-    alignas(GroovyChaChaCipher140) static uint8_t room[2][sizeof(GroovyChaChaCipher140)];
-    uint8_t tweakkey2[64], nonces2[STREAMS_130 * NONCE_LEN], salt2[SALT_LEN_130];
+    alignas(GroovyChaChaCipher) static uint8_t room[2][sizeof(GroovyChaChaCipher)];
+    uint8_t tweakkey2[64], nonces2[STREAMS * NONCE_LEN], salt2[SALT_LEN];
     randbytes(tweakkey2, sizeof tweakkey2);
     randbytes(nonces2, sizeof nonces2);
     randbytes(salt2, sizeof salt2);
-    GroovyChaChaCipher140 *r[2] = { new (room[0]) GroovyChaChaCipher140(tweakkey, nonces, salt, LEVEL_HIGH),
-                                    new (room[1]) GroovyChaChaCipher140(tweakkey2, nonces2, salt2, LEVEL_HIGH) };
+    GroovyChaChaCipher *r[2] = { new (room[0]) GroovyChaChaCipher(tweakkey, nonces, salt, LEVEL_HIGH),
+                                    new (room[1]) GroovyChaChaCipher(tweakkey2, nonces2, salt2, LEVEL_HIGH) };
     const bool differ = memcmp(room[0], room[1], sizeof room[0]) != 0;
-    r[0]->~GroovyChaChaCipher140();
-    r[1]->~GroovyChaChaCipher140();
-    if (!differ || memcmp(room[0], room[1], sizeof room[0]) != 0) { puts("FAIL: keys are left behind by the destructor of the cipher of 1.4.0"); fails++; }
+    r[0]->~GroovyChaChaCipher();
+    r[1]->~GroovyChaChaCipher();
+    if (!differ || memcmp(room[0], room[1], sizeof room[0]) != 0) { puts("FAIL: keys are left behind by the destructor of the cipher"); fails++; }
   }
 
   // pad64 fills up to the next block and always adds a byte; unpad64 takes it off again, whatever the two
@@ -1070,96 +1031,71 @@ int main()
     }
   }
 
-  // The keys of format 1.4.0, with random keys: a bit of the key or of the salt changes every key; n and a bit of
+  // The keys, with random keys: a bit of the key or of the salt changes every key; n and a bit of
   // a nonce change the tweak key and leave the MAC key and the mask as they were; the mask changes with the salt;
   // the tweak key and the MAC key are unrelated; and the destructor leaves none of them.
   {
     KeyInput ki;
-    ki.nkeys = NL_130;
-    randbytes(&ki.key[0][0], KEY_LEN_130);
-    uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+    randbytes(&ki.key[0][0], KEY_LEN);
+    uint8_t salt[SALT_LEN], nonces[STREAMS * NONCE_LEN];
     randbytes(salt, sizeof salt);
     randbytes(nonces, sizeof nonces);
-    const KeyMaterial130 base = derive_keys_140(ki, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
-    for (unsigned n = 0; n <= N_MAX_140; n++) {
+    const KeyMaterial base = derive_keys(ki, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
+    for (unsigned n = 0; n <= N_MAX; n++) {
       if (n == LEVEL_MEDIUM) continue;
-      const KeyMaterial130 o = derive_keys_140(ki, salt, n, nonces, KEYFILE_KDF);
-      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160) { printf("FAIL: n = %u leaves the tweak key of 1.4.0 as it was\n", n); fails++; }
-      if (memcmp(o.mackey, base.mackey, 64) != 0 || o.lenmask != base.lenmask) { printf("FAIL: n = %u changes the MAC key or the mask of 1.4.0\n", n); fails++; }
+      const KeyMaterial o = derive_keys(ki, salt, n, nonces, KEYFILE_KDF);
+      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160) { printf("FAIL: n = %u leaves the tweak key as it was\n", n); fails++; }
+      if (memcmp(o.mackey, base.mackey, 64) != 0 || o.lenmask != base.lenmask) { printf("FAIL: n = %u changes the MAC key or the mask\n", n); fails++; }
     }
-    for (int bit = 0; bit < KEY_LEN_130 * 8; bit += 11) {
+    for (int bit = 0; bit < KEY_LEN * 8; bit += 11) {
       KeyInput alt;
-      alt.nkeys = NL_130;
       memcpy(alt.key, ki.key, sizeof alt.key);
       alt.key[bit / 64][bit / 8 % 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      const KeyMaterial130 o = derive_keys_140(alt, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
-      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160 || diffbits(o.mackey, base.mackey, 64) < 160) { printf("FAIL: key bit %d leaves a key of 1.4.0 as it was\n", bit); fails++; }
+      const KeyMaterial o = derive_keys(alt, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
+      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160 || diffbits(o.mackey, base.mackey, 64) < 160) { printf("FAIL: key bit %d leaves a key as it was\n", bit); fails++; }
     }
-    for (int bit = 0; bit < SALT_LEN_130 * 8; bit += 17) {
-      uint8_t s2[SALT_LEN_130];
+    for (int bit = 0; bit < SALT_LEN * 8; bit += 17) {
+      uint8_t s2[SALT_LEN];
       memcpy(s2, salt, sizeof s2);
       s2[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      const KeyMaterial130 o = derive_keys_140(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
-      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160 || diffbits(o.mackey, base.mackey, 64) < 160) { printf("FAIL: salt bit %d leaves a key of 1.4.0 as it was\n", bit); fails++; }
+      const KeyMaterial o = derive_keys(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF);
+      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160 || diffbits(o.mackey, base.mackey, 64) < 160) { printf("FAIL: salt bit %d leaves a key as it was\n", bit); fails++; }
     }
-    for (int bit = 0; bit < STREAMS_130 * NONCE_LEN * 8; bit += 7) {
-      uint8_t n2[STREAMS_130 * NONCE_LEN];
+    for (int bit = 0; bit < STREAMS * NONCE_LEN * 8; bit += 7) {
+      uint8_t n2[STREAMS * NONCE_LEN];
       memcpy(n2, nonces, sizeof n2);
       n2[bit / 8] ^= (uint8_t)(0x80 >> (bit % 8));
-      const KeyMaterial130 o = derive_keys_140(ki, salt, LEVEL_MEDIUM, n2, KEYFILE_KDF);
-      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160) { printf("FAIL: nonce bit %d leaves the tweak key of 1.4.0 as it was\n", bit); fails++; }
-      if (memcmp(o.mackey, base.mackey, 64) != 0 || o.lenmask != base.lenmask) { printf("FAIL: nonce bit %d changes the MAC key or the mask of 1.4.0\n", bit); fails++; }
+      const KeyMaterial o = derive_keys(ki, salt, LEVEL_MEDIUM, n2, KEYFILE_KDF);
+      if (diffbits(o.tweakkey, base.tweakkey, 64) < 160) { printf("FAIL: nonce bit %d leaves the tweak key as it was\n", bit); fails++; }
+      if (memcmp(o.mackey, base.mackey, 64) != 0 || o.lenmask != base.lenmask) { printf("FAIL: nonce bit %d changes the MAC key or the mask\n", bit); fails++; }
     }
     // The mask is one byte: of 16 salts, at least two give different masks (all equal by chance: 2^-120).
     bool mask_moves = false;
     for (int i = 0; i < 16 && !mask_moves; i++) {
-      uint8_t s2[SALT_LEN_130];
+      uint8_t s2[SALT_LEN];
       randbytes(s2, sizeof s2);
-      mask_moves = derive_keys_140(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF).lenmask != base.lenmask;
+      mask_moves = derive_keys(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF).lenmask != base.lenmask;
     }
-    if (!mask_moves) { puts("FAIL: the mask of 1.4.0 does not change with the salt"); fails++; }
-    if (diffbits(base.tweakkey, base.mackey, 64) < 160) { puts("FAIL: the tweak key and the MAC key of 1.4.0 are related"); fails++; }
+    if (!mask_moves) { puts("FAIL: the mask does not change with the salt"); fails++; }
+    if (diffbits(base.tweakkey, base.mackey, 64) < 160) { puts("FAIL: the tweak key and the MAC key are related"); fails++; }
 
     // What the destructor leaves does not depend on the keys.
-    alignas(KeyMaterial130) static uint8_t room[2][sizeof(KeyMaterial130)];
-    uint8_t s2[SALT_LEN_130];
+    alignas(KeyMaterial) static uint8_t room[2][sizeof(KeyMaterial)];
+    uint8_t s2[SALT_LEN];
     randbytes(s2, sizeof s2);
-    KeyMaterial130 *r[2] = { new (room[0]) KeyMaterial130(derive_keys_140(ki, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF)),
-                             new (room[1]) KeyMaterial130(derive_keys_140(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF)) };
+    KeyMaterial *r[2] = { new (room[0]) KeyMaterial(derive_keys(ki, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF)),
+                             new (room[1]) KeyMaterial(derive_keys(ki, s2, LEVEL_MEDIUM, nonces, KEYFILE_KDF)) };
     const bool differ = memcmp(room[0], room[1], sizeof room[0]) != 0;
-    r[0]->~KeyMaterial130();
-    r[1]->~KeyMaterial130();
+    r[0]->~KeyMaterial();
+    r[1]->~KeyMaterial();
     if (!differ || memcmp(room[0], room[1], sizeof room[0]) != 0) { puts("FAIL: keys are left behind by the destructor of the key material"); fails++; }
-  }
-
-  // A key file of four keys does not fit: error 5 with nothing sealed or opened, and the message names the key
-  // file and what the format needs.
-  {
-    KeyInput four, eight;
-    randbytes(&four.key[0][0], KEY_LEN);
-    eight.nkeys = NL_130;
-    randbytes(&eight.key[0][0], KEY_LEN_130);
-    four.keyfile = "four.key";
-    uint8_t salt[SALT_LEN_130] = { 1 }, nonces[STREAMS_130 * NONCE_LEN] = { 2 };
-    if (exit_code([&] { derive_keys_140(four, salt, LEVEL_MEDIUM, nonces, KEYFILE_KDF); }) != 5 || errarg != "four.key (format 1.4.0 needs eight keys)") { puts("FAIL: four keys"); fails++; }
-    Buf msg(100);
-    randbytes(msg.data(), msg.size());
-    Buf t = msg;
-    if (exit_code([&] { seal(t, four, DEFAULT_LEVEL, KEYFILE_KDF); }) != 5 || t != msg) { puts("FAIL: seal with a key file of four keys"); fails++; }
-    Buf sealed = msg;
-    seal(sealed, eight, DEFAULT_LEVEL, KEYFILE_KDF);
-    t = sealed;
-    if (exit_code([&] { unseal(t, four); }) != 5 || t != sealed) { puts("FAIL: unseal with a key file of four keys"); fails++; }
-    unseal(sealed, eight);
-    if (sealed != msg) { puts("FAIL: seal and unseal with a key file of eight keys"); fails++; }
   }
 
   // A container whose KDF bytes are out of range is error 13, and sealing in place leaves no 16 bytes of
   // the message anywhere in the container.
   {
     KeyInput ki;
-    ki.nkeys = NL_130;
-    randbytes(&ki.key[0][0], KEY_LEN_130);
+    randbytes(&ki.key[0][0], KEY_LEN);
     Buf msg(300);
     randbytes(msg.data(), msg.size());
     Buf sealed = msg;
@@ -1177,38 +1113,35 @@ int main()
     if (sealed != msg) { puts("FAIL: seal and unseal after the refusals"); fails++; }
   }
 
-  // n in the header of format 1.4.0: every n from 0 to 16 seals and opens, with the n in its header; a header
-  // whose n was changed is error 13 (the tag); and an n from 17 to 255 is error 13 before any key is derived,
-  // so also with a key file of four keys, which would be error 5, and with nothing decrypted. seal takes no n
+  // n in the header: every n from 0 to 16 seals and opens, with the n in its header; a header whose n was
+  // changed is error 13 (the tag); and an n from 17 to 255 is error 13 with nothing decrypted. seal takes no n
   // above 16 either: error 13, with the data as it was.
   {
-    KeyInput ki, four;
-    ki.nkeys = NL_130;
-    randbytes(&ki.key[0][0], KEY_LEN_130);
-    randbytes(&four.key[0][0], KEY_LEN);
+    KeyInput ki;
+    randbytes(&ki.key[0][0], KEY_LEN);
     Buf msg(64 * 70 + 5);
     randbytes(msg.data(), msg.size());
-    for (unsigned n = 0; n <= N_MAX_140; n++) {
+    for (unsigned n = 0; n <= N_MAX; n++) {
       Buf f = msg;
       seal(f, ki, n, KEYFILE_KDF);
-      if (f[8] != n) { printf("FAIL: a container of 1.4.0 sealed with n = %u holds %u\n", n, f[8]); fails++; }
+      if (f[8] != n) { printf("FAIL: a container sealed with n = %u holds %u\n", n, f[8]); fails++; }
       for (unsigned other : { n ^ 1u, (n + 8) % 17 }) {
         Buf t = f;
         t[8] = (uint8_t)other;
-        if (exit_code([&] { unseal(t, ki); }) != 13 || memcmp(&t[9], &f[9], f.size() - 9) != 0) { printf("FAIL: a container of 1.4.0 with n %u changed to %u is not error 13\n", n, other); fails++; }
+        if (exit_code([&] { unseal(t, ki); }) != 13 || memcmp(&t[9], &f[9], f.size() - 9) != 0) { printf("FAIL: a container with n %u changed to %u is not error 13\n", n, other); fails++; }
       }
       unseal(f, ki);
-      if (f != msg) { printf("FAIL: seal and unseal of 1.4.0 with n = %u\n", n); fails++; }
+      if (f != msg) { printf("FAIL: seal and unseal with n = %u\n", n); fails++; }
     }
     Buf f = msg;
     seal(f, ki, DEFAULT_LEVEL, KEYFILE_KDF);
-    for (unsigned bad = N_MAX_140 + 1; bad < 256; bad++) {
+    for (unsigned bad = N_MAX + 1; bad < 256; bad++) {
       Buf t = f;
       t[8] = (uint8_t)bad;
-      Buf u = t;
-      if (exit_code([&] { unseal(t, ki); }) != 13 || t != u || exit_code([&] { unseal(u, four); }) != 13 || u != t) { printf("FAIL: a container of 1.4.0 with n = %u is not error 13 before the keys\n", bad); fails++; }
+      const Buf u = t;
+      if (exit_code([&] { unseal(t, ki); }) != 13 || t != u) { printf("FAIL: a container with n = %u is not error 13\n", bad); fails++; }
     }
-    for (unsigned bad : { N_MAX_140 + 1u, 255u, 256u, 0xFFFFFFFFu }) {
+    for (unsigned bad : { N_MAX + 1u, 255u, 256u, 0xFFFFFFFFu }) {
       Buf t = msg;
       if (exit_code([&] { seal(t, ki, bad, KEYFILE_KDF); }) != 13 || t != msg) { printf("FAIL: seal takes n = %u\n", bad); fails++; }
     }
@@ -1228,61 +1161,68 @@ int main()
     if (!ok) { puts("FAIL: ct_equal"); fails++; }
   }
 
-  // The key file parser: comments, blank lines, tabs and a missing final newline are fine;
-  // anything else that is not four or eight 16-digit hexadecimal keys is error 5.
+  // The key file parser: comments, blank lines, tabs, words after a key and a missing final newline are fine;
+  // anything else that is not eight 16-digit hexadecimal keys is error 5, whose message names the file and what
+  // it needs.
   {
-    const char *good = "; comment\n\n  0001020304050607 trailing words\n\t08090A0B0C0D0E0F\n"
-                       "1011121314151617\n; no newline after the last key\n1819202122232425";
+    std::string good = "; comment\n\n";
+    for (int i = 0; i < NL; i++) {
+      char line[17];
+      for (int b = 0; b < 8; b++) snprintf(line + 2 * b, 3, "%02X", 8 * i + b);
+      good += std::string(i == 1 ? "\t" : i == 2 ? "  " : "") + line + (i == 0 ? " trailing words" : "") +
+              (i == 4 ? "\n; a comment between keys\n\n" : i == NL - 1 ? "" : "\n");
+    }
     std::string f = write_temp(good);
-    uint8_t k[NL_130][8];
-    if (readkeyfile(f, k) != NL || k[0][0] != 0x00 || k[0][7] != 0x07 || k[1][0] != 0x08 || k[1][7] != 0x0F || k[3][0] != 0x18 || k[3][7] != 0x25)
-      { puts("FAIL: key file parsed wrongly"); fails++; }
+    uint8_t k[NL][8];
+    memset(k, 0xAA, sizeof k);
+    bool ok = exit_code([&] { readkeyfile(f, k); }) == -1;
+    for (int i = 0; ok && i < NL; i++)
+      for (int b = 0; b < 8; b++) ok = ok && k[i][b] == 8 * i + b;
+    if (!ok) { puts("FAIL: key file parsed wrongly"); fails++; }
     remove_file(f);
 
-    // Eight keys: a fifth line that is a key makes the file one of eight, which must all be there. Text that
-    // is no key after the fourth key ends the file there, as in sample.key, and what follows the eighth key is
-    // not read. line_of(i) is the line of a key whose eight bytes are i, from 1 to 9; the rows after the last key
-    // read are zero.
+    // What follows the eighth key is not read; fewer keys, or a line that is no key before the eighth, is error
+    // 5. line_of(i) is the line of a key whose eight bytes are i, from 1 to 9.
     auto line_of = [](int i) { std::string s; for (int b = 0; b < 8; b++) { s += '0'; s += (char)('0' + i); } return s + "\n"; };
     std::string four, eight;
     for (int i = 1; i <= 4; i++) four += line_of(i);
     eight = four;
     for (int i = 5; i <= 8; i++) eight += (i == 6 ? "; the sixth key\n\n" : "") + line_of(i);
-    const struct { std::string text; int want; } counts[] = {  // want: the keys read, or 0 for error 5
-      { four, NL },
-      { eight, NL_130 },
-      { eight + line_of(9) + "anything at all\n", NL_130 },
-      { four + "After GroovyChaCha has read the four keys, it doesn't matter what else is in\nthe keyfile.\n" + line_of(5), NL },
-      { four + "0505050505050505x\n", NL },                // 17 characters: no key
-      { four + "050505050505050G\n" + line_of(6), NL },    // a digit that is none: no key
-      { four + line_of(5), 0 },
-      { four + line_of(5) + line_of(6) + line_of(7), 0 },
-      { four + line_of(5) + "the sixth key\n" + line_of(7) + line_of(8), 0 },
-      { four + line_of(5) + line_of(6) + line_of(7) + "070707070707070\n", 0 },
+    const struct { std::string text; bool good; } counts[] = {
+      { eight, true },
+      { eight + line_of(9) + "anything at all\n", true },
+      { four, false },
+      { four + "Text after four keys is no key.\n" + line_of(5) + line_of(6) + line_of(7) + line_of(8), false },
+      { four + "0505050505050505x\n" + line_of(6) + line_of(7) + line_of(8) + line_of(9), false },  // 17 characters
+      { four + "050505050505050G\n" + line_of(6) + line_of(7) + line_of(8) + line_of(9), false },   // a digit that is none
+      { four + line_of(5), false },
+      { four + line_of(5) + line_of(6) + line_of(7), false },
+      { four + line_of(5) + "the sixth key\n" + line_of(7) + line_of(8), false },
+      { four + line_of(5) + line_of(6) + line_of(7) + "070707070707070\n", false },
     };
     for (size_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
       f = write_temp(counts[i].text);
-      uint8_t kk[NL_130][8];
+      uint8_t kk[NL][8];
       memset(kk, 0xAA, sizeof kk);
-      int got = -1;
-      const int rc = exit_code([&] { got = readkeyfile(f, kk); });
+      errarg.clear();
+      const int rc = exit_code([&] { readkeyfile(f, kk); });
       remove_file(f);
-      bool ok = counts[i].want == 0 ? rc == 5 : rc == -1 && got == counts[i].want;
-      for (int n = 0; ok && rc == -1 && n < NL_130; n++)
-        for (int b = 0; b < 8; b++) ok = ok && kk[n][b] == (n < got ? n + 1 : 0);
-      if (!ok) { printf("FAIL: key file %zu of the counts gives %d keys, exit code %d\n", i, got, rc); fails++; }
+      ok = counts[i].good ? rc == -1 : rc == 5 && errarg == f + " (eight keys of 16 hexadecimal digits needed)";
+      for (int n = 0; ok && rc == -1 && n < NL; n++)
+        for (int b = 0; b < 8; b++) ok = ok && kk[n][b] == n + 1;
+      if (!ok) { printf("FAIL: key file %zu of the counts, exit code %d\n", i, rc); fails++; }
     }
     const struct { const char *first; int more; } bad[] = {
-      { "0001020304050607\n", 2 },  // three keys
-      { "000102030405060\n", 3 },   // 15 digits
-      { "000102030405060G\n", 3 },  // not hexadecimal
-      { "00010203040506070\n", 3 }  // 17 digits
+      { "0001020304050607\n", 6 },  // seven keys
+      { "000102030405060\n", 7 },   // 15 digits
+      { "000102030405060G\n", 7 },  // not hexadecimal
+      { "00010203040506070\n", 7 }  // 17 digits
     };
     for (const auto &c : bad) {
       std::string text = c.first;
       for (int i = 0; i < c.more; i++) text += "0001020304050607\n";
       f = write_temp(text);
-      uint8_t kk[NL_130][8];
+      uint8_t kk[NL][8];
       if (exit_code([&] { readkeyfile(f, kk); }) != 5) { puts("FAIL: faulty key file accepted"); fails++; }
       remove_file(f);
     }
@@ -1295,13 +1235,13 @@ int main()
       text += std::string(14, '0') + "\n";
       for (int i = 1; i < NL; i++) text += "0001020304050607\n";
       f = write_temp(text);
-      uint8_t kk[NL_130][8] = {};
+      uint8_t kk[NL][8] = {};
       int rc = exit_code([&] { readkeyfile(f, kk); });
       remove_file(f);
       int want = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
       if (want < 0 ? rc != 5 : (rc != -1 || kk[0][0] != want)) { printf("FAIL: key file digit 0x%02X\n", c); fails++; }
     }
-    uint8_t kk[NL_130][8];
+    uint8_t kk[NL][8];
     if (exit_code([&] { readkeyfile("/nonexistent/groovychacha.key", kk); }) != 1) { puts("FAIL: missing key file is not error 1"); fails++; }
   }
 
@@ -1328,46 +1268,46 @@ int main()
 
   // One key file, as the editors and shells of other systems write it, must give the same keys.
   {
-    const std::string lf = "; a comment\n0001020304050607 first key\n\n\t08090A0B0C0D0E0F\n1011121314151617\n1819202122232425\n";
+    const std::string lf = "; a comment\n0001020304050607 first key\n\n\t08090A0B0C0D0E0F\n1011121314151617\n1819202122232425\n"
+                           "2021222324252627\n28292A2B2C2D2E2F\n3031323334353637\n38393A3B3C3D3E3F\n";
     const std::string crlf = replace_all(lf, "\n", "\r\n"), cr = replace_all(lf, "\n", "\r");
     const std::string variants[] = { lf, crlf, cr, "\xEF\xBB\xBF" + lf, "\xEF\xBB\xBF" + crlf,
                                      utf16(lf, true), utf16(crlf, true), utf16(crlf, false), utf16(cr, false) };
-    uint8_t first[NL_130][8];
+    uint8_t first[NL][8];
     for (size_t i = 0; i < sizeof variants / sizeof variants[0]; i++) {
       std::string f = write_temp(variants[i]);
-      uint8_t k[NL_130][8] = {};
+      uint8_t k[NL][8] = {};
       int rc = exit_code([&] { readkeyfile(f, k); });
       remove_file(f);
       if (i == 0) memcpy(first, k, sizeof first);
-      if (rc != -1 || memcmp(first, k, sizeof k) != 0 || k[3][7] != 0x25) { printf("FAIL: key file variant %zu\n", i); fails++; }
+      if (rc != -1 || memcmp(first, k, sizeof k) != 0 || k[3][7] != 0x25 || k[7][7] != 0x3F) { printf("FAIL: key file variant %zu\n", i); fails++; }
     }
   }
 
   // E-mail text is written with LF only, the same bytes on every system, and is read back with
   // any line ending, with a byte order mark, as UTF-16 and inside a message.
   {
-    check("armor known answer", [] { Buf a = high2low(Buf{ 'S', 'i', 'l', 'l', 'y', 'D', 'E', 'S' }, FORMAT_140); return std::string(a.begin(), a.end()); }().c_str(),
-          "\n*BEGIN " FORMAT_NAME_140 " message, valid char: 12\n\nIqZgP7Z4FJDz\n\n*END " FORMAT_NAME_140 " message, CRC: -2065946841\n\n");
+    check("armor known answer", [] { Buf a = high2low(Buf{ 'S', 'i', 'l', 'l', 'y', 'D', 'E', 'S' }); return std::string(a.begin(), a.end()); }().c_str(),
+          "\n*BEGIN " FORMAT_NAME " message, valid char: 12\n\nIqZgP7Z4FJDz\n\n*END " FORMAT_NAME " message, CRC: -2065946841\n\n");
     Buf msg;
     for (int i = 0; i < 100; i++) msg.push_back((uint8_t)(i * 37 + 11));
-    const Buf arm = high2low(msg, FORMAT_140);
+    const Buf arm = high2low(msg);
     const std::string lf(arm.begin(), arm.end());
     check("armor of three lines", lf,
-          "\n*BEGIN " FORMAT_NAME_140 " message, valid char: 135\n\n2n1JSdz4uEsnK7qWlykFBZi0dQfj53ZSUuXBwVQwMMOfoDIODqG9fhDs7I9b\n"
-          "X;7Kym15OcyoqTsXG6qGhxk19YhkZPfT12ZCQtWxsUQgILOPkCI:;pFtbgDc\n3H9LT:76ul0pKjw\n\n*END " FORMAT_NAME_140 " message, CRC: -499477409\n\n");
+          "\n*BEGIN " FORMAT_NAME " message, valid char: 135\n\n2n1JSdz4uEsnK7qWlykFBZi0dQfj53ZSUuXBwVQwMMOfoDIODqG9fhDs7I9b\n"
+          "X;7Kym15OcyoqTsXG6qGhxk19YhkZPfT12ZCQtWxsUQgILOPkCI:;pFtbgDc\n3H9LT:76ul0pKjw\n\n*END " FORMAT_NAME " message, CRC: -499477409\n\n");
     const std::string crlf = replace_all(lf, "\n", "\r\n"), cr = replace_all(lf, "\n", "\r");
     const std::string variants[] = { lf, crlf, cr, "\xEF\xBB\xBF" + lf.substr(1), "\xEF\xBB\xBF" + crlf,
                                      utf16(lf, true), utf16(crlf, true), utf16(crlf, false), utf16(cr, false),
                                      "Subject: a message\r\n\r\nSee below.\r\n" + crlf + "-- \r\nsent from somewhere\r\n" };
     for (size_t i = 0; i < sizeof variants / sizeof variants[0]; i++) {
       Buf out;
-      int rc = exit_code([&] { out = low2high(Buf(variants[i].begin(), variants[i].end()), "test", &armor_format); });
+      int rc = exit_code([&] { out = low2high(Buf(variants[i].begin(), variants[i].end()), "test"); });
       if (rc != -1 || out != msg) { printf("FAIL: e-mail text variant %zu (error %d)\n", i, rc); fails++; }
     }
-    if (armor_format != FORMAT_140) { puts("FAIL: e-mail text read as another format"); fails++; }
     for (const char *name : { "GroovyChaCha 2.0.0", "GroovyChaCha 1.1.0", "GroovyChaCha 1.2.1", "GroovyChaCha 1.3.1", "GroovyChaCha 1.4.1", "GroovyChaCha 1.5.0" }) {
-      const std::string other = replace_all(lf, FORMAT_NAME_140, name);
-      if (exit_code([&] { low2high(Buf(other.begin(), other.end()), "test", &armor_format); }) != 8) { printf("FAIL: e-mail text of %s accepted\n", name); fails++; }
+      const std::string other = replace_all(lf, FORMAT_NAME, name);
+      if (exit_code([&] { low2high(Buf(other.begin(), other.end()), "test"); }) != 8) { printf("FAIL: e-mail text of %s accepted\n", name); fails++; }
     }
 
     // The counts are 64-bit numbers: a count of 2^32 + n is not n, a count too large for 64 bits is only damage, and so is a CRC
@@ -1379,7 +1319,7 @@ int main()
     };
     for (const auto &d : damaged) {
       const std::string t = replace_all(lf, d.from, d.to);
-      if (t == lf || exit_code([&] { low2high(Buf(t.begin(), t.end()), "test", &armor_format); }) != d.want) { printf("FAIL: e-mail text with a %s\n", d.name); fails++; }
+      if (t == lf || exit_code([&] { low2high(Buf(t.begin(), t.end()), "test"); }) != d.want) { printf("FAIL: e-mail text with a %s\n", d.name); fails++; }
     }
   }
 
@@ -1388,20 +1328,20 @@ int main()
   {
     Buf msg;
     for (int i = 0; i < 100; i++) msg.push_back((uint8_t)(i * 37 + 11));
-    const Buf arm = high2low(msg, FORMAT_140);
+    const Buf arm = high2low(msg);
     const std::string t(arm.begin(), arm.end());
     Buf msg2 = msg;
     msg2[0] ^= 1;
-    const Buf arm2 = high2low(msg2, FORMAT_140);
+    const Buf arm2 = high2low(msg2);
     const std::string t2(arm2.begin(), arm2.end());
     const struct { const char *name; std::string text; int want; const Buf *out; } cases[] = {
       { "with CR LF inside a message", "Subject: a message\r\n\r\n" + replace_all(t, "\n", "\r\n") + "-- \r\n", -1, &msg },
       { "followed by another", t + t2, -1, &msg },
-      { "with the END line of another format", replace_all(t, "*END " FORMAT_NAME_140, "*END GroovyChaCha 2.0.0"), 11, &msg },
+      { "with the END line of another format", replace_all(t, "*END " FORMAT_NAME, "*END GroovyChaCha 2.0.0"), 11, &msg },
     };
     for (const auto &c : cases) {
       Buf out;
-      int rc = exit_code([&] { out = low2high(Buf(c.text.begin(), c.text.end()), "test", &armor_format); });
+      int rc = exit_code([&] { out = low2high(Buf(c.text.begin(), c.text.end()), "test"); });
       if (rc != c.want || (rc == -1 && out != *c.out)) { printf("FAIL: e-mail text: %s (error %d)\n", c.name, rc); fails++; }
     }
   }
@@ -1755,16 +1695,17 @@ int main()
   // The Unicode tables are part of the file format: other tables give other keys for some phrases.
   // If this fails, the tables were regenerated; that needs a new format (see version.h).
   {
-    Sha256 h;
+    Sha512 h;
     h.update((const uint8_t *)UNICODE_VERSION, sizeof UNICODE_VERSION);
     for (uint32_t v : UNI_DECOMP_POOL) hash32(h, v);
     for (const UniDecomp &d : UNI_DECOMP) { hash32(h, d.cp); hash32(h, d.pos); hash32(h, d.len); }
     for (const UniClass &c : UNI_CCC) { hash32(h, c.first); hash32(h, c.last); hash32(h, c.ccc); }
     for (const UniPair &p : UNI_COMPOSE) { hash32(h, p.first); hash32(h, p.second); hash32(h, p.composed); }
     for (const UniRange &r : UNI_IGNORABLE) { hash32(h, r.first); hash32(h, r.last); }
-    uint8_t o[32];
+    uint8_t o[64];
     h.final(o);
-    check("Unicode tables of format " FORMAT_NAME_100, hex(o, 32), "a1f2c91d611f738ad4113758e6f4bc3e4d623cb456fc3fae2ddadd5a2ea95f00");
+    check("Unicode tables of the format", hex(o, 64),
+          "443ae981d8ff0cced092ab53044bd7b53f5e083055c5f254f0178b32d0e359e535ba846ec793940295b4cecf1b8204709bc166067da0bac77bfb7f73ebe0c6f1");
   }
 
   // Both secret buffer types keep their contents while they grow, across the page and the

@@ -30,23 +30,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     (void)p[n];
   }
 #endif
-  const unsigned level = sel / 5 % (N_MAX_140 + 1);
-  const int keys = NL_130;
+  const unsigned level = sel / 5 % (N_MAX + 1);
   try {
     switch (sel % 5) {
       case 0: {
         Buf in(d, d + n);
-        Format tagged;
-        Buf o = low2high(in, "x", &tagged);
+        Buf o = low2high(in, "x");
         KeyInput k;
-        k.nkeys = keys;
-        unseal(o, k, &tagged);
+        unseal(o, k);
         break;
       }
       case 1: {
         Buf in(d, d + n);
         KeyInput k;
-        k.nkeys = keys;
         unseal(in, k);
         break;
       }
@@ -57,16 +53,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
       }
       case 3: {
         Buf in(d, d + n);
-        Buf a = high2low(in, FORMAT_140);
-        Format tagged;
-        Buf b = low2high(a, "x", &tagged);
-        if (b != in || tagged != FORMAT_140) __builtin_trap();
+        Buf a = high2low(in);
+        Buf b = low2high(a, "x");
+        if (b != in) __builtin_trap();
         break;
       }
       case 4: {
         Buf in(d, d + n), c(in);
         KeyInput k;
-        k.nkeys = keys;
         memset(k.key, 7, sizeof k.key);
         seal(c, k, level, KEYFILE_KDF);
         unseal(c, k);

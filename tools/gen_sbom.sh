@@ -245,7 +245,7 @@ cat <<EOF
       "type": "application",
       "name": "GroovyChaCha",
       "version": "$VERSION",
-      "description": "Command line file encryption for Linux, macOS and Windows on x86-64 and arm64: ChaCha20 on 256-bit blocks with a 256-bit tweak per block as the ChaCha20 key of the block, a 256-bit key, HMAC-SHA-256 authentication, Argon2i or Argon2id phrase derivation. ChaCha20, SHA-256, HMAC, BLAKE2b, Argon2 and CRC-32 are implemented in this repository from their standards; no cryptographic library is linked.",
+      "description": "Command line file encryption for Linux, macOS and Windows on x86-64 and arm64: three ChaCha20 streams on 512-bit blocks under a 512-bit key, with three 256-bit keys of their own for every segment of 2^n blocks, HMAC-SHA-512 authentication, Argon2i or Argon2id phrase derivation. ChaCha20, SHA-512, HMAC, BLAKE2b, Argon2 and CRC-32 are implemented in this repository from their standards; no cryptographic library is linked.",
       "author": "Andy van Wezel",
       "licenses": [ { "license": { "id": "MIT" } } ],
       "purl": "pkg:github/avw1ein/groovychacha@$VERSION",

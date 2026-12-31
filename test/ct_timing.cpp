@@ -33,7 +33,6 @@
 #include "common.h"
 #include "container.h"
 #include "keys.h"
-#include "sha256.h"
 #include "sha512.h"
 #include "groovychacha_cipher.h"
 #include "test_os.h"
@@ -181,14 +180,14 @@ int main(int argc, char **argv)
   // the three levels.
   for (unsigned n : { (unsigned)LEVEL_MAX, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM }) {
     const std::string at_n = ", n = " + std::to_string(n);
-    uint8_t tweakkey[64], nonces[STREAMS_130 * NONCE_LEN], salt[SALT_LEN_130];
+    uint8_t tweakkey[64], nonces[STREAMS * NONCE_LEN], salt[SALT_LEN];
     random_bytes(tweakkey, sizeof tweakkey);
     random_bytes(nonces, sizeof nonces);
     random_bytes(salt, sizeof salt);
-    const GroovyChaChaCipher140 c(tweakkey, nonces, salt, n);
+    const GroovyChaChaCipher c(tweakkey, nonces, salt, n);
     std::vector<uint8_t> zdata(1024, 0), rdata(1024), input(1024), work(1024);
     random_bytes(rdata.data(), 1024);
-    check(("GroovyChaChaCipher140, zero or random data" + at_n).c_str(), [&](int cls) { input = cls ? rdata : zdata; }, [&] {
+    check(("GroovyChaChaCipher, zero or random data" + at_n).c_str(), [&](int cls) { input = cls ? rdata : zdata; }, [&] {
       memcpy(work.data(), input.data(), 1024);
       c.crypt(work.data(), 1024, 30);
       sink = work[0];
@@ -196,32 +195,13 @@ int main(int argc, char **argv)
 
     KeyInput in;
     in.usephrase = false;
-    in.nkeys = NL_130;
-    uint8_t zkey[NL_130 * 8] = {}, rkey[NL_130 * 8];
+    uint8_t zkey[NL * 8] = {}, rkey[NL * 8];
     random_bytes(rkey, sizeof rkey);
-    check(("derive_keys_140, zero or random key file" + at_n).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof zkey); }, [&] {
+    check(("derive_keys, zero or random key file" + at_n).c_str(), [&](int cls) { memcpy(in.key, cls ? rkey : zkey, sizeof zkey); }, [&] {
       for (int i = 0; i < 5; i++) {
-        const KeyMaterial130 km = derive_keys_140(in, salt, n, nonces, KEYFILE_KDF);
+        const KeyMaterial km = derive_keys(in, salt, n, nonces, KEYFILE_KDF);
         sink = km.lenmask;
       }
-    }, 2000 * scale);
-  }
-
-  // HMAC-SHA-256: zero or random message, zero or random key.
-  {
-    uint8_t zkey[32] = {}, rkey[32], key[32], out[32];
-    random_bytes(rkey, 32);
-    std::vector<uint8_t> zmsg(512, 0), rmsg(512), msg(512);
-    random_bytes(rmsg.data(), 512);
-    memcpy(key, rkey, 32);
-    check("Hmac256, zero or random message", [&](int cls) { msg = cls ? rmsg : zmsg; }, [&] {
-      for (int i = 0; i < 20; i++) Hmac256(key, 32).mac(msg.data(), 512, out);
-      sink = out[0];
-    }, 2000 * scale);
-    msg = rmsg;
-    check("Hmac256, zero key or random key", [&](int cls) { memcpy(key, cls ? rkey : zkey, 32); }, [&] {
-      for (int i = 0; i < 20; i++) Hmac256(key, 32).mac(msg.data(), 512, out);
-      sink = out[0];
     }, 2000 * scale);
   }
 
@@ -281,8 +261,7 @@ int main(int argc, char **argv)
   {
     KeyInput in;
     in.usephrase = false;
-    in.nkeys = NL_130;
-    for (int n = 0; n < in.nkeys; n++) random_bytes(in.key[n], 8);
+    for (int n = 0; n < NL; n++) random_bytes(in.key[n], 8);
     Buf sealed(300);
     random_bytes(sealed.data(), sealed.size());
     seal(sealed, in, DEFAULT_LEVEL, KEYFILE_KDF);
@@ -291,7 +270,7 @@ int main(int argc, char **argv)
     intptr_t saved = silence_stderr();  // errorexit reports to stderr
     check("unseal, tag wrong in first or last byte", [&](int cls) {
       d = sealed;  // the same buffer for both classes; the capacity is already there
-      d[cls ? d.size() - 1 : d.size() - TAG_LEN_130] ^= 0x55;
+      d[cls ? d.size() - 1 : d.size() - TAG_LEN] ^= 0x55;
     }, [&] {
       for (int i = 0; i < 1; i++) {
         try { unseal(d, in); } catch (const ExitError &) {}

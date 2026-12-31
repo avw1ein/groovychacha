@@ -6,7 +6,6 @@
 #include <cstring>
 
 #include "groovychacha_cipher.h"
-#include "sha256.h"
 #include "sha512.h"
 
 namespace {
@@ -26,40 +25,6 @@ void strip(Buf &d, size_t hdr_len, size_t body)
   d.resize(body);
 }
 
-// Formats 1.3.0 and 1.4.0. The tweak key takes the nonces as well as the salt, and in format 1.4.0 n, so all of
-// them are known before the keys are derived.
-KeyMaterial130 keys_512(const KeyInput &keys, Format format, unsigned n, const uint8_t *salt, const uint8_t *nonces, const KdfParams &kdf)
-{
-  return format == FORMAT_130 ? derive_keys_130(keys, salt, nonces, kdf) : derive_keys_140(keys, salt, n, nonces, kdf);
-}
-
-void crypt_512(uint8_t *p, size_t len, const KeyMaterial130 &km, Format format, unsigned n, const uint8_t *nonces, const uint8_t *salt)
-{
-  if (format == FORMAT_130)
-    GroovyChaChaCipher130(km.tweakkey, nonces, salt).crypt(p, len);
-  else
-    GroovyChaChaCipher140(km.tweakkey, nonces, salt, n).crypt(p, len);
-}
-
-// Formats 1.3.0 and 1.4.0, once unseal has checked the magic, the size, the KDF bytes and n.
-void open_512(Buf &d, const KeyInput &keys, Format format, unsigned n, const KdfParams &kdf, size_t body)
-{
-  const FormatInfo &f = format_info(format);
-  const size_t at = format == FORMAT_140 ? 9 : 8;
-  uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
-  memcpy(salt, &d[at], SALT_LEN_130);
-  memcpy(nonces, &d[at + SALT_LEN_130], sizeof nonces);
-  KeyMaterial130 km = keys_512(keys, format, n, salt, nonces, kdf);
-
-  uint8_t tag[TAG_LEN_130];
-  Hmac512(km.mackey, sizeof km.mackey).mac(d.data(), d.size() - TAG_LEN_130, tag);
-  if (!ct_equal(tag, d.data() + d.size() - TAG_LEN_130, TAG_LEN_130)) errorexit(13);
-
-  crypt_512(d.data() + f.hdr_len, body, km, format, n, nonces, salt);
-  strip(d, f.hdr_len, body);
-  unpad64(d, km.lenmask);
-}
-
 }  // namespace
 
 // Salt and nonces are always drawn here; no caller can supply them. The nonces go into the tweak key with
@@ -67,62 +32,57 @@ void open_512(Buf &d, const KeyInput &keys, Format format, unsigned n, const Kdf
 // equal nonces, means that the random generator failed.
 void seal(Buf &data, const KeyInput &keys, unsigned n, const KdfParams &kdf)
 {
-  if (n > N_MAX_140) errorexit(13);  // no file holds it
-  uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+  if (n > N_MAX) errorexit(13);  // no file holds it
+  uint8_t salt[SALT_LEN], nonces[STREAMS * NONCE_LEN];
   randbytes(salt, sizeof salt);
   randbytes(nonces, sizeof nonces);
   bool failed = all_zero(salt, sizeof salt);
-  for (int a = 0; a < STREAMS_130; a++) {
+  for (int a = 0; a < STREAMS; a++) {
     failed |= all_zero(nonces + NONCE_LEN * a, NONCE_LEN);
-    for (int b = a + 1; b < STREAMS_130; b++)
+    for (int b = a + 1; b < STREAMS; b++)
       failed |= memcmp(nonces + NONCE_LEN * a, nonces + NONCE_LEN * b, NONCE_LEN) == 0;
   }
   if (failed) errorexit(14);
-  KeyMaterial130 km = derive_keys_140(keys, salt, n, nonces, kdf);
+  KeyMaterial km = derive_keys(keys, salt, n, nonces, kdf);
 
   // One allocation for the whole container, so the plaintext is never copied.
-  data.reserve(checked_add(checked_add(checked_add(HDR_LEN_140, data.size()), BLOCK_LEN_130), TAG_LEN_130));
+  data.reserve(checked_add(checked_add(checked_add(HDR_LEN, data.size()), BLOCK_LEN), TAG_LEN));
   pad64(data, km.lenmask);
-  GroovyChaChaCipher140(km.tweakkey, nonces, salt, n).crypt(data.data(), data.size());
+  GroovyChaChaCipher(km.tweakkey, nonces, salt, n).crypt(data.data(), data.size());
 
-  uint8_t hdr[HDR_LEN_140];
-  memcpy(hdr, MAGIC_140, 4);
+  uint8_t hdr[HDR_LEN];
+  memcpy(hdr, MAGIC, 4);
   hdr[4] = (uint8_t)kdf.logm; hdr[5] = (uint8_t)kdf.t; hdr[6] = (uint8_t)kdf.p; hdr[7] = (uint8_t)kdf.variant;
   hdr[8] = (uint8_t)n;
-  memcpy(hdr + 9, salt, SALT_LEN_130);
-  memcpy(hdr + 9 + SALT_LEN_130, nonces, sizeof nonces);
-  data.insert(data.begin(), hdr, hdr + HDR_LEN_140);
-  uint8_t tag[TAG_LEN_130];
+  memcpy(hdr + 9, salt, SALT_LEN);
+  memcpy(hdr + 9 + SALT_LEN, nonces, sizeof nonces);
+  data.insert(data.begin(), hdr, hdr + HDR_LEN);
+  uint8_t tag[TAG_LEN];
   Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), tag);
-  data.insert(data.end(), tag, tag + TAG_LEN_130);
+  data.insert(data.end(), tag, tag + TAG_LEN);
 }
 
-void unseal(Buf &d, const KeyInput &keys, const Format *tagged)
+// The magic, the size, the KDF bytes and n are checked before any key is derived; the tag before anything is
+// decrypted.
+void unseal(Buf &d, const KeyInput &keys)
 {
-  Format format;
-  if (d.size() < 4 || !format_of_magic(d.data(), &format) || (tagged && *tagged != format)) errorexit(13);
-  const FormatInfo &f = format_info(format);
-  size_t body = d.size() >= f.hdr_len + f.tag_len ? d.size() - f.hdr_len - f.tag_len : 0;
-  if (body < f.block_len || body % f.block_len != 0) errorexit(13);
-  KdfParams kdf = { d[4], d[5], d[6], d[7] };
+  if (d.size() < 4 || memcmp(d.data(), MAGIC, 4) != 0) errorexit(13);
+  const size_t body = d.size() >= HDR_LEN + TAG_LEN ? d.size() - HDR_LEN - TAG_LEN : 0;
+  if (body < BLOCK_LEN || body % BLOCK_LEN != 0) errorexit(13);
+  const KdfParams kdf = { d[4], d[5], d[6], d[7] };
   if (!(keys.any_kdf ? kdf_ok(kdf) : kdf_written(kdf))) errorexit(13);
-  // n is checked with the other bytes of the header, before any key is derived.
-  const unsigned n = format == FORMAT_140 ? d[8] : 0;
-  if (n > N_MAX_140) errorexit(13);
-  if (format == FORMAT_130 || format == FORMAT_140) {
-    open_512(d, keys, format, n, kdf, body);
-    return;
-  }
-  uint8_t nonce[NONCE_LEN], salt[SALT_LEN];
-  memcpy(salt, &d[8], SALT_LEN);
-  memcpy(nonce, &d[8 + SALT_LEN], NONCE_LEN);
-  KeyMaterial km = derive_keys(keys, salt, kdf, format);
+  const unsigned n = d[8];
+  if (n > N_MAX) errorexit(13);
+  uint8_t salt[SALT_LEN], nonces[STREAMS * NONCE_LEN];
+  memcpy(salt, &d[9], SALT_LEN);
+  memcpy(nonces, &d[9 + SALT_LEN], sizeof nonces);
+  KeyMaterial km = derive_keys(keys, salt, n, nonces, kdf);
 
   uint8_t tag[TAG_LEN];
-  Hmac256(km.mackey, sizeof km.mackey).mac(d.data(), d.size() - TAG_LEN, tag);
+  Hmac512(km.mackey, sizeof km.mackey).mac(d.data(), d.size() - TAG_LEN, tag);
   if (!ct_equal(tag, d.data() + d.size() - TAG_LEN, TAG_LEN)) errorexit(13);
 
-  GroovyChaChaCipher(km.tweakkey, nonce, format, salt).crypt(d.data() + HDR_LEN, body);
+  GroovyChaChaCipher(km.tweakkey, nonces, salt, n).crypt(d.data() + HDR_LEN, body);
   strip(d, HDR_LEN, body);
-  unpad32(d, km.lenmask);
+  unpad64(d, km.lenmask);
 }

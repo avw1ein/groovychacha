@@ -32,7 +32,6 @@
 #include "common.h"
 #include "container.h"
 #include "keys.h"
-#include "sha256.h"
 #include "sha512.h"
 #include "groovychacha_cipher.h"
 #include "text.h"
@@ -96,19 +95,11 @@ int main(int argc, char **argv)
     expect(memcmp(out, answer, 16) == 0, vector ? "ChaCha20, vector code" : "ChaCha20, portable");
   }
 
-  // SHA-256, HMAC and BLAKE2b over secret input; HMAC with a secret key.
+  // BLAKE2b over secret input.
   {
-    uint8_t msg[300], key[32], out[64];
+    uint8_t msg[300], out[64];
     fill(msg, sizeof msg, 3);
-    fill(key, sizeof key, 5);
     secret(msg, sizeof msg);
-    secret(key, sizeof key);
-    Sha256 s;
-    s.update(msg, sizeof msg);
-    s.final(out);
-    declassify(out, 32);
-    Hmac256(key, sizeof key).mac(msg, sizeof msg, out);
-    declassify(out, sizeof out);
     Blake2b b(64);
     b.update(msg, sizeof msg);
     b.final(out);
@@ -172,18 +163,17 @@ int main(int argc, char **argv)
   // parity, also as the first); a run from block 31 to 70, which starts in an odd segment at n = 0 and inside a
   // segment at the others, and crosses segments at n = 1 and 5; pad64, the tag of HMAC-SHA-512 and its compare,
   // the decryption.
-  for (unsigned n : { (unsigned)LEVEL_MAX, 1u, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM, (unsigned)N_MAX_140 }) {
+  for (unsigned n : { (unsigned)LEVEL_MAX, 1u, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM, (unsigned)N_MAX }) {
     KeyInput in;
     in.usephrase = false;
-    in.nkeys = NL_130;
-    for (int k = 0; k < NL_130; k++) fill(in.key[k], 8, (uint8_t)(13 * k + 3));
-    uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+    for (int k = 0; k < NL; k++) fill(in.key[k], 8, (uint8_t)(13 * k + 3));
+    uint8_t salt[SALT_LEN], nonces[STREAMS * NONCE_LEN];
     fill(salt, sizeof salt, 23);
     fill(nonces, sizeof nonces, 24);
     secret(in.key, sizeof in.key);
-    KeyMaterial130 km = derive_keys_140(in, salt, n, nonces, KEYFILE_KDF);
+    KeyMaterial km = derive_keys(in, salt, n, nonces, KEYFILE_KDF);
 
-    GroovyChaChaCipher140 c(km.tweakkey, nonces, salt, n);
+    GroovyChaChaCipher c(km.tweakkey, nonces, salt, n);
     Buf plain(1000);  // sixteen blocks after padding: two batches
     fill(plain.data(), plain.size(), 35);
     Buf data = plain;
@@ -196,17 +186,17 @@ int main(int argc, char **argv)
     declassify(ab, sizeof ab);
     declassify(u, sizeof u);
     declassify(data.data(), data.size());  // a ciphertext is public
-    uint8_t run[40 * BLOCK_LEN_130];
+    uint8_t run[40 * BLOCK_LEN];
     fill(run, sizeof run, 36);
     secret(run, sizeof run);
     c.crypt(run, sizeof run, 31);
     declassify(run, sizeof run);
-    uint8_t tag[TAG_LEN_130], again[TAG_LEN_130];
+    uint8_t tag[TAG_LEN], again[TAG_LEN];
     Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), tag);
     declassify(tag, sizeof tag);
 
     Hmac512(km.mackey, sizeof km.mackey).mac(data.data(), data.size(), again);
-    volatile bool same = ct_equal(tag, again, TAG_LEN_130);
+    volatile bool same = ct_equal(tag, again, TAG_LEN);
     declassify((void *)&same, sizeof same);
     expect(same, "tag compare");
     Buf back = data;
@@ -224,8 +214,7 @@ int main(int argc, char **argv)
   for (unsigned n : { (unsigned)LEVEL_MAX, (unsigned)LEVEL_HIGH, (unsigned)LEVEL_MEDIUM }) {
     KeyInput in;
     in.usephrase = false;
-    in.nkeys = NL_130;
-    for (int k = 0; k < NL_130; k++) fill(in.key[k], 8, (uint8_t)(7 * k + 4));
+    for (int k = 0; k < NL; k++) fill(in.key[k], 8, (uint8_t)(7 * k + 4));
     secret(in.key, sizeof in.key);
     Buf d(1000);
     fill(d.data(), d.size(), 45);
@@ -233,7 +222,7 @@ int main(int argc, char **argv)
     seal(d, in, n, KEYFILE_KDF);
     declassify(d.data(), d.size());
     declassify(in.key, sizeof in.key);
-    expect(d.size() == HDR_LEN_140 + 1024 + TAG_LEN_130, "sealed size");
+    expect(d.size() == HDR_LEN + 1024 + TAG_LEN, "sealed size");
   }
 
   // Argon2i in phrase mode (a small table, so that Valgrind stays quick): with a secret phrase no branch and no
@@ -242,20 +231,20 @@ int main(int argc, char **argv)
   // second half pass is data-dependent by design.
   {
     const uint8_t phrase[] = "a secret phrase of twenty+ characters";
-    uint8_t salt[SALT_LEN_130], nonces[STREAMS_130 * NONCE_LEN];
+    uint8_t salt[SALT_LEN], nonces[STREAMS * NONCE_LEN];
     fill(salt, sizeof salt, 55);
     fill(nonces, sizeof nonces, 56);
     const KdfParams small = { 10, 3, 2, KDF_ARGON2I };
     KeyInput open;
     open.usephrase = true;
     open.phrase.assign(phrase, phrase + sizeof phrase - 1);
-    KeyMaterial130 want = derive_keys_140(open, salt, DEFAULT_LEVEL, nonces, small);
+    KeyMaterial want = derive_keys(open, salt, DEFAULT_LEVEL, nonces, small);
 
     KeyInput in;
     in.usephrase = true;
     in.phrase.assign(phrase, phrase + sizeof phrase - 1);
     secret(in.phrase.data(), in.phrase.size());
-    KeyMaterial130 km = derive_keys_140(in, salt, DEFAULT_LEVEL, nonces, small);
+    KeyMaterial km = derive_keys(in, salt, DEFAULT_LEVEL, nonces, small);
     declassify(km.tweakkey, sizeof km.tweakkey);
     declassify(km.mackey, sizeof km.mackey);
     declassify(&km.lenmask, 1);

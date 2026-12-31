@@ -34,7 +34,6 @@
 #include "kdf.h"
 #include "keys.h"
 #include "platform.h"
-#include "sha256.h"
 #include "sha512.h"
 #include "groovychacha_cipher.h"
 #include "test_os.h"
@@ -243,7 +242,7 @@ size_t differing_bytes(const std::string &a, const std::string &b)
 // (the header of magic, parameters, n, salt and nonces, the block and the tag; where the salt starts and its
 // length), and the sample key file.
 struct Shape { const char *name; std::string magic; size_t hdr, block, tag, salt_at, salt; const char *key; };
-const Shape WRITTEN = { "GroovyChaCha 1.4.0", B({ 'G', 'C', 1, 0x40 }), 77, 64, 64, 9, 32, "sample512.key" };
+const Shape WRITTEN = { "GroovyChaCha 1.4.0", B({ 'G', 'C', 1, 0x40 }), 77, 64, 64, 9, 32, "sample.key" };
 // The size of a container of n bytes.
 size_t container_size(size_t n) { return WRITTEN.hdr + WRITTEN.block * (n / WRITTEN.block + 1) + WRITTEN.tag; }
 
@@ -289,8 +288,7 @@ void golden_files(const std::string &phrase, const std::string &utf8_phrase)
   {
     const std::string text = get(R("hello.gcha")), bin = get(R("test/format-1.4.0/hello.bin"));
     Buf d(text.begin(), text.end());
-    Format tagged{};
-    core("reading hello.gcha", [&] { d = low2high(d, "hello.gcha", &tagged); });
+    core("reading hello.gcha", [&] { d = low2high(d, "hello.gcha"); });
     need(std::string(d.begin(), d.end()) == bin, "hello.gcha does not hold the container of test/format-1.4.0/hello.bin");
   }
   passed("hello.gcha decrypts, and holds the container of test/format-1.4.0/hello.bin");
@@ -552,22 +550,22 @@ void command_line()
   sd_rc(3, full, with_stdin(phrase + "\n"), "eight arguments");
   passed("seven arguments are the most; an eighth is error 3");
 
-  // The usage text names the release, every word and every variable, the formats read and the one written,
-  // and no word or variable that the program does not take.
+  // The usage text names the release, every word and every variable, the format and the key file of eight keys,
+  // and no word or variable that the program does not take, and no other format.
   r = sd({});
   need(r.code == 3, "the usage text came with exit code " + str(r.code));
   for (const std::string &word : { std::string("GroovyChaCha " PACKAGE_VERSION), std::string("Usage:"), std::string("[level=medium|high|max]"),
                                    std::string("[argon2i|argon2id]"), std::string("[requirelock]"), std::string("GROOVYCHACHA_LEVEL=medium"),
-                                   std::string("GROOVYCHACHA_ARGON2I=1"), std::string("GROOVYCHACHA_ARGON2ID=1"), std::string("in format 1.4.0 and decrypts"),
-                                   std::string("1.4.0, 1.3.0, 1.2.0 and 1.0.0"), std::string("256 (medium), 32 (high) or 1 (max)"),
+                                   std::string("GROOVYCHACHA_ARGON2I=1"), std::string("GROOVYCHACHA_ARGON2ID=1"), std::string("in format 1.4.0:"),
+                                   std::string("Contains the eight keys."), std::string("256 (medium), 32 (high) or 1 (max)"),
                                    std::string("Without the word or the variable: ") + UNASKED.value + "." })
     need(r.out.find(word) != std::string::npos, "the usage text does not have " + word + ": " + r.out);
-  for (const char *word : { "format=", "GROOVYCHACHA_FORMAT" })
+  for (const char *word : { "format=", "GROOVYCHACHA_FORMAT", "formats", "1.0.0", "1.2.0", "SHA-256" })
     need(r.out.find(word) == std::string::npos, std::string("the usage text has ") + word + ": " + r.out);
-  passed("the usage text names the release, the words, the variables, the levels, every format and the one written");
+  passed("the usage text names the release, the words, the variables, the levels and the format");
 }
 
-// The levels of format 1.4.0: the word and the variable that ask for one, which goes first, the level written
+// The levels: the word and the variable that ask for one, which goes first, the level written
 // when nothing asks, the n that each writes in the header, binary and e-mail, how the files open, and what is
 // refused before the phrase is asked for.
 void levels()
@@ -580,8 +578,7 @@ void levels()
     const std::string c = get(file);
     Buf d(c.begin(), c.end());
     if (c.compare(0, 4, WRITTEN.magic) != 0) {
-      Format tagged{};
-      core("reading the e-mail text " + file, [&] { d = low2high(d, file, &tagged); });
+      core("reading the e-mail text " + file, [&] { d = low2high(d, file); });
       need(c.find(std::string("*BEGIN ") + WRITTEN.name + " message") != std::string::npos && c.find(std::string("*END ") + WRITTEN.name + " message") != std::string::npos,
            file + " does not have the tag lines of " + std::string(WRITTEN.name));
     }
@@ -788,31 +785,31 @@ void wrong_keys()
   put(T("threekeys"), three);
   sd_rc(5, act("dm", R("hello.gcha"), T("bad"), T("threekeys")), RunOptions(), "key file with too few keys accepted");
 
-  // A key file of four keys is error 5 with the name of the file and what the format needs, before anything is
-  // written; five keys are error 5 of the key file alone.
+  // A key file of four or five keys is error 5 with the name of the file and what it needs, before anything is
+  // written.
   auto refused_key = [&](const std::vector<std::string> &args, const std::string &message, const std::string &what) {
     remove_file(T("bad"));
     RunResult r = sd_rc(5, args, RunOptions(), what);
     need(r.err.find(message) != std::string::npos, what + ": " + r.err);
     need(!file_exists(T("bad")), what + " left an output file");
   };
-  const std::string eight = R(WRITTEN.key), four = T("fourkeys");
+  const std::string eight = R(WRITTEN.key), four = T("fourkeys"), NEEDS = " (eight keys of 16 hexadecimal digits needed)\n";
   std::string four_text;
   n = 0;
   for (const std::string &l : lines_of(get(eight)))
     if (l.size() >= 16 && l.find_first_not_of(hex) >= 16 && n < 4) { four_text += l.substr(0, 16) + "\n"; n++; }
   put(four, four_text);
-  refused_key(act("d", T("f.key"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + " (format 1.4.0 needs eight keys)\n", "four keys for a binary file");
-  refused_key(act("dm", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + " (format 1.4.0 needs eight keys)\n", "four keys for an e-mail text");
-  refused_key(act("e", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + " (format 1.4.0 needs eight keys)\n", "four keys for encryption");
-  refused_key(act("em", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + " (format 1.4.0 needs eight keys)\n", "four keys for e-mail encryption");
+  refused_key(act("d", T("f.key"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + NEEDS, "four keys for a binary file");
+  refused_key(act("dm", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + NEEDS, "four keys for an e-mail text");
+  refused_key(act("e", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + NEEDS, "four keys for encryption");
+  refused_key(act("em", R("hello.gcha"), T("bad"), four), "ERROR#5: Faulty keyfile: " + four + NEEDS, "four keys for e-mail encryption");
   std::string five;
   n = 0;
   for (const std::string &l : lines_of(get(eight)))
     if (l.size() >= 16 && l.find_first_not_of(hex) >= 16 && n < 5) { five += l.substr(0, 16) + "\n"; n++; }
   put(T("fivekeys"), five + "and some text\n");
-  refused_key(act("d", T("f.key"), T("bad"), T("fivekeys")), "ERROR#5: Faulty keyfile: " + T("fivekeys") + "\n", "a key file of five keys");
-  passed("a key file needs eight keys: error 5 names the file and what the format needs");
+  refused_key(act("d", T("f.key"), T("bad"), T("fivekeys")), "ERROR#5: Faulty keyfile: " + T("fivekeys") + NEEDS, "a key file of five keys");
+  passed("a key file needs eight keys: error 5 names the file and what it needs");
 
   // A changed character in the body of an e-mail text is a CRC error.
   std::string corrupt;
@@ -1408,40 +1405,40 @@ void kdf_bytes_of_a_file(const std::string &phrase)
 std::vector<std::string> marks_of(const std::string &file, const KeyInput &keys, const std::string &plain)
 {
   const std::string f = get(file);
-  need(f.size() >= HDR_LEN_140 + BLOCK_LEN_130 + TAG_LEN_130 && f.compare(0, 4, WRITTEN.magic) == 0 && plain.size() >= BLOCK_LEN_130,
+  need(f.size() >= HDR_LEN + BLOCK_LEN + TAG_LEN && f.compare(0, 4, WRITTEN.magic) == 0 && plain.size() >= BLOCK_LEN,
        file + " is not a container with a block of text");
-  const uint8_t *d = (const uint8_t *)f.data(), *salt = d + WRITTEN.salt_at, *nonce = salt + SALT_LEN_130, *body = d + HDR_LEN_140;
+  const uint8_t *d = (const uint8_t *)f.data(), *salt = d + WRITTEN.salt_at, *nonce = salt + SALT_LEN, *body = d + HDR_LEN;
   const KdfParams kdf = { d[4], d[5], d[6], d[7] };
   std::vector<std::string> marks;
   core("the keys of " + file, [&] {
-    const KeyMaterial130 km = derive_keys_140(keys, salt, d[8], nonce, kdf);
+    const KeyMaterial km = derive_keys(keys, salt, d[8], nonce, kdf);
     const Hmac512 tweakmac(km.tweakkey, 64);
     // The keys of segment 0, built here as the format says: under the tweak key, the name and " segment AB",
     // the salt and the number 0 in 8 bytes give key A and key B; the name and " segment C", the salt and 0
     // give U_0, whose first half is key C of segment 0.
-    const std::string s = std::string((const char *)salt, SALT_LEN_130) + std::string(8, '\0');
+    const std::string s = std::string((const char *)salt, SALT_LEN) + std::string(8, '\0');
     const std::string ab_msg = std::string(WRITTEN.name) + " segment AB" + s, c_msg = std::string(WRITTEN.name) + " segment C" + s;
-    uint8_t ab[64], u[64], tag[TAG_LEN_130], ks[STREAMS_130][64];
+    uint8_t ab[64], u[64], tag[TAG_LEN], ks[STREAMS][64];
     tweakmac.mac((const uint8_t *)ab_msg.data(), ab_msg.size(), ab);
     tweakmac.mac((const uint8_t *)c_msg.data(), c_msg.size(), u);
 
     // These are the keys of the container: its tag is the HMAC under the MAC key, and the first block
     // opens with the three keystreams of ChaCha20 under keys A, B and C, each with its nonce and counter 0.
-    Hmac512(km.mackey, 64).mac(d, f.size() - TAG_LEN_130, tag);
-    need(memcmp(tag, d + f.size() - TAG_LEN_130, TAG_LEN_130) == 0, "the test does not have the MAC key of " + file);
-    const uint8_t *const key_of[STREAMS_130] = { ab, ab + 32, u };
-    for (int i = 0; i < STREAMS_130; i++) chacha20_blocks(key_of[i], 0, nonce + NONCE_LEN * i, ks[i], 1);
-    uint8_t b[BLOCK_LEN_130];
-    for (int i = 0; i < BLOCK_LEN_130; i++) b[i] = (uint8_t)(body[i] ^ ks[0][i] ^ ks[1][i] ^ ks[2][i]);
-    need(memcmp(b, plain.data(), BLOCK_LEN_130) == 0, "the test does not have the keys and the keystreams of " + file);
+    Hmac512(km.mackey, 64).mac(d, f.size() - TAG_LEN, tag);
+    need(memcmp(tag, d + f.size() - TAG_LEN, TAG_LEN) == 0, "the test does not have the MAC key of " + file);
+    const uint8_t *const key_of[STREAMS] = { ab, ab + 32, u };
+    for (int i = 0; i < STREAMS; i++) chacha20_blocks(key_of[i], 0, nonce + NONCE_LEN * i, ks[i], 1);
+    uint8_t b[BLOCK_LEN];
+    for (int i = 0; i < BLOCK_LEN; i++) b[i] = (uint8_t)(body[i] ^ ks[0][i] ^ ks[1][i] ^ ks[2][i]);
+    need(memcmp(b, plain.data(), BLOCK_LEN) == 0, "the test does not have the keys and the keystreams of " + file);
 
     marks.push_back(mask(km.tweakkey, 32));
     marks.push_back(mask(km.tweakkey + 32, 32));
     marks.push_back(mask((const uint8_t *)tweakmac.inner.h, 32));
     marks.push_back(mask(km.mackey, 32));
     marks.push_back(mask(km.mackey + 32, 32));
-    for (int i = 0; i < STREAMS_130; i++) marks.push_back(mask(key_of[i], 32));
-    for (int i = 0; i < STREAMS_130; i++) marks.push_back(mask(ks[i], 32));
+    for (int i = 0; i < STREAMS; i++) marks.push_back(mask(key_of[i], 32));
+    for (int i = 0; i < STREAMS; i++) marks.push_back(mask(ks[i], 32));
   });
   return marks;
 }
@@ -1493,10 +1490,10 @@ void residue_with(const Scanner &sc, const std::string &nfc, const std::string &
     const std::string key = R(WRITTEN.key);
     encrypt_in("e", T("rin.txt"), T("k5.bin"), key, "encryption for the scan of the derived keys");
     KeyInput keys;
-    core(std::string("reading ") + WRITTEN.key, [&] { keys.nkeys = readkeyfile(key, keys.key); });
+    core(std::string("reading ") + WRITTEN.key, [&] { readkeyfile(key, keys.key); });
     std::vector<std::string> marks = marks_of(T("k5.bin"), keys, rin);
     marks.push_back(mask(&keys.key[0][0], 16));
-    marks.push_back(mask(&keys.key[NL_130 - 2][0], 16));
+    marks.push_back(mask(&keys.key[NL - 2][0], 16));
     marks.push_back(mask(PT));
     need(hits(joined(marks), exe, act("d", T("k5.bin"), T("k5.out"), key)) == 0, "a derived key left in memory after key file decryption");
     need(get(T("k5.out")) == rin, "residue test of the derived keys: round trip");
@@ -1514,9 +1511,8 @@ void residue_with(const Scanner &sc, const std::string &nfc, const std::string &
     const std::string sealed = get(T("p5.bin"));
     need(sealed.size() > WRITTEN.salt_at + WRITTEN.salt && sealed.compare(0, 4, WRITTEN.magic) == 0 && sealed.substr(4, 4) == B({ 21, 1, 4, 0 }),
          "p5.bin is not a container with the KDF bytes of Argon2id");
-    const size_t klen = KEY_LEN_130;
+    const size_t klen = KEY_LEN;
     KeyInput keys;
-    keys.nkeys = NL_130;
     std::vector<std::string> marks;
     core("the key bytes of the phrase", [&] {
       const SecretBuf k = argon2(KDF_ARGON2ID, (const uint8_t *)phrase.data(), phrase.size(), (const uint8_t *)sealed.data() + WRITTEN.salt_at, WRITTEN.salt,
