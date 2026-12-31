@@ -355,6 +355,36 @@ void golden_files(const std::string &phrase, const std::string &utf8_phrase)
         with_stdin(phrase + "\n"));
   need(get(T("i4.txt")) == hello_txt, "Argon2id phrase fixture of 1.3.0 decrypts to something else");
   passed("files of format 1.3.0 decrypt (binary with the key file of eight keys, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
+
+  // Written when format 1.4.0 was frozen and never regenerated, from the text of hello.gcha, in the same
+  // way and at level medium: the two phrase files without a name for the KDF hold Argon2i.
+  sd_ok(act("d", R("test/format-1.4.0/hello.bin"), T("j1.txt"), R("sample512.key")), "binary fixture of 1.4.0 does not decrypt");
+  need(get(T("j1.txt")) == hello_txt, "binary fixture of 1.4.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.4.0/hello-phrase.gcha"), T("j2.txt"), "phrase"), "phrase fixture of 1.4.0 does not decrypt", with_stdin(phrase + "\n"));
+  need(get(T("j2.txt")) == hello_txt, "phrase fixture of 1.4.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.4.0/hello-utf8-phrase.gcha"), T("j3.txt"), "phrase"), "non-ASCII phrase fixture of 1.4.0 does not decrypt",
+        with_stdin(utf8_phrase + "\n"));
+  need(get(T("j3.txt")) == hello_txt, "non-ASCII phrase fixture of 1.4.0 decrypts to something else");
+  sd_ok(act("dm", R("test/format-1.4.0/hello-argon2id-phrase.gcha"), T("j4.txt"), "phrase"), "Argon2id phrase fixture of 1.4.0 does not decrypt",
+        with_stdin(phrase + "\n"));
+  need(get(T("j4.txt")) == hello_txt, "Argon2id phrase fixture of 1.4.0 decrypts to something else");
+  passed("files of format 1.4.0 decrypt (binary with the key file of eight keys, and e-mail style with an ASCII and a non-ASCII phrase and with Argon2id)");
+
+  // The 300 blocks of segments.txt at each level, so that the boundaries of the segments are frozen too
+  // (300, 10 and 2 segments), and at n = 1, which the program reads and does not write, made by an
+  // implementation outside the program.
+  const std::string segments = get(R("test/format-1.4.0/segments.txt"));
+  need(segments.size() == 19150, "segments.txt is not the plain text of 300 blocks");
+  const struct { const char *file; unsigned n; } segment_files[] = {
+    { "segments-max.bin", MAX.n }, { "segments-high.bin", HIGH.n }, { "segments-medium.bin", MEDIUM.n }, { "segments-n1.bin", 1 } };
+  for (const auto &sf : segment_files) {
+    const std::string file = R(std::string("test/format-1.4.0/") + sf.file), c = get(file);
+    need(c.size() == container_size(F140, segments.size()) && c.compare(0, 4, F140.magic) == 0 && (unsigned char)c[8] == sf.n,
+         std::string(sf.file) + " is not a container of 1.4.0 at n = " + str((int)sf.n));
+    sd_ok(act("d", file, T("j5.txt"), R("sample512.key")), std::string(sf.file) + " does not decrypt");
+    need(get(T("j5.txt")) == segments, std::string(sf.file) + " decrypts to something else");
+  }
+  passed("files of format 1.4.0 at n = 0, 1, 5 and 8 decrypt to the 300 blocks of segments.txt");
 }
 
 // Files of every size around a block, and in format 1.4.0 around a segment at levels high and medium, open
