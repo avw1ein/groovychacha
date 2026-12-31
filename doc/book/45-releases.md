@@ -55,13 +55,13 @@ On Linux GroovyChaCha links no library other than the C and C++ runtime of the s
 of the system (`libSystem`, `libc++`) and nothing else. On Windows the C and C++ runtime of the
 compiler is linked in (MSVC `/MT`, with the Universal C Runtime of the Windows SDK; MinGW `-static`), and the
 program loads only libraries of the system (`kernel32`, `advapi32`, `bcrypt`). Every algorithm is implemented in
-this repository from its published standard: ChaCha20, SHA-256, SHA-512, HMAC, BLAKE2b, Argon2i,
+this repository from its published standard: ChaCha20, SHA-512, HMAC, BLAKE2b, Argon2i,
 Argon2id and CRC-32. The code of SHA-512 and HMAC-SHA-512 is copied from SillyDES, a program by the same
 author. One piece of outside material is bundled, as a source file:
 
 - The Unicode tables in `src/unicode_tables.h`, generated from the Unicode Character Database
   18.0.0, under the Unicode License v3 (`LICENSE.Unicode`). `tools/fetch_ucd.sh`
-  checks the data files against stored SHA-256 sums, the generated tables are pinned by a SHA-256
+  checks the data files against stored SHA-256 sums, the generated tables are pinned by a SHA-512
   over them, and `-DGROOVYCHACHA_REGENERATE_UNICODE` with the target `check_unicode` compares a fresh
   generation with the committed header.
 

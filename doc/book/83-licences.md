@@ -34,7 +34,7 @@ Except as contained in this notice, the name of a copyright holder shall not be 
 
 ## Disclaimer {#sec:rd-10}
 
-GroovyChaCha encrypts text files or executables in format 1.4.0, and decrypts formats 1.4.0, 1.3.0, 1.2.0 and 1.0.0. Formats 1.4.0 and 1.3.0: three ChaCha20 streams on 512-bit blocks under a 512-bit key, authenticated with HMAC-SHA-512; three 256-bit keys of their own serve every segment of 2^n blocks in format 1.4.0, with n from the level, and every block in format 1.3.0. Formats 1.2.0 and 1.0.0: ChaCha20 on 256-bit blocks, every block with its own 256-bit tweak as its ChaCha20 key, under a 256-bit key, authenticated with HMAC-SHA-256. Intramural security is not trivial.
+GroovyChaCha encrypts and decrypts text files or executables in format 1.4.0: three ChaCha20 streams on 512-bit blocks under a 512-bit key, authenticated with HMAC-SHA-512, where three 256-bit keys of their own serve every segment of 2^n blocks, with n from the level. Intramural security is not trivial.
 
 ChaCha20 is a stream cipher by Daniel J. Bernstein; the form that GroovyChaCha uses, with a 96-bit nonce and a 32-bit block counter, is specified in RFC 8439 of the Internet Research Task Force.
 

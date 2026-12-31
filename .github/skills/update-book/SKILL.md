@@ -28,7 +28,7 @@ workflows build the book for a push and for a release when the repository variab
    with the line, and the `git diff` that shows the change:
 
    ```
-   changed:  an-3-2                     ANALYSIS.md:319  3.2 All keys at once
+   changed:  an-3-2                     ANALYSIS.md:277  3.2 More than one key file
              in the book: sec:an-3-2;  see: git diff 868e0cc -- ANALYSIS.md
    new section:  te-9                   TESTING.md:520  9. ...
    ```

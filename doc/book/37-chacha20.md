@@ -1,6 +1,6 @@
 # ChaCha20 {#sec:an-10}
 
-[@Sec:an-3; to @sec:an-9] treat ChaCha20 as a PRF without a shortcut. This section says what is known about the real cipher, how each known property meets the scheme, and what the scheme needs from it. The figures are those of the works named; how far each is checked against its work is said in @sec:an-10-2. What is said of the state in @sec:an-10-5 follows the text of [RFC 8439](#ref-rfc-8439) and of [Bernstein](#ref-bernstein-2008).
+[@Sec:an-3; to @ch:mode] treat ChaCha20 as a PRF without a shortcut. This section says what is known about the real cipher, how each known property meets the scheme, and what the scheme needs from it. The figures are those of the works named; how far each is checked against its work is said in @sec:an-10-2. What is said of the state in @sec:an-10-5 follows the text of [RFC 8439](#ref-rfc-8439) and of [Bernstein](#ref-bernstein-2008).
 
 ## The cipher and this implementation {#sec:an-10-1}
 

@@ -115,14 +115,12 @@ when a document changes); a tag starts the release. Push, tag or start a run onl
 - Without a small model at hand, nothing is pushed and no run is started: say so and give the owner the
   commands.
 
-## The file formats are frozen
+## The file format is frozen
 
-Formats GroovyChaCha 1.0.0, 1.2.0, 1.3.0 and 1.4.0 are frozen: their containers, their labels, their key
-derivation, the messages of their tweaks and of the keys of their blocks or segments, the byte n of format
-1.4.0 with its range from 0 to 16, the size of their key files and the Unicode tables of the phrase rules
-do not change. The files in `hello.gcha`, `test/format-1.0.0/`, `test/format-1.2.0/`, `test/format-1.3.0/`
-and `test/format-1.4.0/` are never regenerated. A change to the bytes on disk or their meaning is a new
-format with a new name and magic, added next to the others, which stay readable (src/version.h). Which n
-the levels write is not part of the format. The skill
-make-release ([skills/make-release/SKILL.md](skills/make-release/SKILL.md)) has the steps of a release and
-of a new format.
+Format GroovyChaCha 1.4.0 is frozen: its container, its labels, its key derivation, the messages of the keys
+of its segments, the byte n with its range from 0 to 16, the size of its key file and the Unicode tables of the
+phrase rules do not change. The files in `hello.gcha` and `test/format-1.4.0/` are never regenerated. A change
+to the bytes on disk or their meaning is a new format with a new name and magic, added next to it, which stays
+readable (src/version.h). Which n the levels write is not part of the format. The formats of earlier releases
+are named only in the section "Files of earlier releases" of README.md and in CHANGELOG.md. The skill make-release ([skills/make-release/SKILL.md](skills/make-release/SKILL.md)) has the
+steps of a release and of a new format.

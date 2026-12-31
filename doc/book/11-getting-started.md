@@ -81,21 +81,19 @@ On Windows, in PowerShell (in `cmd.exe` the program is `groovychacha.exe` and `t
 Get-Content hello.txt
 ```
 
-`hello.txt`, `hello.gcha`, `sample.key` and `sample512.key` are ASCII files. `hello.gcha` is a file of format 1.0.0, made with the four keys of `sample.key`; a file says which format it is, so decryption needs no word for it. The examples in this book are written for a Unix shell (Linux, macOS); on Windows the program is `groovychacha.exe`, and the arguments are the same. On Linux and macOS a run with `sample.key` or `sample512.key` usually prints `WARNING: other users can read the key file: sample.key`: the file is public and has the mode of any other file of a checkout (@sec:rd-7).
+`hello.txt`, `hello.gcha` and `sample.key` are ASCII files. `hello.gcha` is a message in e-mail style, made with the eight keys of `sample.key` at the level `medium`; a file says its level, so decryption needs no word for it. The examples in this book are written for a Unix shell (Linux, macOS); on Windows the program is `groovychacha.exe`, and the arguments are the same. On Linux and macOS a run with `sample.key` usually prints `WARNING: other users can read the key file: sample.key`: the file is public and has the mode of any other file of a checkout (@sec:rd-7).
 
 For a quick demonstration in normal style, encrypt and decrypt a file:
 
 ```sh
-./groovychacha act=e in=myfile out=myfile.gcha key=sample512.key
-./groovychacha act=d in=myfile.gcha out=myfile.out key=sample512.key
+./groovychacha act=e in=myfile out=myfile.gcha key=sample.key
+./groovychacha act=d in=myfile.gcha out=myfile.out key=sample.key
 ```
-
-Encryption writes format 1.4.0, which takes a key file of eight keys such as `sample512.key`. A key file of four keys, such as `sample.key`, opens files of formats 1.2.0 and 1.0.0 and encrypts nothing.
 
 To see how to make a key file:
 
 ```sh
-cat sample512.key
+cat sample.key
 ```
 
 To get help:
@@ -115,7 +113,7 @@ Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, 
 
 | Word | Variable in the environment | Used when | What it does |
 |---|---|---|---|
-| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` ([@sec:rd-1-the-file-formats; @sec:rd-2-5]). |
+| `level=medium`, `level=high`, `level=max` | `GROOVYCHACHA_LEVEL=medium`, `GROOVYCHACHA_LEVEL=high`, `GROOVYCHACHA_LEVEL=max` | encrypting | Sets how many 512-bit blocks share their three ChaCha20 keys: 256 (`medium`), 32 (`high`) or 1 (`max`). Without the word or the variable the level is `medium` ([@sec:rd-1-the-file-format; @sec:rd-2-5]). |
 | `argon2i` | `GROOVYCHACHA_ARGON2I=1` | encrypting with `phrase` | Derives the key from the phrase with Argon2i (2 GiB, 6 passes, 4 lanes). This is also what happens without a word (@sec:rd-7). |
 | `argon2id` | `GROOVYCHACHA_ARGON2ID=1` | encrypting with `phrase` | Derives the key with Argon2id (2 GiB, 1 pass, 4 lanes), which is about four times faster (@sec:rd-7). |
 | `requirelock` | `GROOVYCHACHA_REQUIRE_LOCK=1` | with `phrase`, both ways | Stops with error 15 if the 2 GiB of the phrase derivation cannot be locked in RAM (@sec:rd-8). |
@@ -127,30 +125,29 @@ Every run needs the first four: what to do (`act=e` encrypts, `act=d` decrypts, 
 - `phrase` together with `key=` is error 9: the key comes from the phrase or from the key file, and a key file next to a phrase would not be used.
 - `argon2i` or `argon2id` when encrypting with `key=` is error 10: there is no phrase. The two variables are ignored with `key=`.
 - `level=` with a value that names no level is error 4, when encrypting and when decrypting; `level=` twice is error 9.
-- There is no word for a format: encryption writes format 1.4.0. `format=`, as every word that the program does not know, is error 4, and `GROOVYCHACHA_FORMAT` is not read.
-- A key file must fit the format: eight keys for formats 1.4.0 and 1.3.0, four for formats 1.2.0 and 1.0.0 (@sec:rd-7). One that does not is error 5, when encrypting and when decrypting, so encrypting takes a key file of eight keys or a phrase. A phrase fits every format.
-- Decryption needs none of the words. The file says which format it is, its level, and for a phrase which Argon2 variant made its key; `level=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_LEVEL` is not read.
+- There is no word for a format: the program writes format 1.4.0. `format=`, as every word that the program does not know, is error 4, and `GROOVYCHACHA_FORMAT` is not read.
+- A key file holds eight keys (@sec:rd-7). One that does not is error 5, when encrypting and when decrypting.
+- Decryption needs none of the words. The file says its level, and for a phrase which Argon2 variant made its key; `level=`, `argon2i` and `argon2id` given when decrypting change nothing, and `GROOVYCHACHA_LEVEL` is not read.
 
 @Sec:rd-9 lists the error levels.
 
-## The file formats {#sec:rd-1-the-file-formats}
+## The file format {#sec:rd-1-the-file-format}
 
-A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. That is why an e-mail message starts with `*BEGIN GroovyChaCha 1.4.0 message`, `*BEGIN GroovyChaCha 1.3.0 message`, `*BEGIN GroovyChaCha 1.2.0 message` or `*BEGIN GroovyChaCha 1.0.0 message`, and a binary file with the bytes `G`, `C`, 1, 0x40, the bytes `G`, `C`, 1, 0x30, the bytes `G`, `C`, 1, 0x20 or the bytes `G`, `C`, 1, 0 (the major version of the format, then minor times 16 plus patch).
+A file format has its own version, which is separate from the program's. A format is named after the release that introduced it, and later releases that read it keep that name. The program writes and reads format 1.4.0. A binary file of it starts with the bytes `G`, `C`, 1, 0x40 (the major version of the format, then minor times 16 plus patch), and an e-mail message with the line `*BEGIN GroovyChaCha 1.4.0 message`.
 
-| | Format 1.4.0 | Format 1.3.0 | Format 1.2.0 | Format 1.0.0 |
-|---|---|---|---|---|
-| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream | the same as format 1.4.0, with three keys per block, made from the salt and the block number | one ChaCha20 layer on a 256-bit block, with a 256-bit tweak per block as its ChaCha20 key, made from the salt and the block number | the same as format 1.2.0, with the tweak made from the block number |
-| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase | the same as format 1.4.0 | 256 bits: a key file of four keys, or Argon2 output from a phrase | the same as format 1.2.0 |
-| Authentication | HMAC-SHA-512, 512-bit key and tag | the same as format 1.4.0 | HMAC-SHA-256, 256-bit key and tag | the same as format 1.2.0 |
-| Written | always, with n = 8 (`medium`, the default), 5 (`high`) or 0 (`max`) | no | no | no |
-| Read | always: decryption takes the format from the file, and n, from 0 to 16, from its header | always | always | always |
-| A binary file starts with | the bytes `G`, `C`, 1, 0x40 | the bytes `G`, `C`, 1, 0x30 | the bytes `G`, `C`, 1, 0x20 | the bytes `G`, `C`, 1, 0 |
-| An e-mail message starts with | `*BEGIN GroovyChaCha 1.4.0 message` | `*BEGIN GroovyChaCha 1.3.0 message` | `*BEGIN GroovyChaCha 1.2.0 message` | `*BEGIN GroovyChaCha 1.0.0 message` |
-| Read by | release 1.4.0 and later | release 1.3.0 and later | release 1.2.0 and later | every release |
-| Smallest file | 205 bytes | 204 bytes | 100 bytes | 100 bytes |
+| | Format 1.4.0 |
+|---|---|
+| Cipher | three ChaCha20 streams on a 512-bit block, with three 256-bit keys per segment of 2^n blocks, made from the salt and the segment number, and a nonce for each stream |
+| Key | 512 bits: a key file of eight keys, or Argon2 output from a phrase |
+| Authentication | HMAC-SHA-512, 512-bit key and tag |
+| n | written as 8 (`medium`, the default), 5 (`high`) or 0 (`max`); read from the header of the file, from 0 to 16 |
+| Read by | release 1.4.0 and later |
+| Smallest file | 205 bytes |
 
-Release 1.3.0 reads formats 1.0.0 to 1.3.0, releases 1.2.0 to 1.2.3 formats 1.0.0 and 1.2.0, and releases 1.0.0 to 1.1.1 format 1.0.0 only: a file of a later format stops them with error 13, and its e-mail text with error 8. A file for someone else is of format 1.4.0, so both sides need release 1.4.0 or later. A key file of four keys opens formats 1.2.0 and 1.0.0, one of eight keys formats 1.4.0 and 1.3.0, and a phrase opens all four. Never give a key file of eight keys to a release before 1.3.0 (@sec:rd-7).
+The format is frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to this one. Which values of n the program writes is not part of the format: a file holds its n, and a release that reads the format reads every n from 0 to 16.
 
-The four formats are frozen: a change to the bytes of a file or to their meaning is a format with a name and magic bytes of its own, added next to these. Which values of n the program writes is not part of the format: a file of format 1.4.0 holds its n, and a release that reads the format reads every n from 0 to 16.
+The rules that turn a typed phrase into a key (@sec:rd-7) are part of the format. They make a phrase give the same key on every system, and they stay as they are for as long as the format is read.
 
-The rules that turn a typed phrase into a key (@sec:rd-7) are part of every format. They make a phrase give the same key on every system, and they stay as they are for as long as a format that uses them is read.
+## Files of earlier releases {#sec:rd-1-files-of-earlier-releases}
+
+The file formats GroovyChaCha 1.0.0, 1.2.0 and 1.3.0 are supported up to release 1.3.0, which reads all three; this release reads none of them, and stops at such a file with error 13 and at its e-mail text with error 8. To keep such a file, decrypt it with release 1.3.0 and encrypt the plain text again with this release. Should a security problem be found that concerns them, a fix can come as a release from a branch of release 1.3.0. Never give a key file of eight keys to a release before 1.3.0: it reads only the first four keys, and a file made that way is protected by those 256 bits alone. For the same reason, never make a key file of eight keys by adding four keys to a key file of four that has been used: make a new one (@sec:rd-7).

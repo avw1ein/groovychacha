@@ -1,6 +1,6 @@
 ---
 name: make-release
-description: Make a GroovyChaCha release. Use when asked to make, cut, publish or tag a release, bump the version, or "release X.Y.Z". Knows the two separate versions (program version vs file format versions; the program writes format 1.4.0 at three levels and reads four formats, 1.0.0, 1.2.0, 1.3.0 and 1.4.0), the files each one touches, how a format is added next to the others, the local checks, the release commit on a branch whose build workflow must pass before the merge, the tag-triggered release workflow on the Linux, macOS and Windows runners (x86-64 and arm64) with its interop check, SBOMs, attestations and checksums, the book (a new one, or that of an earlier release: CI_BOOK), and what to do when something fails.
+description: Make a GroovyChaCha release. Use when asked to make, cut, publish or tag a release, bump the version, or "release X.Y.Z". Knows the two separate versions (program version vs file format version; the program reads and writes format 1.4.0, at three levels), the files each one touches, how a new format is added next to it, the local checks, the release commit on a branch whose build workflow must pass before the merge, the tag-triggered release workflow on the Linux, macOS and Windows runners (x86-64 and arm64) with its interop check, SBOMs, attestations and checksums, the book (a new one, or that of an earlier release: CI_BOOK), and what to do when something fails.
 ---
 
 # Making a GroovyChaCha release
@@ -36,58 +36,46 @@ the owner the commands.
 
 ## Two versions, never mix them up
 
-[src/version.h](../../../src/version.h) holds the program version and, for every file format, a name and a
-magic:
+[src/version.h](../../../src/version.h) holds the program version and the name and magic of the file format:
 
-| | Program version | File format versions |
+| | Program version | File format version |
 |---|---|---|
-| Constant | `PACKAGE_VERSION` | For each format a name and a magic (`'G','C', major, minor*16+patch`): `FORMAT_NAME_100` (`"GroovyChaCha 1.0.0"`) with `MAGIC_100`, `FORMAT_NAME_120` (`"GroovyChaCha 1.2.0"`) with `MAGIC_120`, `FORMAT_NAME_130` (`"GroovyChaCha 1.3.0"`) with `MAGIC_130`, and `FORMAT_NAME_140` (`"GroovyChaCha 1.4.0"`) with `MAGIC_140` |
-| Meaning | The release you are making | The on-disk container of a format, its e-mail tags, its key labels, the messages of its tweaks or of the keys of its blocks or segments, the size of its key file, the values of a field of its header that it accepts (n of format 1.4.0, 0 to 16), and the rules that turn a phrase into bytes (with their Unicode tables) |
-| Changes | Every release | Never. A format that exists stays as it is; a release can add a format next to the others |
+| Constant | `PACKAGE_VERSION` | `FORMAT_NAME` (`"GroovyChaCha 1.4.0"`) and `MAGIC` (`'G','C', major, minor*16+patch`) |
+| Meaning | The release you are making | The on-disk container of the format, its e-mail tags, its key labels, the messages of the keys of its segments, the size of its key file, the values of a field of its header that it accepts (n, 0 to 16), and the rules that turn a phrase into bytes (with their Unicode tables) |
+| Changes | Every release | Never. The format stays as it is; a release can add a new format next to it |
 | Named after | The release | The release that *introduced* the format; later releases keep that name |
 | Git tag | `vX.Y.Z` | none |
 
-The program reads four formats and writes one: format 1.0.0; format 1.2.0, which also puts the salt of
-the file in the message of every tweak; format 1.3.0, three ChaCha20 streams on blocks of 64 bytes with a key
-of 512 bits, HMAC-SHA-512 and a key file of eight keys; and format 1.4.0, format 1.3.0 with three keys for
-every segment of $2^n$ blocks in the place of three for every block, with n in the header. Encryption writes
-format 1.4.0 alone, at the level that the word `level=` or the variable `GROOVYCHACHA_LEVEL` names: `medium`
-(n = 8, `DEFAULT_LEVEL` in [src/common.h](../../../src/common.h)) when neither asks, `high` (n = 5) or `max`
-(n = 0). There is no word for a format. Decryption takes the format from the magic or from the tag lines of
-the e-mail text, and in format 1.4.0 n from the header, any n from 0 to 16. The tests make files of the older
-formats with `seal_frozen` in [test/seal_frozen.cpp](../../../test/seal_frozen.cpp). The table `FORMATS` in
-[src/common.cpp](../../../src/common.cpp) gives each format its name, version, magic, whether the salt is in
-the message of its tweaks or keys of a block, the number of keys of its key file, and the lengths of its
-salt, nonces, block, header and tag.
+The program reads and writes one format, 1.4.0: three ChaCha20 streams on blocks of 64 bytes with a key of
+512 bits, HMAC-SHA-512 and a key file of eight keys, with three keys for every segment of $2^n$ blocks and n
+in the header. Encryption writes it at the level that the word `level=` or the variable `GROOVYCHACHA_LEVEL`
+names: `medium` (n = 8, `DEFAULT_LEVEL` in [src/common.h](../../../src/common.h)) when neither asks, `high`
+(n = 5) or `max` (n = 0). There is no word for a format. Decryption checks the magic or the tag lines of the
+e-mail text, and takes n from the header, any n from 0 to 16. Files of earlier releases open with release
+1.3.0, and a fix for them can come as a release from a branch of release 1.3.0 (README.md, section 1, "Files
+of earlier releases"); this skill has no steps for such a release: they are written when one is needed.
 
-- **The formats are frozen.** `hello.gcha` and `test/format-1.0.0/` (format 1.0.0), `test/format-1.2.0/`
-  (format 1.2.0), `test/format-1.3.0/` (format 1.3.0) and `test/format-1.4.0/` (format 1.4.0) are never
-  regenerated; a release that does not add a format leaves every format name and magic, the labels, the range
-  of n and the fixtures alone. Which n a level writes is not part of the format; a change to it is the
-  owner's decision. If
-  `test_e2e` fails on a fixture, or a stored known answer of `test_primitives` fails, a format *was* changed
-  by accident: stop and tell the owner; do not regenerate a fixture or update an answer to make the test
-  pass.
-- **A new format is added next to the older ones, which stay readable.** Nothing that changes the bytes of
-  a file is done under the name of a format that exists. Whether encryption still writes an older format is
-  the owner's decision; the program writes format 1.4.0 alone. A phrase opens every format; a key file opens
-  the formats of its size, four keys formats 1.2.0 and 1.0.0 and eight keys formats 1.3.0 and 1.4.0
-  (`sample.key` and `sample512.key` are the samples).
-- The name of a format is hashed into its keys and its tweaks. Changing it makes every existing file of that
-  format unreadable.
+- **The format is frozen.** `hello.gcha` and `test/format-1.4.0/` are never regenerated; a release that does
+  not add a format leaves the format name and magic, the labels, the range of n and the fixtures alone. Which
+  n a level writes is not part of the format; a change to it is the owner's decision. If `test_e2e` fails on
+  a fixture, or a stored known answer of `test_primitives` fails, the format *was* changed by accident: stop
+  and tell the owner; do not regenerate a fixture or update an answer to make the test pass.
+- **A new format is added next to format 1.4.0, which stays readable.** Nothing that changes the bytes of a
+  file is done under the name of a format that exists. Which format encryption writes is the owner's
+  decision. A phrase opens a file of the format; a key file must have eight keys (`sample.key` is the
+  sample).
+- The name of the format is hashed into its keys. Changing it makes every existing file of the format
+  unreadable.
 - Byte 3 of a magic is `minor*16+patch`, so minor and patch of a format number must each be 0-15.
-- Example: program 1.1.1 writes e-mail messages that start with `*BEGIN GroovyChaCha 1.0.0 message`.
-  Program 1.2.0 writes that line when asked for `format=1.0.0` and `*BEGIN GroovyChaCha 1.2.0 message`
-  otherwise, and so does 1.2.1. Program 1.3.0 writes `*BEGIN GroovyChaCha 1.3.0 message` when nothing asks.
-  Program 1.4.0 writes `*BEGIN GroovyChaCha 1.4.0 message` at every level, and so will a later 1.4.1. That
-  is correct, not a stale string.
-- **A format can be added ahead of its release.** Compare the format names in the tree with the last release
-  (`git diff vPREV -- src/version.h`): a `FORMAT_NAME_N` that the last release does not have means that the
-  release you are making introduces format N. Its version must then equal the format's number, the work of
+- Example: program 1.4.0 writes e-mail messages that start with `*BEGIN GroovyChaCha 1.4.0 message` at every
+  level, and so will a later 1.4.1 or 1.5.0 that adds no format. That is correct, not a stale string.
+- **A format can be added ahead of its release.** Compare the format name in the tree with the last release
+  (`git diff vPREV -- src/version.h`): a format name that the last release does not have means that the
+  release you are making introduces that format. Its version must then equal the format's number, the work of
   the appendix is already done (check it: fixtures in `test/format-N/`, `ctest --preset ci`), and what is
-  left is section 3, with release notes that start by saying that format N is added, that the older formats
-  are unchanged, and which releases cannot read its files. Formats 1.2.0 and 1.3.0 were prepared this way
-  before their releases, and so is format 1.4.0.
+  left is section 3, with release notes that start by saying that format N is added, which formats the
+  release reads and writes, and which releases cannot read its files. Format 1.4.0 was prepared this way
+  before its release.
 
 ## 1. Find out what you need (ask what is missing)
 
@@ -129,16 +117,15 @@ salt, nonces, block, header and tag.
 2. Update the program version in the document titles (line 1 of README.md, STRUCTURE.md, TESTING.md,
    ANALYSIS.md, VISUALIZATION.md) and in the first line of the section *What is supported* of SECURITY.md
    (`Release X.Y.Z and main`); when the release adds a format, that section says what the release reads
-   and writes, as it says it of `main` before. Leave every `1.0.0`, `1.2.0`, `1.3.0` and `1.4.0` that names a
-   *format* alone (`GroovyChaCha 1.0.0` to `GroovyChaCha 1.4.0` in labels, tag lines and messages,
-   `test/format-1.0.0` to `test/format-1.4.0`, the words `format=1.0.0`, `format=1.2.0` and `format=1.3.0`
-   where the changelog names them, the magics). A program version that is also the number of a format (1.2.0,
-   1.3.0, 1.4.0) cannot be told from it by a pattern: read each hit of
+   and writes, as it says it of `main` before. Leave every `1.4.0` that names the *format* alone
+   (`GroovyChaCha 1.4.0` in labels, tag lines and messages, `test/format-1.4.0`, the magic), and the releases
+   and formats that the section "Files of earlier releases" of README.md, the lead of CHANGELOG.md and the
+   sections of released versions name. A program version that is also the number of a format (1.4.0) cannot
+   be told from it by a pattern: read each hit of
    `grep -rn "1\.[0-9]\.[0-9]" --include='*.md' --include='*.h' --include='*.cpp' . | grep -v '^./.git/'`.
 3. Add the `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` below `## [Unreleased]` (move what is there),
-   beginning with a bold line on the file formats: unchanged, or which format is added (then also that the
-   older formats are unchanged and still read, whether they are still written, and which earlier releases
-   cannot read the files of the added one).
+   beginning with a bold line on the file format: unchanged, or which format is added (then also which
+   formats the release reads and writes, and which earlier releases cannot read the files of the added one).
 4. Nothing else carries the version: the usage banner, the test of the usage text, the SBOM and the title
    page of the book read `PACKAGE_VERSION`.
 5. Bring the book in step (the skill update-book has the steps). The new section of `CHANGELOG.md` goes into
@@ -278,97 +265,86 @@ qemu-aarch64 -cpu max "$d/groovychacha-X.Y.Z-linux-arm64" act=dm in=hello.gcha o
 
 ## Appendix: a release that adds a file format
 
-Only on explicit instruction. A format that exists is never changed: its files stay readable, its labels,
-tweak message and magic stay as they are, and its fixtures are never regenerated. What cannot be
+Only on explicit instruction. A format that exists is never changed: its files stay readable, its labels, the
+messages of its keys and its magic stay as they are, and its fixtures are never regenerated. What cannot be
 done under the name of a format that exists, and so needs a format of its own: a change to the cipher, the
-key derivation, the message of a tweak, the padding, the header layout, what the MAC covers, the meaning of
-the KDF parameter bytes, the Argon2 construction, the labels, the e-mail encoding, or which bytes a phrase
-becomes (`canonical_phrase`, the Unicode tables).
+key derivation, the messages of the keys, the padding, the header layout, what the MAC covers, the meaning of
+the KDF parameter bytes or of n, the Argon2 construction, the labels, the e-mail encoding, or which bytes a
+phrase becomes (`canonical_phrase`, the Unicode tables).
 
-Let `N` be the number of the new format (normally the release version). Formats 1.2.0, 1.3.0 and 1.4.0
-were added this way; the commits of the branches `format-1.2.0`, `format-1.3.0` and `format-1.4.0` show
-every step: for 1.3.0 SHA-512 and HMAC-SHA-512 copied from SillyDES, the format in the program, the known
-answers and the unit tests, the default with the end-to-end tests, the constant-time checks, the fuzzer and
-the interop, the fixtures, and the documents; for 1.4.0 the format in the program next to the others, its
-known answers and unit tests, the levels on the command line with the older formats read only and their
-sealing moved to the tests, the fixtures, and the documents.
+Let `N` be the number of the new format (normally the release version). Format 1.4.0 was added this way, next
+to the formats before it; the commits of the branch `format-1.4.0` show every step: the format in the program
+next to the others, its known answers and unit tests, the levels on the command line with the formats before
+it read only and their sealing moved to the tests (`test/seal_frozen.cpp`), the fixtures, and the documents.
 
-1. `src/version.h`: set `PACKAGE_VERSION`, and add `FORMAT_NAME_N "GroovyChaCha N"` with
-   `MAGIC_N = { 'G', 'C', major, (minor << 4) | patch }` (1.0.0 is `{ 'G','C', 1, 0x00 }`, 1.2.0 is
-   `{ 'G','C', 1, 0x20 }`, 1.3.0 is `{ 'G','C', 1, 0x30 }`, 1.4.0 is `{ 'G','C', 1, 0x40 }`). Leave the names and magics that are there. Every name has 18 characters, which
-   the label buffers of `src/keys.cpp` and `src/groovychacha_cipher.cpp` assume (a `static_assert` says so).
-2. The program, next to what is there. Formats 1.2.0 and 1.0.0 share one cipher, `GroovyChaChaCipher`, and
-   one `derive_keys`, each with the format as a parameter. Formats 1.3.0 and 1.4.0, whose key, block and
-   streams differ, share `GroovyChaChaCipher512` with a subclass each (`GroovyChaChaCipher130`, one block to
-   a segment, and `GroovyChaChaCipher140`), have `derive_keys_130` and `derive_keys_140`, and share
-   `keys_512`, `crypt_512` and `open_512` in `src/container.cpp`, which `seal` and `unseal` call. A format
-   that changes only labels or messages can be a parameter of the code there is; one that changes sizes or
-   the cipher gets code of its own next to it:
-   - `src/common.h`: a value in `enum Format`. `src/common.cpp`: a row in `FORMATS` (name, version, magic,
-     whether the salt is in the message of a tweak, the keys of a key file, the lengths of salt, nonces,
-     block, header and tag), and its name in the message of error 13.
-   - `src/armor.cpp`: the format in the loop of `low2high`.
+1. `src/version.h`: set `PACKAGE_VERSION`, and add the name and magic of format N next to those of format
+   1.4.0; with two formats each name and magic carries the number of its format (`FORMAT_NAME_140` and
+   `MAGIC_140`, `FORMAT_NAME_N` and `MAGIC_N = { 'G', 'C', major, (minor << 4) | patch }`; 1.4.0 is
+   `{ 'G','C', 1, 0x40 }`). Every name has 18 characters, which the label buffers of `src/keys.cpp` and
+   `src/groovychacha_cipher.cpp` assume (a `static_assert` says so). `tools/gen_sbom.sh` reads every
+   `FORMAT_NAME` and `FORMAT_NAME_*` from `version.h` by itself.
+2. The program, next to what is there. Format 1.4.0 has one cipher, `GroovyChaChaCipher`, one `derive_keys`,
+   and `seal` and `unseal` in `src/container.cpp`. A format that changes only labels or messages can be a
+   parameter of that code; one that changes sizes or the cipher gets code of its own next to it:
+   - Which format a file is: `unseal` by the magic of a binary file, `low2high` in `src/armor.cpp` by the
+     BEGIN line of an e-mail text, and the message of error 13 names the formats that are read.
    - What the format changes, in every implementation of what it touches: for ChaCha20 both the portable
      code and the vector code (`src/chacha20.cpp`, `src/chacha20_x86.cpp`, `src/chacha20_arm.cpp`). The key
-     files (four keys or eight) and the Argon2 output (32 or 64 bytes) stay as they are unless the change
-     is to them; a key file must fit its format (`check_keys` in `src/keys.cpp`, error 5), and a new size
-     of key file comes with a sample key file of that size, as `sample512.key` came with format 1.3.0.
+     file of eight keys and the Argon2 output of 64 bytes stay as they are unless the change is to them; a
+     key file must fit its format (`readkeyfile` in `src/keys.cpp`, error 5), and a new size of key file
+     comes with a sample key file of that size.
    - `src/main.cpp`: the formats in the usage text, and the words of the command line that the format
      needs, as `level=` came with format 1.4.0.
-   - Which format `seal` in `src/container.cpp` writes changes only if the owner decides that encryption
-     writes the new format. The code that wrote the format before then goes to `seal_frozen` in
-     `test/seal_frozen.cpp`, so that the tests can still make its files, as the sealing of formats 1.0.0,
-     1.2.0 and 1.3.0 did with format 1.4.0. It changes no file that exists.
-   - `tools/gen_sbom.sh` reads every `FORMAT_NAME_*` from `version.h` by itself.
-3. Known answers for the keys, the tweaks and the blocks of the new format in `test/test_primitives.cpp`,
-   next to those of the other formats, with the same inputs. Take them from an implementation that shares
-   no code with the program (Python's `hmac` and `hashlib` with the ChaCha20 of the `cryptography` library,
-   and `openssl kdf` for Argon2), never from the failure message of a test. The stored answers of the other
-   formats do not change; one that does means that a format that exists was changed.
+   - Which format `seal` writes changes only if the owner decides that encryption writes the new format. The
+     code that wrote format 1.4.0 then goes to the tests, so that they can still make its files. It changes
+     no file that exists.
+3. Known answers for the keys and the blocks of the new format in `test/test_primitives.cpp`, next to those
+   of format 1.4.0, with the same inputs. Take them from an implementation that shares no code with the
+   program (Python's `hmac` and `hashlib` with the ChaCha20 of the `cryptography` library, and `openssl kdf`
+   for Argon2), never from the failure message of a test. The stored answers of format 1.4.0 do not change;
+   one that does means that a format that exists was changed.
 4. The constant-time checks: the new code in `test/ct_valgrind.cpp` and `test/ct_timing.cpp`, its function
    names in the report of `tools/ct_branches.sh`, its files in both path lists of
    `.github/workflows/constant-time.yml` (TESTING.md sections 3 and 5).
 5. The owner calls the format frozen. Then, and only then, the fixtures of the new format: written once
-   with the build that has the final format, and never again. The files of the other formats are not
-   touched: `git status` and
-   `git diff vPREV -- hello.gcha test/format-1.0.0 test/format-1.2.0 test/format-1.3.0 test/format-1.4.0`
-   must show nothing. This is the recipe that made `test/format-1.3.0/`, from the text of `hello.gcha`
-   (`test_e2e` expects it to start with `Hello,`); `test/format-1.2.0/` was made the same way, with
-   `sample.key`:
+   with the build that has the final format, and never again. The files of format 1.4.0 are not touched:
+   `git status` and `git diff vPREV -- hello.gcha test/format-1.4.0` must show nothing. This is the recipe
+   that made `test/format-1.4.0/`, from the text of the `hello.gcha` before it (`test_e2e` expects it to
+   start with `Hello,`):
    ```sh
    P="The quick brown fox jumps over the lazy dog, again and again."
    G=build/ci/groovychacha   # the build that has the format
-   $G act=dm in=hello.gcha out=/tmp/hello.txt key=sample.key   # hello.gcha is a 1.0.0 file and stays one
-   mkdir test/format-1.3.0
-   $G act=e  in=/tmp/hello.txt out=test/format-1.3.0/hello.bin key=sample512.key   # the key file of the size of the format
-   echo "$P" | $G act=em in=/tmp/hello.txt out=test/format-1.3.0/hello-phrase.gcha phrase                 # Argon2i, the default
+   $G act=dm in=hello.gcha out=/tmp/hello.txt key=sample.key   # hello.gcha is a file of format 1.4.0 and stays one
+   mkdir test/format-N
+   $G act=e  in=/tmp/hello.txt out=test/format-N/hello.bin key=sample.key   # a key file of the size of the format
+   echo "$P" | $G act=em in=/tmp/hello.txt out=test/format-N/hello-phrase.gcha phrase                 # Argon2i, the default
    U=$(build/ci/test_e2e --nfc-phrase)   # the non-ASCII phrase of the tests
-   printf '%s\n' "$U" | $G act=em in=/tmp/hello.txt out=test/format-1.3.0/hello-utf8-phrase.gcha phrase   # Argon2i, the default
-   echo "$P" | $G act=em in=/tmp/hello.txt out=test/format-1.3.0/hello-argon2id-phrase.gcha phrase argon2id
-   chmod 644 test/format-1.3.0/*   # the program writes its output with mode 0600
+   printf '%s\n' "$U" | $G act=em in=/tmp/hello.txt out=test/format-N/hello-utf8-phrase.gcha phrase   # Argon2i, the default
+   echo "$P" | $G act=em in=/tmp/hello.txt out=test/format-N/hello-argon2id-phrase.gcha phrase argon2id
+   chmod 644 test/format-N/*   # the program writes its output with mode 0600
    rm /tmp/hello.txt
    ```
-   No line has a format word, because format 1.3.0 is what that build writes when nothing asks.
-   `test/format-1.4.0/` was made the same way at the level `medium`, and has beside it the 300 blocks of text
-   of `segments.txt`, encrypted with `sample512.key` at the three levels (`segments-medium.bin`,
+   No line has a format word: the recipe takes the format that the build writes when nothing asks.
+   `test/format-1.4.0/` was made this way at the level `medium`, and has beside it the 300 blocks of text of
+   `segments.txt`, encrypted with `sample.key` at the three levels (`segments-medium.bin`,
    `segments-high.bin`, `segments-max.bin`, with `level=`) and at n = 1, which no level writes, by an
-   implementation that shares no code with the program (`segments-n1.bin`). Check the result: each binary
-   file starts with the magic, each e-mail text with `*BEGIN GroovyChaCha N message`, header bytes 4 to 7 are
-   `15 01 04 00` for the key file and the Argon2id file and `15 06 04 01` for the two Argon2i files, byte 8 of
-   a file of format 1.4.0 is its n, and the implementation of item 3 opens every file to its text.
-6. `test/test_e2e.cpp`: `golden_files` decrypts the files of `test/format-N/` next to those of the other
-   formats; a `Shape` for the format (name, magic, sizes, key file), with `round_trips` and `block_tests`,
-   and in `encrypt_in` the way its files are made (the program for the format that it writes, `seal_frozen`
-   for the others); `levels` and `formats` for the words and the variables of the command line, what is
-   written when nothing asks, and the files with the magic or the tag lines of another format; `marks_of` for the keys of a block of the format in the residue scan; the
-   interop cases, so that files of every format travel; the cases and the seeds of the fuzzer
-   (`test/fuzz_parsers.cpp` and the seeds in `CMakeLists.txt`). The tests of the other formats stay.
-7. The Unicode tables stay as they are: the formats that exist use them, and other tables give other keys
-   for some phrases. Do not run `regenerate_unicode`.
-8. Docs: every document that names the formats, the cipher or the sizes (README, SECURITY, STRUCTURE,
-   TESTING, ANALYSIS, VISUALIZATION), this skill (the table of formats, the list of fixtures, the recipe),
-   the frozen formats and their fixtures in `.github/copilot-instructions.md` and in STRUCTURE.md section
-   10, and CHANGELOG. Every document says what is known now (`.github/copilot-instructions.md`).
-9. Then sections 3 to 6. State in the release notes that format N is added, that the older formats are
-   unchanged and still read, whether they are still written, and which earlier releases cannot read the
-   files of format N.
+   implementation that shares no code with the program (`segments-n1.bin`); `hello.gcha` is the e-mail form
+   of its `hello.bin`, made by the `high2low` of the program. Check the result: each binary file starts with
+   the magic, each e-mail text with `*BEGIN GroovyChaCha N message`, header bytes 4 to 7 are `15 01 04 00`
+   for the key file and the Argon2id file and `15 06 04 01` for the two Argon2i files, and the implementation
+   of item 3 opens every file to its text.
+6. `test/test_e2e.cpp`: `golden_files` decrypts the files of `test/format-N/` next to those of format 1.4.0; a
+   `Shape` for the format (name, magic, sizes, key file) next to `WRITTEN`, with `round_trips` and
+   `block_tests`, and in `encrypt_in` the way its files are made; `levels` and `the_format` for the words and
+   the variables of the command line, what is written when nothing asks, and the files with the magic or the
+   tag lines of another format; `marks_of` for the keys of the format in the residue scan; the interop cases,
+   so that files of every format travel; the cases and the seeds of the fuzzer (`test/fuzz_parsers.cpp` and
+   the seeds in `CMakeLists.txt`). The tests of format 1.4.0 stay.
+7. The Unicode tables stay as they are: format 1.4.0 uses them, and other tables give other keys for some
+   phrases. Do not run `regenerate_unicode`.
+8. Docs: every document that names the format, the cipher or the sizes (README, SECURITY, STRUCTURE,
+   TESTING, ANALYSIS, VISUALIZATION), this skill (the table of versions, the fixtures, the recipe), the
+   frozen formats and their fixtures in `.github/copilot-instructions.md` and in STRUCTURE.md section 10,
+   and CHANGELOG. Every document says what is known now (`.github/copilot-instructions.md`).
+9. Then sections 3 to 6. State in the release notes that format N is added, which formats the release reads
+   and writes, and which earlier releases cannot read the files of format N.

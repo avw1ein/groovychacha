@@ -1,18 +1,18 @@
 # Keys {#sec:rd-7}
 
-There are two sorts of keys: a key file with eight random keys, or a phrase from which the key is derived. A key file of four keys opens the files of formats 1.2.0 and 1.0.0 that were made with it. Everything that matters about choosing and handling them is in this section.
+There are two sorts of keys: a key file with eight random keys, or a phrase from which the key is derived. Everything that matters about choosing and handling them is in this section.
 
 ## Key file {#sec:rd-7-key-file}
 
 ```sh
-key=sample512.key
+key=sample.key
 ```
 
-Examine the file `sample512.key` to see how to construct a key file. It's an ASCII file with eight 64-bit keys in hexadecimal: eight lines of 16 hexadecimal digits, 64 bytes in all, which make the 512-bit key K of formats 1.4.0 and 1.3.0. Every bit counts. A key file for formats 1.2.0 and 1.0.0, such as `sample.key`, has four such lines, 32 bytes, which make a 256-bit key. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, and spaces and tabs before a key are allowed. After the fourth key, the next line that is neither empty nor a comment decides: when it starts with a key, the file has eight keys, and the next three such lines must start with keys as well; when it starts with anything else, the file has four keys, and that line and the rest are not read, as the text after the keys of `sample.key` is not. What follows the eighth key is not read. So a fifth key with a typing error that makes it no key, a missing digit for example, makes a file of eight keys one of four, which formats 1.4.0 and 1.3.0 refuse. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (@sec:rd-8).
+Examine the file `sample.key` to see how to construct a key file. It's an ASCII file with eight 64-bit keys in hexadecimal: eight lines of 16 hexadecimal digits, 64 bytes in all, which make the 512-bit key K. Every bit counts. A key is the first word of its line; what follows it on the line is a comment. Empty lines and lines that start with `;` are skipped, and spaces and tabs before a key are allowed. The first eight lines that are neither empty nor a comment must start with a key each, and what follows the eighth key is not read, as the text after the keys of `sample.key` is not. The lines may end in LF, CR LF or CR, and the file may start with a byte order mark or be UTF-16 with one, as some editors write it. A key file written by Windows PowerShell 5.1 with `>` is UTF-16 with a byte order mark, which the program reads; so is one from PowerShell 7 (UTF-8) or a Windows editor. Anything else is error 5, and the message names the file, never its contents. The program reads the key file into memory that is locked in RAM where the system allows it and wiped after use (@sec:rd-8).
 
-The key file must fit the format: formats 1.4.0 and 1.3.0 take a key file of eight keys, formats 1.2.0 and 1.0.0 one of four. One that does not fit is error 5, when encrypting and when decrypting, before any key is used, and the message names the file and the number of keys the format needs, for example `ERROR#5: Faulty keyfile: four.key (format 1.4.0 needs eight keys)`, which is what encrypting with a key file of four keys gives. The program never takes half of a key file of eight keys as a key of 256 bits, and never makes a key of 512 bits from four keys.
+A key file with fewer than eight keys, or with a key that is not 16 hexadecimal digits, is error 5, when encrypting and when decrypting, before any key is used, and the message names the file and what it needs, for example `ERROR#5: Faulty keyfile: four.key (eight keys of 16 hexadecimal digits needed)`. The program never makes a key of 512 bits from fewer keys.
 
-Fill it with random values; eight random keys give formats 1.4.0 and 1.3.0 their full 512 bits, and keys typed by hand have far fewer. On Linux and macOS this command makes a key file of eight keys from `/dev/urandom`:
+Fill it with random values; eight random keys give the key its full 512 bits, and keys typed by hand have far fewer. On Linux and macOS this command makes a key file of eight keys from `/dev/urandom`:
 
 ```sh
 (umask 077; od -An -v -tx1 -N64 /dev/urandom | tr -d ' \n' | fold -w16 | tr a-f A-F > my.key)
@@ -33,9 +33,7 @@ FCD6DF7AF0CEC049
 
 Give every key file a name of its own: the command replaces a file `my.key` that is already there, and the files encrypted with the old keys cannot be opened after that; a file that is replaced also keeps its old mode. On Windows, take 128 random hexadecimal digits from a password manager and write them as eight lines of 16.
 
-A key file of four keys, such as `sample.key`, holds the 256-bit key of formats 1.2.0 and 1.0.0. It opens the files of those formats that were made with it, and the program encrypts nothing with it: keep it for as long as you keep those files.
-
-**Never give a key file of eight keys to a release before 1.3.0.** Releases 1.0.0 to 1.2.3 read the first four keys of such a file, ignore the rest, and encrypt with those four as a key of 256 bits. A file made that way is protected by the first half of your key alone: about 2^256 guesses instead of 2^512, about 2^128 on a quantum computer. Whoever finds that half needs a search of only 2^256 more for the other half, and then opens your files of formats 1.4.0 and 1.3.0 as well. For the same reason, never make a key file of eight keys by adding four keys to a key file of four that has been used: make a new one with the command above. From release 1.3.0 on, the program refuses a key file of eight keys for formats 1.2.0 and 1.0.0 (error 5).
+**Never give a key file to a release before 1.3.0** (@sec:rd-1-files-of-earlier-releases): such a release reads the first four keys, and whoever finds those 256 bits needs a search of only 2^256 more for the other half, and then opens every file of the key.
 
 Keep the key file where only you can read it, and keep a copy in a safe place: without it the files cannot be opened.
 
@@ -47,11 +45,11 @@ WARNING: other users can read the key file: my.key
 
 It is a warning on the error stream, not an error: the run goes on and the level at its end is the same. `chmod 600 my.key` makes the file yours alone; if others may have read it, make a new key file and encrypt with that. The warning follows the mode that the system reports for the file, not that of its folder, and a file system without such modes (FAT, some network mounts) can report a file as readable by all whatever you do. On Windows, who may read a file is in its access list, which the program does not examine, so there is no warning.
 
-**NEVER use `sample512.key` or `sample.key` for real data.** They are published together with this program, so anyone can decrypt what you encrypt with them. They are meant for the demonstration in @sec:rd-1 only.
+**NEVER use `sample.key` for real data.** It is published together with this program, so anyone can decrypt what you encrypt with it. It is meant for the demonstration in @sec:rd-1 only.
 
 ## Phrase {#sec:rd-7-phrase}
 
-Put `phrase` on the command line instead of `key=` (and, if you want the program to refuse to run when the 2 GiB table could be swapped out, `requirelock` after it; @sec:rd-8). The program prompts for a phrase of 20 to 1000 characters. The key is derived with Argon2 (RFC 9106), a slow function that needs 2 GiB of memory, and a random salt, so the same phrase gives different keys for every file and every guess costs an attacker that memory as well. Argon2 gives the key K of the file: 64 bytes in formats 1.4.0 and 1.3.0, 32 bytes in formats 1.2.0 and 1.0.0. If the machine cannot provide 2 GiB, the program stops with error 7 rather than running with less (@sec:rd-9 says how that is decided). The time that the derivation takes passes again when a file is opened.
+Put `phrase` on the command line instead of `key=` (and, if you want the program to refuse to run when the 2 GiB table could be swapped out, `requirelock` after it; @sec:rd-8). The program prompts for a phrase of 20 to 1000 characters. The key is derived with Argon2 (RFC 9106), a slow function that needs 2 GiB of memory, and a random salt, so the same phrase gives different keys for every file and every guess costs an attacker that memory as well. Argon2 gives the key K of the file, 64 bytes. If the machine cannot provide 2 GiB, the program stops with error 7 rather than running with less (@sec:rd-9 says how that is decided). The time that the derivation takes passes again when a file is opened.
 
 **Argon2i and Argon2id.** The program has two variants of Argon2, and a file says in its header which one made its key:
 
@@ -84,21 +82,21 @@ What stays different: upper and lower case, and characters that only look alike,
 - **Windows terminals:** the console is supported (the tests type through a pseudo-console, which Windows Terminal uses as well); the program reads the phrase from the console as UTF-16 and turns it into UTF-8. A terminal that presents standard input as a plain pipe (for example mintty without a pseudo-console) shows the phrase as it is typed and does not ask twice; the key is still right.
 - In a Windows console, Ctrl+Z at the start of a line ends the input, as Ctrl+D does in a Linux or macOS terminal; either gives error 10 when no phrase was typed.
 
-Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for every format.
+Characters assigned in Unicode after version 18.0.0 are not folded, and the folding stays as it is for as long as the format is read (@sec:rd-1-the-file-format).
 
-**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. The cipher cannot be stronger than the phrase: ordinary text carries only 1 to 1.5 bits per character, so a 20-character sentence is worth 20 to 30 bits and even a long one stays far below the 512 bits of the key of formats 1.4.0 and 1.3.0, or the 256 bits of the others. Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
+**The phrase is the guessable part of the system, because a person chooses it.** A phrase a person can remember follows the patterns of a language, which is exactly what a guessing program tries first. The cipher cannot be stronger than the phrase: ordinary text carries only 1 to 1.5 bits per character, so a 20-character sentence is worth 20 to 30 bits and even a long one stays far below the 512 bits of the key. Every guess costs the attacker one Argon2 run with 2 GiB of memory, on one file. Typing errors, reuse of a phrase from elsewhere, and writing it down where it can be found are the other usual ways a phrase fails, and no cipher fixes them.
 
 **So: let a password manager generate a random string, store it there, and use that as the phrase.** How long the string must be depends on the characters it draws from:
 
 | Target | Printable ASCII (95 characters) | Letters and digits (62) | Hexadecimal (16) | Diceware words (7776) |
 |---|---|---|---|---|
 | 128 bits | 20 | 22 | 32 | 10 |
-| 256 bits (the key of formats 1.2.0 and 1.0.0) | 39 | 43 | 64 | 20 |
-| 512 bits (the key of formats 1.4.0 and 1.3.0) | 78 | 86 | 128 | 40 |
+| 256 bits | 39 | 43 | 64 | 20 |
+| 512 bits (the key K) | 78 | 86 | 128 | 40 |
 
 The 20-character minimum is sized for such random input: 20 random printable ASCII characters carry about 131 bits. The 1000 characters that a phrase may hold are many times what any row of this table asks for.
 
-Against a quantum computer the effective strength of a phrase halves (Grover's algorithm): for 128 bits of post-quantum security, the level of a 256-bit key, take the 256-bit row, and for 256 bits, the level of the 512-bit key of formats 1.4.0 and 1.3.0, the 512-bit row.
+Against a quantum computer the effective strength of a phrase halves (Grover's algorithm): for 128 bits of post-quantum security, the level of a 256-bit key, take the 256-bit row, and for 256 bits, the level of the 512-bit key K, the 512-bit row.
 
 Details are in @part:security. If you must rely on memory alone, use a long sentence that exists nowhere else, and treat it as the lesser option it is.
 
