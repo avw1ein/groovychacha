@@ -73,13 +73,18 @@ void Sha512::update(const uint8_t *p, size_t n)
 void Sha512::final(uint8_t out[64])
 {
   uint64_t bits = total * 8;
-  uint8_t pad = 0x80;
-  update(&pad, 1);
-  pad = 0;
-  while (fill != 112) update(&pad, 1);
-  uint8_t len[16] = {0};
-  for (int i = 0; i < 8; i++) len[8 + i] = (uint8_t)(bits >> (56 - 8 * i));
-  update(len, 16);
+  // FIPS 180-4, section 5.1.2: a one bit, zeros, and the length in bits as 16 bytes, of which the first 8
+  // are zero here. With more than 111 bytes in the last block the length goes into a block of its own.
+  buf[fill++] = 0x80;
+  if (fill > 112) {
+    memset(buf + fill, 0, sizeof buf - fill);
+    block(buf);
+    fill = 0;
+  }
+  memset(buf + fill, 0, 120 - fill);
+  for (int i = 0; i < 8; i++) buf[120 + i] = (uint8_t)(bits >> (56 - 8 * i));
+  block(buf);
+  fill = 0;
   for (int i = 0; i < 8; i++)
     for (int j = 0; j < 8; j++) out[8 * i + j] = (uint8_t)(h[i] >> (56 - 8 * j));
 }

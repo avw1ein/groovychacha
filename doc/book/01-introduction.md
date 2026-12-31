@@ -28,4 +28,4 @@ Features:
 - Linux, macOS and Windows on x86-64 and arm64, the same file format: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-512, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
-- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 212 MB/s at `medium`, 115 MB/s at `high` and 48 MB/s at `max` (@sec:rd-2-5).
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 210 MB/s at `medium`, 131 MB/s at `high` and 62 MB/s at `max` (@sec:rd-2-5).

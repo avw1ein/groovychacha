@@ -314,6 +314,22 @@ int main()
   check("sha512 a million a", sha512(std::string(1000000, 'a')),
         "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
 
+  // The padding at every fill of the last block: the hash of the hashes of 257 messages of 0 to 256 bytes, byte i
+  // of the message of n bytes being 7i + n mod 256. The value is that of Python's hashlib.
+  {
+    std::string all;
+    for (int n = 0; n <= 256; n++) {
+      Sha512 s;
+      uint8_t m[256], o[64];
+      for (int i = 0; i < n; i++) m[i] = (uint8_t)(7 * i + n);
+      s.update(m, (size_t)n);
+      s.final(o);
+      all.append((const char *)o, sizeof o);
+    }
+    check("sha512 of 0 to 256 bytes", sha512(all),
+          "3138757684caea1cb7fd3c1c5b41d9346c262bcdc8de8a6959c1c3c667cd19a3fca271650ba06211ff63294e86545242edf2f737cb3ec0a2fe6afbd97512efd8");
+  }
+
   uint8_t mac512[64];
   const std::string msg = "what do ya want for nothing?";
   Hmac512((const uint8_t *)"Jefe", 4).mac((const uint8_t *)msg.data(), msg.size(), mac512);

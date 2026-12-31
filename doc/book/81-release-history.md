@@ -13,6 +13,20 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## Unreleased {#sec:cl-unreleased}
 
+The file format does not change.
+
+### Changed {-}
+
+- **SHA-512 writes its padding in one step.** `Sha512::final` fills the end of the last block at once instead of
+  byte by byte. The hashes and the files are the same, on every CPU. The keys of the segments are hashes of short
+  messages, so the levels with many segments gain: on one core 16 MiB encrypt at about 131 MB/s at `high`, where
+  release 1.4.0 has 115 MB/s, and at about 62 MB/s at `max`, where it has 48 MB/s; `medium` takes as long as
+  in release 1.4.0 (@sec:an-13).
+
+### Added {-}
+
+- **A known answer for the padding of SHA-512**: the messages of 0 to 256 bytes, against Python's `hashlib`.
+
 ## Version 1.4.0 (2026-12-31) {#sec:cl-1-4-0}
 
 **Format GroovyChaCha 1.4.0 is added, and it is the one format that this release reads and writes**, at one

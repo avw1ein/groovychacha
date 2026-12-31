@@ -202,11 +202,11 @@ file or a diagram without its figure; it runs no test of the program. What to lo
 - **The timing test.** Read the |t| of every line, not only the verdict: a |t| that grows from scale 1 to
   scale 10 is a leak; one that jumps between runs is a busy machine.
 - **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, the build of the `ci` preset,
-  which uses AVX2, best of three). The program, on one core (`taskset`), on 2026-12-31: with a key file 16 MiB takes 0.079 s to encrypt and 0.069 s to decrypt at `medium`, about
-  212 MB/s, 0.146 s and 0.139 s at `high`, about 115 MB/s, and 0.346 s and 0.340 s at `max`, about 48 MB/s;
-  1 MiB takes 0.008 s each way at `medium`, 0.013 s at `high`, and 0.028 s and 0.026 s at `max`. With
-  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.140 s and 0.132 s at `medium`, about 120 MB/s, 0.205 s and
-  0.193 s at `high`, about 82 MB/s, and 0.408 s and 0.398 s at `max`, about 41 MB/s: at `medium` the keys
+  which uses AVX2, best of three). The program, on one core (`taskset`), on 2026-12-31: with a key file 16 MiB takes 0.080 s to encrypt and 0.071 s to decrypt at `medium`, about
+  210 MB/s, 0.128 s and 0.119 s at `high`, about 131 MB/s, and 0.270 s and 0.256 s at `max`, about 62 MB/s;
+  1 MiB takes 0.009 s and 0.008 s at `medium`, 0.013 s and 0.012 s at `high`, and 0.023 s and 0.021 s at `max`. With
+  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.138 s and 0.130 s at `medium`, about 122 MB/s, 0.186 s and
+  0.178 s at `high`, about 90 MB/s, and 0.328 s and 0.318 s at `max`, about 51 MB/s: at `medium` the keys
   take three SHA-512 compressions for a whole segment, and the three ChaCha20 blocks and the tag of every
   block set the speed, so there the vector code makes the program faster; at `high` the keys take three
   compressions for every four blocks, more than the tag. The
