@@ -12,6 +12,19 @@ namespace {
 // Blocks per call of chacha20_blocks: as many as the widest vector code takes at once.
 enum { BATCH = 8 };
 
+// p ^= ks for n bytes, n a multiple of 8, by words of 64 bits; memcpy keeps it free of alignment and aliasing
+// rules, and the byte order of the machine does not change an XOR.
+void xor_words(uint8_t *p, const uint8_t *ks, size_t n)
+{
+  for (size_t i = 0; i < n; i += 8) {
+    uint64_t a, b;
+    memcpy(&a, p + i, 8);
+    memcpy(&b, ks + i, 8);
+    a ^= b;
+    memcpy(p + i, &a, 8);
+  }
+}
+
 }  // namespace
 
 GroovyChaChaCipher::GroovyChaChaCipher(const uint8_t tweakkey[32], const uint8_t nonce[NONCE_LEN], Format format, const uint8_t salt[SALT_LEN])
@@ -126,7 +139,7 @@ void GroovyChaChaCipher130::crypt(uint8_t *p, size_t n, uint64_t first) const
     }
     for (int st = 0; st < STREAMS_130; st++) {
       chacha20_blocks(keys[st], (uint32_t)s, nonce_[st], ks, m);
-      for (size_t i = 0; i < BLOCK_LEN_130 * m; i++) p[BLOCK_LEN_130 * b + i] ^= ks[i];
+      xor_words(p + BLOCK_LEN_130 * b, ks, BLOCK_LEN_130 * m);
     }
     b += m;
   }

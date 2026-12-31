@@ -55,10 +55,12 @@ void block(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uin
 
 }  // namespace
 
+// The CPU is asked once, on the first call: CPUID and XGETBV cost more than a batch of blocks.
 bool chacha20_vector_available()
 {
 #if defined(CHACHA20_AVX2)
-  return cpu_has_avx2();
+  static const bool avx2 = cpu_has_avx2();
+  return avx2;
 #elif defined(CHACHA20_NEON)
   return true;
 #else
