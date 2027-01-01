@@ -33,7 +33,7 @@ struct Args {
 void usage()
 {
   write_message(MSG_OUT,
-    "GroovyChaCha " PACKAGE_VERSION " Copyright (C) by Andy van Wezel 2026\n\n"
+    "GroovyChaCha " PACKAGE_VERSION " Copyright (C) by Andy van Wezel 2026-2027\n\n"
     "Usage: groovychacha act=e|d|em|dm in=infile out=outfile phrase|key=keyfile\n"
     "                [level=medium|high|max] [argon2i|argon2id] [requirelock]\n"
     " e            Encryption.\n"

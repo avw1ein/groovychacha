@@ -1,6 +1,6 @@
 # GroovyChaCha 1.5.0
 
-Copyright (C) by Andy van Wezel, 2026.
+Copyright (C) by Andy van Wezel, 2026-2027.
 Released under the MIT License (see [LICENSE](LICENSE)).
 
 ## Contents
