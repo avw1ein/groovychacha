@@ -10,9 +10,11 @@
 #include "platform.h"
 #include "sha512_simd.h"
 
-#if defined(GROOVYCHACHA_SHA512) && (defined(__x86_64__) || defined(_M_X64))
+// The build defines one of these for each of the two files that it has. A universal macOS build has the arm64
+// file only, and compiles this file for both architectures.
+#if defined(GROOVYCHACHA_SHA512_X86) && (defined(__x86_64__) || defined(_M_X64))
 #define SHA512_INSTRUCTIONS sha512_compress_x86
-#elif defined(GROOVYCHACHA_SHA512) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__ARM_BIG_ENDIAN)
+#elif defined(GROOVYCHACHA_SHA512_ARM) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__ARM_BIG_ENDIAN)
 #define SHA512_INSTRUCTIONS sha512_compress_arm
 #endif
 
