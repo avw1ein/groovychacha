@@ -7,7 +7,7 @@ description: Make a GroovyChaCha release. Use when asked to make, cut, publish o
 
 A release is a **version tag** `vX.Y.Z` on `main`. Pushing the tag runs
 [release.yml](../../workflows/release.yml) on five runners: it builds and tests
-`groovychacha-X.Y.Z-linux-x86_64` on `ubuntu-22.04` and `groovychacha-X.Y.Z-linux-arm64` on `ubuntu-22.04-arm` (both
+`groovychacha-X.Y.Z-linux-x86_64` on `ubuntu-24.04` and `groovychacha-X.Y.Z-linux-arm64` on `ubuntu-24.04-arm` (both
 static PIEs), `groovychacha-X.Y.Z-macos-universal` on `macos-26` (arm64 and x86-64 in one file, macOS 11 or
 later, ad hoc signed with the hardened runtime, not notarized), and `groovychacha-X.Y.Z-windows-x86_64.exe` on
 `windows-2025-vs2026` and `groovychacha-X.Y.Z-windows-arm64.exe` on `windows-11-arm` (MSVC, the C++ runtime
@@ -106,7 +106,7 @@ of earlier releases"); this skill has no steps for such a release: they are writ
   (`git merge-base --is-ancestor origin/main HEAD`), `gh auth status` works.
 - The tag is new: `git fetch origin --tags`, then `git tag -l vX.Y.Z` and `git ls-remote --tags origin vX.Y.Z`
   are both empty.
-- The tools: g++ and clang++, cmake 3.21 or newer, ninja, valgrind (with `valgrind/memcheck.h`),
+- The tools: g++, g++-14 and clang++, cmake 3.21 or newer, ninja, valgrind (with `valgrind/memcheck.h`),
   g++-aarch64-linux-gnu, g++-s390x-linux-gnu, g++-mingw-w64-x86-64, qemu-user with qemu-user-binfmt, binutils
   for aarch64 (objdump), pandoc and LuaLaTeX for the book (doc/README.md), and free memory for the phrase tests: 2.5 GiB for each that runs at once
   (`tools/check_local.sh` shares out what there is).

@@ -38,7 +38,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Lin
     groovychacha_add_flag(-mbranch-protection=standard)  # PAC and BTI
     # The linker writes the BTI marker only when every object of the link has it, and a CPU with BTI
     # then stops the program at an indirect branch into code without landing pads. -z force-bti would
-    # write the marker over a C library built without BTI (the static glibc of Ubuntu 22.04 and 24.04),
+    # write the marker over a C library built without BTI (the static glibc of Ubuntu 24.04),
     # so the marker is left to the linker. GROOVYCHACHA_BTI says whether this toolchain gives it: a small
     # program, linked as the program is (static or not), read back; the hardening test holds the
     # program to it.

@@ -89,8 +89,8 @@ jobs:
           macos=$(tools/ci_record.sh macos "$INPUT_MACOS" "$CI_MACOS")
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "The macOS binary: $macos." >> "$GITHUB_STEP_SUMMARY"
-          build='{"name":"linux-x86_64","os":"ubuntu-22.04","ext":""},{"name":"linux-arm64","os":"ubuntu-22.04-arm","ext":""}'
-          interop='{"name":"linux-x86_64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}'
+          build='{"name":"linux-x86_64","os":"ubuntu-24.04","ext":""},{"name":"linux-arm64","os":"ubuntu-24.04-arm","ext":""}'
+          interop='{"name":"linux-x86_64","os":"ubuntu-24.04"},{"name":"linux-arm64","os":"ubuntu-24.04-arm"}'
           if [ "$macos" = true ]; then
             build="$build"',{"name":"macos-universal","os":"macos-26","ext":""}'
             interop="$interop"',{"name":"macos-universal","os":"macos-26"},{"name":"macos-universal","os":"macos-15-intel"}'
@@ -225,7 +225,7 @@ jobs:
           name: changelog-notes
           path: notes
 
-  # The targets come from prepare: linux-x86_64 on ubuntu-22.04, linux-arm64 on ubuntu-22.04-arm,
+  # The targets come from prepare: linux-x86_64 on ubuntu-24.04, linux-arm64 on ubuntu-24.04-arm,
   # macos-universal on macos-26 (with macOS), windows-x86_64 on windows-2025-vs2026 and windows-arm64 on
   # windows-11-arm.
   build:
@@ -242,7 +242,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Linux: the preset ci (Ninja, warnings are errors), static: the C and C++ libraries are in the
-      # binary (built on Ubuntu 22.04, whose glibc is the one it carries). macOS: the preset universal
+      # binary (built on Ubuntu 24.04, whose glibc is the one it carries, with its GCC 14). macOS: the preset universal
       # (arm64 and x86-64 in one file, macOS 11 or later), signed ad hoc with the hardened runtime; the
       # arm64 runner tests its own slice here, the job interop runs the x86-64 slice on an Intel runner.
       # Windows: MSVC, warnings are errors, the C++ runtime linked in; on arm64 the hardening test insists that DIT is set (the
@@ -255,6 +255,7 @@ jobs:
           case "${{ matrix.name }}" in
             linux-*)
               command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
+              export CXX=g++-14
               cmake --preset ci -DGROOVYCHACHA_STATIC=ON
               cmake --build --preset ci
               ctest --preset ci --parallel 4

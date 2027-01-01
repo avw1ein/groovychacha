@@ -4,7 +4,7 @@
 # Builds and tests on a push of a branch that changes more than documents, and by hand, on Linux, macOS
 # and Windows runners of both architectures, and checks that the files made by each build open with
 # every other build. Among the builds are the five of the release, with the commands of release.yml:
-# the static Linux builds on Ubuntu 22.04, the universal macOS build, and MSVC on Windows.
+# the static Linux builds with GCC 14, the universal macOS build, and MSVC on Windows.
 #
 # The job gate looks for the record of a passed run for the same code (tools/ci_record.sh: the
 # fingerprint of every file but the documents). If there is one, as after the merge of a branch that
@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cxx: [g++, clang++]
+        cxx: [g++-14, clang++]
     runs-on: ubuntu-24.04
     env:
       CXX: ${{ matrix.cxx }}
@@ -107,20 +107,20 @@ jobs:
       # The SBOM describes the binary built above, so it is generated here and kept as an artifact.
       - run: cmake --build --preset ci --target sbom
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.cxx == 'g++'
+        if: matrix.cxx == 'g++-14'
         with:
           name: groovychacha-sbom
           path: build/ci/groovychacha.cdx.json
       - name: Files for the other systems (interop)
-        if: matrix.cxx == 'g++'
+        if: matrix.cxx == 'g++-14'
         run: build/ci/test_e2e build/ci/groovychacha . --interop-make interop linux-x64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.cxx == 'g++'
+        if: matrix.cxx == 'g++-14'
         with:
           name: interop-linux-x64
           path: interop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.cxx == 'g++'
+        if: matrix.cxx == 'g++-14'
         with:
           name: bin-linux-x64
           path: |
@@ -133,6 +133,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04-arm
+    env:
+      CXX: g++-14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
@@ -153,7 +155,7 @@ jobs:
             build/ci/test_e2e
 
   # The Linux program as it is released: a static PIE that needs no library of the system, built as
-  # release.yml builds it, on Ubuntu 22.04. The whole suite runs on that binary (the preloaded residue
+  # release.yml builds it, with the GCC 14 and the C library of Ubuntu 24.04. The whole suite runs on that binary (the preloaded residue
   # scan is left out: it needs the dynamic loader; the scan binary does the same search).
   linux-static:
     needs: gate
@@ -161,8 +163,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    env:
+      CXX: g++-14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
@@ -180,6 +184,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
+    env:
+      CXX: g++-14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
@@ -194,6 +200,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
+    env:
+      CXX: g++-14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }

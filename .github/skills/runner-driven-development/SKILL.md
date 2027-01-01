@@ -9,11 +9,11 @@ GroovyChaCha has five workflows, on Linux, macOS and Windows runners of both arc
 
 | Workflow | Starts on | Jobs | Runners |
 |---|---|---|---|
-| [build.yml](../../workflows/build.yml) | a push of a branch that changes more than documents; by hand | 21: gate, Linux gcc and clang, arm64, static (2, on Ubuntu 22.04 as in the release), portable ChaCha20, sanitizers, macOS universal (arm64 and Intel), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds), record; without macOS (`CI_MACOS`) 17, interop 5 x 5 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [build.yml](../../workflows/build.yml) | a push of a branch that changes more than documents; by hand | 21: gate, Linux gcc and clang, arm64, static (2, with GCC 14 as in the release), portable ChaCha20, sanitizers, macOS universal (arm64 and Intel), Windows MSVC (x86-64, arm64), MinGW, interop (7 runners, 7 x 7 builds), record; without macOS (`CI_MACOS`) 17, interop 5 x 5 | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 | [constant-time.yml](../../workflows/constant-time.yml) | a push of a branch that changes the code it checks; by hand | 21: gate, Valgrind (2 architectures x 2 compilers x 3 levels, Linux), timing (6), sanitizers on macOS arm64, record; without macOS 18 | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 | [unicode.yml](../../workflows/unicode.yml) | a push of a branch that changes the text code or its tables; by hand | 1 | `ubuntu-24.04` |
 | [book.yml](../../workflows/book.yml) | a push of a branch that changes a document, `doc/`, `src/version.h` or the licences; by hand | 1: the check that the book is in step and its build, or nothing when `CI_BOOK` is `false` | `ubuntu-24.04` |
-| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | prepare, build (5), interop (6: the universal macOS binary on both Macs), book, attest (5), attest-book, publish; without macOS 4, 4 and 4 | `ubuntu-22.04`, `ubuntu-22.04-arm`, `ubuntu-24.04`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
+| [release.yml](../../workflows/release.yml) | a tag `vX.Y.Z` (the release); by hand (a dry run that publishes nothing) | prepare, build (5), interop (6: the universal macOS binary on both Macs), book, attest (5), attest-book, publish; without macOS 4, 4 and 4 | `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm` |
 
 What starts what:
 
@@ -253,10 +253,9 @@ gh run download <id> --dir <directory outside the working tree>               # 
 ## Changes to the workflows
 
 - Actions are pinned to commit hashes, with the version in a comment.
-- The labels are pinned, never `*-latest` for a build: `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
-  release builds and the same builds in `build.yml` (the static binaries carry the glibc of Ubuntu 22.04),
-  `ubuntu-24.04` and `ubuntu-24.04-arm` for the other Linux jobs of `build.yml`, `constant-time.yml` and
-  `unicode.yml`, `ubuntu-24.04` for the book (`book.yml` and the job book of `release.yml`), `macos-26` (arm64) and `macos-15-intel` for macOS (never `macos-latest`),
+- The labels are pinned, never `*-latest` for a build: `ubuntu-24.04` and `ubuntu-24.04-arm` for the Linux
+  jobs of `build.yml`, `constant-time.yml`, `unicode.yml` and the release (the static binaries carry the
+  glibc of Ubuntu 24.04), which build with `g++-14` and `clang++`, named in the workflow, `ubuntu-24.04` for the book (`book.yml` and the job book of `release.yml`), `macos-26` (arm64) and `macos-15-intel` for macOS (never `macos-latest`),
   `windows-2025-vs2026` and `windows-11-arm` for Windows, `ubuntu-latest` for the jobs that build nothing
   (gate, record, and those of `release.yml`).
 - The Linux builds are those of the local check list (the presets, Ninja, `ctest --parallel`); the macOS

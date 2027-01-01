@@ -40,7 +40,7 @@ know:
   widened by a shift (`sel64` in `src/text.cpp`). gcc at `-O2` can also compute a public address
   from two values that both depend on the secret and cancel, which Valgrind reports as well: a loop counter
   compared with a secret length is therefore a mask that is gathered while the table is read. Run
-  `ctest -L constant-time` with both compilers at `-DGROOVYCHACHA_OPT_LEVEL=0`, `2` and `3` (@sec:te-1) before a
+  `ctest -L constant-time` with the three compilers at `-DGROOVYCHACHA_OPT_LEVEL=0`, `2` and `3` (@sec:te-1) before a
   change to that file is committed.
 - **A division by two can be a division instruction.** clang for arm64 without optimisation can make `udiv`
   of a halving; the branch report allows no division in the code for a phrase, so the sort halves with a
@@ -183,9 +183,10 @@ file or a diagram without its figure; it runs no test of the program. What to lo
   residue test several times after a change near `scrub_stack` (@sec:te-3).
 - **Runner labels.** Every label is pinned, never `*-latest` for a build: `ubuntu-24.04`, `ubuntu-24.04-arm`,
   `macos-26` (arm64), `macos-15-intel`, `windows-2025-vs2026` and `windows-11-arm` for `build.yml` and
-  `constant-time.yml`, `ubuntu-24.04` for `unicode.yml` and the book; `ubuntu-22.04` and `ubuntu-22.04-arm` for the Linux
-  release builds (the glibc that the static binaries carry) and the same static builds in `build.yml`, with
-  the same two macOS and two Windows labels; `ubuntu-latest` for the jobs that build nothing. The macOS
+  `constant-time.yml`, `ubuntu-24.04` for `unicode.yml` and the book, and the same six labels for the release
+  builds, whose static Linux binaries carry the glibc of Ubuntu 24.04; `ubuntu-latest` for the jobs that build nothing.
+  The Linux jobs name their compiler: `g++-14`, which those images have next to their default GCC 13, and
+  `clang++`. The macOS
   runners are slow and scarce, so a run waits longer for them. The images behind a label are rebuilt weekly with newer tools; a push is what shows such a
   change. An arm64 or macOS job that no runner takes is cancelled by GitHub after 15 to 17 minutes ("not acquired by
   Runner of type hosted"); the runner monitor restarts it (the skill runner-driven-development).

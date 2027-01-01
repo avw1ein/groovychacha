@@ -133,7 +133,7 @@ Named, because the test machines cannot show them (details in @part:verification
   BTI is enforced where the file carries the marker (QEMU enforces it, as an arm64 CPU with BTI
   does; whether the kernel maps the program `PROT_BTI` is not observed). The marker is in the file
   when every part of the program has BTI: in a build with a C library built for BTI, and not in the
-  release binary, whose static C library (that of Ubuntu 22.04) has none, and the `memfd_secret` mapping, which QEMU does not provide;
+  release binary, whose static C library (that of Ubuntu 24.04) has none, and the `memfd_secret` mapping, which QEMU does not provide;
 - error 7 under a limit on the address space on arm64: QEMU does not hold the guest to such a
   limit, so that test is skipped there;
 - the `memfd_secret` mapping of the 2 GiB table itself: the test machine has a lock limit far below
