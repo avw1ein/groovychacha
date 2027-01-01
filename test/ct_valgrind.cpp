@@ -10,7 +10,7 @@
 // Run alone the program only exercises the same code and prints ok.
 //
 // In scope: ChaCha20 (the portable code, and the vector code where the build and the CPU have it),
-// SHA-512, HMAC-SHA-512, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
+// SHA-512 (the same two), HMAC-SHA-512, BLAKE2b, the MAC compare, the hex decoding of key files, the key derivation from a key
 // file and from a phrase through Argon2i, the cipher with its keys of the segments, padding, and seal, the key
 // file parts (the keys of a segment hold the salt, and the tweak key the nonces and n, all public), at every
 // level. The canonical form of a phrase (the
@@ -122,6 +122,20 @@ int main(int argc, char **argv)
     declassify(out, sizeof out);
     Hmac512(key, sizeof key).mac(msg, sizeof msg, out);
     declassify(out, sizeof out);
+    // The compression with a secret state and secret blocks: the portable code, and the code with the SHA-512
+    // instructions where the build has it and the CPU that Valgrind presents can run it. The two must agree.
+    printf("info: the code with the SHA-512 instructions is %s\n", sha512_instructions_available() ? "checked" : "not checked: the build or the CPU that Valgrind presents has none");
+    uint64_t state[2][8];
+    for (int ins = 0; ins < (sha512_instructions_available() ? 2 : 1); ins++) {
+      uint8_t blocks[256];
+      fill(blocks, sizeof blocks, 9);
+      fill((uint8_t *)state[ins], sizeof state[ins], 11);
+      secret(blocks, sizeof blocks);
+      secret(state[ins], sizeof state[ins]);
+      sha512_compress(state[ins], blocks, 2, ins == 1);
+      declassify(state[ins], sizeof state[ins]);
+      expect(memcmp(state[ins], state[0], sizeof state[0]) == 0, "SHA-512 compression, portable code and instructions");
+    }
   }
 
   // The MAC compare: a secret on either side; the outcome is the one thing that may become public.

@@ -81,12 +81,12 @@ $$\begin{aligned}\mathrm{Adv}(A)\;\le\;{}&\mathrm{Adv}^{\mathrm{H5}}\big(3(q+q_d
 
 | Level | Blocks of a year | Term of the streams, files of whole segments | Term of the streams, files of one block | Terms of HMAC-SHA-512, files of one block |
 |---|---|---|---|---|
-| `medium` | $2^{46.6}$ | $2^{217.4}$ | $2^{209.4}$ | $2^{464.4}$ |
-| `high` | $2^{45.9}$ | $2^{212.1}$ | $2^{210.1}$ | $2^{465.1}$ |
-| `max` | $2^{44.8}$ | $2^{211.2}$ | $2^{211.2}$ | $2^{466.2}$ |
+| `medium` | $2^{47.1}$ | $2^{216.9}$ | $2^{208.9}$ | $2^{463.9}$ |
+| `high` | $2^{46.7}$ | $2^{211.3}$ | $2^{209.3}$ | $2^{464.3}$ |
+| `max` | $2^{45.9}$ | $2^{210.1}$ | $2^{210.1}$ | $2^{465.1}$ |
 
   The difference from $2^{512}$ and $2^{256}$ is the search for one of many keys at once. @Sec:an-4 counts that the keys of the format, each tested at inputs of its own apart from the segments of files that draw one nonce, are not searched together, and @sec:an-3-2 makes that count part of a bound, in a model that takes HMAC-SHA-512 for a keyed random function: there the terms reach 1 at about $2^{512}$ evaluations of HMAC-SHA-512, and at about $2^{257.3}$ calls of the permutation of ChaCha20 up to $2^{44}$ files.
-- **The streams together.** The key of one stream does not tell a block from uniform: the block is that stream XORed with two others. Over the three streams, @sec:an-7-7 counts at $n = 0$ an advantage against one block of about $t^2/2^{768}$ for a work $t$ up to $2^{256}$, and of at most about $2^{-129.3}$ for any work: $2^{-84.5}$ for the blocks of a year at `max`. From $n = 1$ on two blocks of a segment fix the triple, and @sec:an-7-8 counts about $t^2/2^{768}$ up to $2^{256}$ and about $t/2^{512}$ beyond, which reaches 1 at $2^{512}$, the level of the search for $K$. These counts are heuristics, which take the streams for random functions of their keys.
+- **The streams together.** The key of one stream does not tell a block from uniform: the block is that stream XORed with two others. Over the three streams, @sec:an-7-7 counts at $n = 0$ an advantage against one block of about $t^2/2^{768}$ for a work $t$ up to $2^{256}$, and of at most about $2^{-129.3}$ for any work: $2^{-83.4}$ for the blocks of a year at `max`. From $n = 1$ on two blocks of a segment fix the triple, and @sec:an-7-8 counts about $t^2/2^{768}$ up to $2^{256}$ and about $t/2^{512}$ beyond, which reaches 1 at $2^{512}$, the level of the search for $K$. These counts are heuristics, which take the streams for random functions of their keys.
 - **A quantum computer with classical queries (Q1).** Every distinguisher runs $A$ once, from start to end, and answers classical queries. The bound therefore holds for an attacker with a quantum computer, with $\mathrm{Adv}^{\mathrm{H5}}$ and $\mathrm{Adv}^{\mathrm{S3}}$ taken over distinguishers with a quantum computer and classical queries.
 
 **What the bound does not cover.**

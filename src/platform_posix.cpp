@@ -78,6 +78,29 @@ bool cpu_has_avx2()
 #endif
 }
 
+// x86-64: CPUID leaf 7, subleaf 1, EAX bit 0. The instructions work on the 256-bit registers, for which
+// cpu_has_avx2 asks the OS. arm64: HWCAP bit 21 on Linux, FEAT_SHA512 on macOS. Other CPUs: false.
+bool cpu_has_sha512()
+{
+#if defined(__x86_64__)
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  if (!cpu_has_avx2() || !__get_cpuid_count(7, 0, &a, &b, &c, &d) || a < 1) return false;
+  return __get_cpuid_count(7, 1, &a, &b, &c, &d) && (a & 1u) != 0;
+#elif defined(__aarch64__) && defined(__APPLE__)
+  // macOS 11 knows the feature by the second name only.
+  int has = 0;
+  size_t len = sizeof has;
+  if (sysctlbyname("hw.optional.arm.FEAT_SHA512", &has, &len, nullptr, 0) == 0) return has != 0;
+  len = sizeof has;
+  return sysctlbyname("hw.optional.armv8_2_sha512", &has, &len, nullptr, 0) == 0 && has != 0;
+#elif defined(__aarch64__)
+  const unsigned long HWCAP_SHA512_BIT = 1ul << 21;
+  return (getauxval(AT_HWCAP) & HWCAP_SHA512_BIT) != 0;
+#else
+  return false;
+#endif
+}
+
 void secure_zero(void *p, size_t n)
 {
   if (!n) return;

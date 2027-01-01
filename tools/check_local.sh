@@ -26,7 +26,7 @@ OUT=build/check
 BUILDS=(
   "ci|cmake --preset ci|ctest --preset ci -j 4 && cmake --build --preset ci --target sbom|1|"
   "clang|cmake --preset ci -B build/clang -DCMAKE_CXX_COMPILER=clang++|ctest --test-dir build/clang --output-on-failure -V -j 4|1|"
-  "portable|cmake --preset ci -B build/portable -DGROOVYCHACHA_SIMD=OFF|ctest --test-dir build/portable --output-on-failure -V -j 4|1|"
+  "portable|cmake --preset ci -B build/portable -DGROOVYCHACHA_SIMD=OFF -DGROOVYCHACHA_SHA512=OFF|ctest --test-dir build/portable --output-on-failure -V -j 4|1|"
   "static|cmake --preset ci -B build/static -DGROOVYCHACHA_STATIC=ON|ctest --test-dir build/static --output-on-failure -V -j 4|1|"
   "static-g++-14|cmake --preset ci -B build/static-g++-14 -DCMAKE_CXX_COMPILER=g++-14 -DGROOVYCHACHA_STATIC=ON|ctest --test-dir build/static-g++-14 --output-on-failure -V -j 4|1|"
   "arm64|cmake --preset arm64|ctest --preset arm64 -j 4 && cmake --build --preset arm64 --target sbom|1|"
@@ -47,6 +47,7 @@ BUILDS=(
   "ct-clang++-O3|cmake --preset ci -B build/ct-clang++-O3 -DCMAKE_CXX_COMPILER=clang++ -DGROOVYCHACHA_OPT_LEVEL=3|ctest --test-dir build/ct-clang++-O3 -L constant-time --output-on-failure -V -j 4|0|"
   "unicode|tools/fetch_ucd.sh build/ucd && cmake --preset ci -B build/unicode -DGROOVYCHACHA_REGENERATE_UNICODE=\"\$ROOT/build/ucd\"|ctest --test-dir build/unicode -R unicode_check --output-on-failure|0|"
   "interop|true|interop|1|ci arm64"
+  "old-cpu|true|old_cpu|1|ci arm64"
   "timing|cmake --preset ci -B build/timing -DGROOVYCHACHA_TIMING_TESTS=ON -DGROOVYCHACHA_TIMING_SCALE=10|ctest --test-dir build/timing -R ct_timing --output-on-failure -V|0|"
 )
 
@@ -98,6 +99,28 @@ interop() {
     QEMU_LD_PREFIX=/usr/aarch64-linux-gnu build/arm64/test_e2e build/arm64/groovychacha . --interop-make "$dir" linux-arm64 &&
     build/ci/test_e2e build/ci/groovychacha . --interop-check "$dir" linux-x64,linux-arm64 &&
     QEMU_LD_PREFIX=/usr/aarch64-linux-gnu build/arm64/test_e2e build/arm64/groovychacha . --interop-check "$dir" linux-x64,linux-arm64
+}
+
+# The fallback to the portable code: the same binaries on CPUs that QEMU presents without the instructions that
+# the code for them needs (Nehalem: no AVX2 and no SHA-512 instructions; Haswell: AVX2 only; Cortex-A72: no
+# SHA-512 instructions). Each must say that it uses the portable SHA-512, pass the unit tests and open hello.gcha.
+old_cpu() {
+  local cpu dir=$ROOT/build/old-cpu run
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  cp sample.key "$dir/sample.key" && chmod 600 "$dir/sample.key" || return 1
+  for cpu in Nehalem Haswell cortex-a72; do
+    echo "== $cpu"
+    case $cpu in
+      cortex-*) run="qemu-aarch64 -L /usr/aarch64-linux-gnu -cpu $cpu build/arm64" ;;
+      *) run="qemu-x86_64 -cpu $cpu build/ci" ;;
+    esac
+    $run/test_primitives > "$dir/$cpu.txt" 2>&1 || { cat "$dir/$cpu.txt"; return 1; }
+    cat "$dir/$cpu.txt"
+    grep -q '^info: SHA-512 compression: portable code .* (what the program uses here' "$dir/$cpu.txt" || { echo "FAIL: not the portable SHA-512 on $cpu"; return 1; }
+    $run/groovychacha act=dm in=hello.gcha out="$dir/$cpu.out" key="$dir/sample.key" || return 1
+    cmp "$dir/$cpu.out" "$dir/Nehalem.out" && [ -s "$dir/$cpu.out" ] || return 1
+  done
+  cat "$dir/Nehalem.out"
 }
 
 pipeline() {

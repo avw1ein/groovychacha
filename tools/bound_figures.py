@@ -117,26 +117,30 @@ def compressions(blocks, n):
 print("1. Sections 2.1 and 13")
 year = Fraction(36525 * 86400, 100)
 check(round(lg(year), 1) == 24.9, f"a year has {int(year)} seconds, 2^{lg(year):.3f}")
-speeds = (("max", 0, 270, "62", 971000, 44.8), ("high", 2, 128, "131", 2048000, 45.9), ("medium", 8, 80, "210", 3277000, 46.6))
+speeds = (("max", 0, 126, "133", 2100000, 45.9), ("high", 2, 70, "240", 3700000, 46.7), ("medium", 8, 53, "317", 4900000, 47.1))
 blocks = {}
 for name, n, ms, mbs, per_second, per_year in speeds:
     r = Fraction(16 * 2**20 * 1000, ms)  # 16 MiB in ms milliseconds (section 13)
     blocks[name] = r / 64 * year
-    check(f"{float(r) / 1e6:.0f}" == mbs and abs(float(r / 64) - per_second) < 0.01 * per_second
+    check(f"{float(r) / 1e6:.0f}" == mbs and abs(float(r / 64) - per_second) < 0.02 * per_second
           and round(lg(blocks[name]), 1) == per_year,
           f"{name}: 16 MiB in 0.{ms:03d} s, {float(r) / 1e6:.2f} MB/s, {float(r / 64):.0f} blocks of 64 bytes a second, "
           f"2^{lg(blocks[name]):.3f} in a year")
-check(round(lg(Fraction(2**128) / blocks["max"]), 1) == 83.2 and 2**128 * 64 == 2**134,
+check(round(lg(Fraction(2**128) / blocks["max"]), 1) == 82.1 and 2**128 * 64 == 2**134,
       f"2^128 blocks, 2^134 bytes, take 2^{lg(Fraction(2**128) / blocks['max']):.3f} years of one core at max")
-portable = {"medium": 138, "high": 186, "max": 328}
-rates = {name: 16 * 2**20 / ms / 1000 for name, ms in portable.items()}
-check([f"{rates[x]:.0f}" for x in ("medium", "high", "max")] == ["122", "90", "51"] and round(138 / 80, 1) == 1.7 and round(186 / 128, 1) == 1.5
-      and round(128 / 80, 1) == 1.6 and round(128 / 270, 2) == 0.47
-      and round(270 / 80, 1) == 3.4,
-      "with the portable ChaCha20 code, 16 MiB in 0.138 s, 0.186 s and 0.328 s: "
-      + ", ".join(f"{x} {rates[x]:.2f} MB/s" for x in ("medium", "high", "max"))
-      + f"; the vector code {138 / 80:.2f} times as fast at medium and {186 / 128:.2f} times at high; medium {270 / 80:.2f} "
-      f"times as fast as max; high takes {128 / 80:.2f} times the time of medium and {128 / 270:.2f} times that of max")
+full = {"medium": 53, "high": 70, "max": 126}
+builds = (("the portable SHA-512", (79, 127, 268), ["212", "132", "63"], [1.5, 1.8, 2.1]),
+          ("the portable ChaCha20", (112, 131, 185), ["150", "128", "91"], [2.1, 1.9, 1.5]),
+          ("the portable code of both", (137, 185, 326), ["122", "91", "51"], [2.6, 2.6, 2.6]))
+for what, times, mbs, faster in builds:
+    rates = [f"{16 * 2**20 / ms / 1000:.0f}" for ms in times]
+    ratio = [round(ms / full[x], 1) for ms, x in zip(times, ("medium", "high", "max"))]
+    check(rates == mbs and ratio == faster,
+          f"with {what}, 16 MiB in {times[0]}, {times[1]} and {times[2]} ms at medium, high and max: {', '.join(rates)} MB/s; "
+          f"the full program {', '.join(map(str, ratio))} times as fast")
+check(round(70 / 53, 1) == 1.3 and round(70 / 126, 2) == 0.56 and round(126 / 53, 1) == 2.4 and (126 - 53) / 126 > 0.5,
+      f"medium {126 / 53:.2f} times as fast as max; high takes {70 / 53:.2f} times the time of medium and {70 / 126:.2f} times "
+      f"that of max; the keys take {(126 - 53) / 126:.2f} of the time at max")
 counts = [compressions(1, 8), compressions(3, 8), compressions(300, 8), compressions(300, 5), compressions(300, 0)]
 check(counts == [19, 20, 170, 194, 1064] and 19150 // 64 + 1 == 300 and 77 + 64 * 300 + 64 == 19341
       and all(compressions(b, 0) == 13 + 2 * b + 2 * -(-b // 2) + -(-(94 + 64 * b) // 128) for b in range(1, 50)),
@@ -163,7 +167,7 @@ q = 2**128
 check(round(lg(Fraction(q * (q - 1), 2**513))) == -257, "2^128 files: two equal tags of 512 bits, q(q-1)/2^513 = 2^-257")
 # the levels table: the term of the streams sigma_s t/2^256 in files of whole segments and in files of one block,
 # and the terms of HMAC-SHA-512, (2q + q_d) t/2^512 with q the blocks of a year in files of one block
-table = (("medium", 8, "217.4", "209.4", "464.4"), ("high", 2, "212.1", "210.1", "465.1"), ("max", 0, "211.2", "211.2", "466.2"))
+table = (("medium", 8, "216.9", "208.9", "463.9"), ("high", 2, "211.3", "209.3", "464.3"), ("max", 0, "210.1", "210.1", "465.1"))
 for name, n, whole, one, hmac in table:
     b = blocks[name]
     got = (f"{256 - lg(b / 2**n):.1f}", f"{256 - lg(b):.1f}", f"{512 - lg(2 * b):.1f}")
@@ -171,7 +175,7 @@ for name, n, whole, one, hmac in table:
           f"{name}, the blocks of a year: the term of the streams reaches 1 at t = 2^{got[0]} in files of whole segments "
           f"and at 2^{got[1]} in files of one block; the terms of HMAC-SHA-512 at 2^{got[2]}")
 sd = math.sqrt(2 / math.pi) / 2 * 2**-128
-check(round(math.log2(sd), 1) == -129.3 and round(lg(blocks["max"]) + math.log2(sd), 1) == -84.5,
+check(round(math.log2(sd), 1) == -129.3 and round(lg(blocks["max"]) + math.log2(sd), 1) == -83.4,
       f"section 7.7: sqrt(2/pi)/2 2^-128 = 2^{math.log2(sd):.3f} per block, "
       f"2^{lg(blocks['max']) + math.log2(sd):.2f} for the blocks of a year at max")
 

@@ -13,6 +13,30 @@ the text of the GitHub Release (the skill make-release, `.github/skills/make-rel
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
+**The file format does not change**: the program reads and writes format GroovyChaCha 1.4.0, and releases 1.4.0,
+1.4.1 and this one open each other's files.
+
+### Added
+
+- **SHA-512 uses the SHA-512 instructions of the CPU** where it has them: on x86-64 (Linux and Windows) and on
+  arm64 (Linux, macOS on Apple silicon, and Windows). The program asks the CPU when it runs; on a CPU without them
+  it uses the portable code, as release 1.4.1 does, and the files are the same. On one core of an Intel Core
+  Ultra 7 265, 16 MiB encrypt at about 317 MB/s at `medium`, 240 MB/s at `high` and 133 MB/s at `max`, where
+  the portable SHA-512 gives about 212, 132 and 63 MB/s (ANALYSIS.md, section 13).
+- **The CMake options `GROOVYCHACHA_SHA512` and `GROOVYCHACHA_SHA512_REQUIRED`**: the first set to OFF builds the
+  portable SHA-512 only, the second stops a build whose compiler cannot make the code for the instructions.
+- **Tests of both codes of SHA-512**: against each other on random states and blocks, in the constant-time tests,
+  on CPUs without the instructions that QEMU presents, and a check that the program holds the instructions in
+  that code only.
+
+### Changed
+
+- **The Linux binaries are built with GCC 14 on Ubuntu 24.04**, and carry its C library, glibc 2.39. GCC 14 and the
+  assembler of that system know the SHA-512 instructions of x86-64. Building from source takes any C++11
+  compiler; one without the instructions builds the portable SHA-512.
+
 ## [1.4.1] - 2026-12-31
 
 **The file format does not change**: the program reads and writes format GroovyChaCha 1.4.0, and release 1.4.0 and

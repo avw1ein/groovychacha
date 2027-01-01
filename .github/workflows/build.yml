@@ -101,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
-      - run: cmake --preset ci
+      - run: cmake --preset ci -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build --preset ci
       - run: ctest --preset ci --parallel 4
       # The SBOM describes the binary built above, so it is generated here and kept as an artifact.
@@ -138,7 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
-      - run: cmake --preset ci
+      - run: cmake --preset ci -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build --preset ci
       - run: ctest --preset ci --parallel 4
       - name: Files for the other systems (interop)
@@ -170,7 +170,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
-      - run: cmake --preset ci -DGROOVYCHACHA_STATIC=ON
+      - run: cmake --preset ci -DGROOVYCHACHA_STATIC=ON -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build --preset ci
       - run: ctest --preset ci --parallel 4
       - run: |
@@ -178,8 +178,8 @@ jobs:
           ldd build/ci/groovychacha || true
           file build/ci/groovychacha | grep -q static
 
-  # Without the vector code of ChaCha20 (GROOVYCHACHA_SIMD=OFF): every runner can run it (AVX2 on x86-64,
-  # NEON on arm64), so this build is where the portable ChaCha20 runs the whole suite.
+  # Without the vector code of ChaCha20 (GROOVYCHACHA_SIMD=OFF) and the SHA-512 instructions
+  # (GROOVYCHACHA_SHA512=OFF): this build is where the portable code of both runs the whole suite on any CPU.
   portable:
     needs: gate
     if: needs.gate.outputs.run == 'true'
@@ -189,7 +189,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
-      - run: cmake --preset ci -DGROOVYCHACHA_SIMD=OFF
+      - run: cmake --preset ci -DGROOVYCHACHA_SIMD=OFF -DGROOVYCHACHA_SHA512=OFF
       - run: cmake --build --preset ci
       - run: ctest --preset ci --parallel 4
 
@@ -220,13 +220,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: macos-arm64, os: macos-26 }
-          - { label: macos-x64, os: macos-15-intel }
+          - { label: macos-arm64, os: macos-26, sha512: '1' }  # Apple silicon has the SHA-512 instructions; the unit tests then insist that they are used
+          - { label: macos-x64, os: macos-15-intel, sha512: '' }
     runs-on: ${{ matrix.os }}
+    env:
+      GROOVYCHACHA_EXPECT_SHA512: ${{ matrix.sha512 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: command -v ninja > /dev/null || brew install ninja
-      - run: cmake --preset universal
+      - run: cmake --preset universal -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build --preset universal
       - run: ctest --preset universal --parallel 4
       - name: Architectures and signature
@@ -260,7 +262,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON
+      - run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure -V --parallel 4
         env:

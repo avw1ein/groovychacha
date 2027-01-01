@@ -205,6 +205,20 @@ int main(int argc, char **argv)
     }, 2000 * scale);
   }
 
+  // The compression of SHA-512 on eight blocks: a zero state and zero blocks, or random ones. The portable code,
+  // and the code with the SHA-512 instructions where the build and the CPU have it.
+  for (int ins = 0; ins < (sha512_instructions_available() ? 2 : 1); ins++) {
+    const bool instructions = ins == 1;
+    uint8_t zero[8 * 128 + 64] = {}, rnd[sizeof zero], input[sizeof zero];
+    random_bytes(rnd, sizeof rnd);
+    check(instructions ? "sha512_compress instructions, zero or random input" : "sha512_compress portable, zero or random input", [&](int cls) { memcpy(input, cls ? rnd : zero, sizeof input); }, [&] {
+      uint64_t h[8];
+      memcpy(h, input + 8 * 128, sizeof h);
+      for (int i = 0; i < (instructions ? 40 : 5); i++) sha512_compress(h, input, 8, instructions);
+      sink = h[0];
+    }, 2000 * scale);
+  }
+
   // HMAC-SHA-512: zero or random message, zero or random key.
   {
     uint8_t zkey[64] = {}, rkey[64], key[64], out[64];

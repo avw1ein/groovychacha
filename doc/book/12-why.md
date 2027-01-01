@@ -53,26 +53,29 @@ Two segments of one file get the same key of one stream with an even chance only
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 210 MB/s with a key file at `medium`, 131 MB/s at `high` and 62 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| Encrypting and decrypting | about 317 MB/s with a key file at `medium`, 240 MB/s at `high` and 133 MB/s at `max`, on a CPU with SHA-512 instructions, and about 212, 132 and 63 MB/s with the portable SHA-512 that a CPU without them runs | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
 | One guess at a key file | the tag check of the smallest file: 9 SHA-512 compressions (4 for the MAC key, 5 for the tag) | the attacker |
 | One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (@sec:rd-7) |
 
-Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (vector code: AVX2), best of three, on 2026-12-31:
+Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (AVX2 and the SHA-512 instructions), best of seven, on 2027-01-01:
 
 | | `medium` (n = 8) | `high` (n = 2) | `max` (n = 0) |
 |---|---|---|---|
-| 1 MiB with a key file | 0.009 s to encrypt, 0.008 s to decrypt | 0.013 s to encrypt, 0.012 s to decrypt | 0.023 s to encrypt, 0.021 s to decrypt |
-| 16 MiB with a key file | 0.080 s to encrypt and 0.071 s to decrypt, about 210 MB/s | 0.128 s and 0.119 s, about 131 MB/s | 0.270 s and 0.256 s, about 62 MB/s |
-| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.138 s and 0.130 s, about 122 MB/s | 0.186 s and 0.178 s, about 90 MB/s | 0.328 s and 0.318 s, about 51 MB/s |
+| 1 MiB with a key file | 0.007 s to encrypt, 0.006 s to decrypt | 0.008 s to encrypt, 0.008 s to decrypt | 0.012 s to encrypt, 0.012 s to decrypt |
+| 16 MiB with a key file | 0.053 s to encrypt and 0.046 s to decrypt, about 317 MB/s | 0.070 s and 0.063 s, about 240 MB/s | 0.126 s and 0.118 s, about 133 MB/s |
+| 16 MiB with the portable SHA-512 code only (`-DGROOVYCHACHA_SHA512=OFF`), as on a CPU without the instructions | 0.079 s and 0.068 s, about 212 MB/s | 0.127 s and 0.118 s, about 132 MB/s | 0.268 s and 0.259 s, about 63 MB/s |
+| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.112 s and 0.106 s, about 150 MB/s | 0.131 s and 0.122 s, about 128 MB/s | 0.185 s and 0.177 s, about 91 MB/s |
+| 16 MiB with the portable code of both | 0.137 s and 0.129 s, about 122 MB/s | 0.185 s and 0.178 s, about 91 MB/s | 0.326 s and 0.319 s, about 51 MB/s |
 
 | What | Figure |
 |---|---|
 | ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) |
+| The compression of SHA-512 alone | about 645 MB/s with the portable code, about 5600 MB/s with the SHA-512 instructions (the info line of `test_primitives`) |
 | A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s |
 | A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.8 s |
 | Peak memory with a phrase | 2.0 GiB |
 | File for a message of 1 byte | 205 bytes = 77 header + 64 block + 64 tag |
 
-At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.7 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the vector code makes the program about 1.5 times faster.
+At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the keys take more than half of the time. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program about 2.1 times faster and the SHA-512 instructions about 1.5 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the two make the program about 1.9 and 1.8 times faster; at `max` about 1.5 and 2.1 times.
 
 The program flushes the output to the disk before the run ends. That is not in these times and depends on the drive: on this machine, with ext4 on an NVMe drive, it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB.

@@ -7,6 +7,14 @@
 #include <cstring>
 
 #include "common.h"
+#include "platform.h"
+#include "sha512_simd.h"
+
+#if defined(GROOVYCHACHA_SHA512) && (defined(__x86_64__) || defined(_M_X64))
+#define SHA512_INSTRUCTIONS sha512_compress_x86
+#elif defined(GROOVYCHACHA_SHA512) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__ARM_BIG_ENDIAN)
+#define SHA512_INSTRUCTIONS sha512_compress_arm
+#endif
 
 namespace {
 
@@ -35,9 +43,7 @@ const uint64_t K512[80] = {
 
 inline uint64_t rotr64(uint64_t x, int n) { return (x >> n) | (x << (64 - n)); }
 
-}  // namespace
-
-void Sha512::block(const uint8_t *p)
+void block(uint64_t h[8], const uint8_t *p)
 {
   uint64_t w[80];
   for (int i = 0; i < 16; i++) {
@@ -59,6 +65,34 @@ void Sha512::block(const uint8_t *p)
   wipe(w, sizeof w);  // the first block of an HMAC is the key pad
 }
 
+}  // namespace
+
+// The CPU is asked once, on the first call: the question costs more than a block.
+bool sha512_instructions_available()
+{
+#if defined(SHA512_INSTRUCTIONS)
+  static const bool sha512 = cpu_has_sha512();
+  return sha512;
+#else
+  return false;
+#endif
+}
+
+void sha512_compress(uint64_t h[8], const uint8_t *p, size_t blocks)
+{
+  sha512_compress(h, p, blocks, sha512_instructions_available());
+}
+
+void sha512_compress(uint64_t h[8], const uint8_t *p, size_t blocks, bool instructions)
+{
+#if defined(SHA512_INSTRUCTIONS)
+  if (instructions) { SHA512_INSTRUCTIONS(h, p, blocks, K512); return; }
+#else
+  (void)instructions;
+#endif
+  for (; blocks > 0; blocks--, p += 128) block(h, p);
+}
+
 void Sha512::update(const uint8_t *p, size_t n)
 {
   total += n;
@@ -66,7 +100,7 @@ void Sha512::update(const uint8_t *p, size_t n)
     size_t k = std::min(n, sizeof buf - fill);
     memcpy(buf + fill, p, k);
     fill += k; p += k; n -= k;
-    if (fill == sizeof buf) { block(buf); fill = 0; }
+    if (fill == sizeof buf) { sha512_compress(h, buf, 1); fill = 0; }
   }
 }
 
@@ -78,12 +112,12 @@ void Sha512::final(uint8_t out[64])
   buf[fill++] = 0x80;
   if (fill > 112) {
     memset(buf + fill, 0, sizeof buf - fill);
-    block(buf);
+    sha512_compress(h, buf, 1);
     fill = 0;
   }
   memset(buf + fill, 0, 120 - fill);
   for (int i = 0; i < 8; i++) buf[120 + i] = (uint8_t)(bits >> (56 - 8 * i));
-  block(buf);
+  sha512_compress(h, buf, 1);
   fill = 0;
   for (int i = 0; i < 8; i++)
     for (int j = 0; j < 8; j++) out[8 * i + j] = (uint8_t)(h[i] >> (56 - 8 * j));

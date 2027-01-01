@@ -61,6 +61,10 @@ uint64_t available_memory();
 // True if the CPU has AVX2, which chacha20_x86.cpp uses, and the OS saves its registers. False on any
 // other CPU; NEON, which chacha20_arm.cpp uses, is part of every arm64 CPU and needs no check.
 bool cpu_has_avx2();
+// True if the CPU has the SHA-512 instructions: on x86-64 those that sha512_x86.cpp uses, with AVX2 and an OS
+// that saves the registers; on arm64 those that sha512_arm.cpp uses. False on any other CPU, and where the OS
+// does not say.
+bool cpu_has_sha512();
 
 // Disables core dumps and the attaching of debuggers by other processes of the same user, as far
 // as the OS lets a program do that, and switches the CPU to data-independent timing where it has

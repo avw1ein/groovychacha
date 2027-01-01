@@ -56,7 +56,7 @@ label there. The PDF is not committed: the workflows build it (below, `CI_BOOK`)
 
 The repository is public; only its owner, avw1ein, can push, open issues or pull requests, or comment. It
 has five workflows, on Linux, macOS and Windows runners of both architectures (`ubuntu-24.04`,
-`ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm`; the Linux jobs
+`ubuntu-24.04-arm`, `macos-26`, `macos-15-intel`, `windows-2025-vs2026`, `windows-11-arm`, and `ubuntu-26.04-arm` for one Valgrind job; the Linux jobs
 build with `g++-14` and `clang++`, the release with `g++-14`):
 
 - `build.yml`, on a push of a branch that changes more than documents, and by hand: the builds and tests

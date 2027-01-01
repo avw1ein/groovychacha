@@ -1,4 +1,4 @@
-# GroovyChaCha 1.4.1
+# GroovyChaCha 1.5.0
 
 Copyright (C) by Andy van Wezel, 2026.
 Released under the MIT License (see [LICENSE](LICENSE)).
@@ -34,7 +34,7 @@ It runs on Linux, macOS and Windows, each on x86-64 and arm64, and a file made o
 
 The program writes and reads file format 1.4.0, which is built on ChaCha20, the stream cipher of RFC 8439. It is a 512-bit cipher under a 512-bit key: every 512-bit block is XORed with three ChaCha20 keystream blocks, made with three secret 256-bit keys and a nonce for each, and the file is authenticated with HMAC-SHA-512. Three keys serve a *segment* of 2^n blocks, and the *level* of an encryption sets n: 256 blocks at `medium`, the default, 4 at `high` and one at `max`, where every block has keys of its own. See section 2 for the reasoning behind these choices.
 
-Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-512 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. The SHA-512 code is copied from SillyDES, a program by the same author. Only the composition of these pieces is GroovyChaCha's own: the three streams around ChaCha20, the segments and the way the keys of a file are made, all described in section 4.
+Every cryptographic algorithm in GroovyChaCha is implemented in this repository from its published standard; the program links no cryptographic library. ChaCha20 follows RFC 8439, SHA-512 FIPS 180-4, HMAC RFC 2104, BLAKE2b RFC 7693, Argon2i and Argon2id RFC 9106, and the CRC-32 is the IEEE 802.3 polynomial used by zlib. Each implementation is checked against the test vectors of its standard by the tests (`ctest`). ChaCha20 is implemented twice, with the same bytes as the result: as portable code that runs on every CPU, and as vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once), which the program uses when the CPU it runs on can run it. So is SHA-512: as portable code, and with the SHA-512 instructions of x86-64 and arm64 where the CPU has them. The one piece of outside material is data: the Unicode tables behind the canonical form of a phrase (section 7), generated from the Unicode Character Database into a source file; the normalisation itself is implemented here too, from Unicode Standard Annex #15, and passes the complete conformance file of that standard. The SHA-512 code is copied from SillyDES, a program by the same author. Only the composition of these pieces is GroovyChaCha's own: the three streams around ChaCha20, the segments and the way the keys of a file are made, all described in section 4.
 
 Features:
 
@@ -48,7 +48,7 @@ Features:
 - Linux, macOS and Windows on x86-64 and arm64, the same file format: files made on one open on every other.
 - Self-contained: ChaCha20, SHA-512, HMAC, BLAKE2b, Argon2i, Argon2id and CRC-32 are implemented from their standards, with no external cryptographic library.
 - Easy to use.
-- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 210 MB/s at `medium`, 131 MB/s at `high` and 62 MB/s at `max` (section 2.5).
+- Expensive to guess: every guess at a phrase costs 2 GiB of memory and about 7.7 seconds, or about 1.8 seconds for a file made with Argon2id. Encryption runs at about 317 MB/s at `medium`, 240 MB/s at `high` and 133 MB/s at `max` on a CPU with SHA-512 instructions, and about 212, 132 and 63 MB/s with the portable SHA-512 that a CPU without them runs (section 2.5).
 
 ---
 
@@ -113,7 +113,7 @@ The program is `build\Release\groovychacha.exe`, with the C++ runtime linked in.
 
 *Vector code*
 
-The build holds two implementations of ChaCha20: portable code for every CPU, and vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once). The program decides when it runs: on x86-64 it uses the vector code when the CPU has AVX2 and the system has enabled it, and the portable code otherwise; every arm64 CPU has NEON. The files are the same either way. Add `-DGROOVYCHACHA_SIMD=OFF` to the configure command to build the portable code only.
+The build holds two implementations of ChaCha20: portable code for every CPU, and vector code (AVX2 on x86-64, eight blocks at once; NEON on arm64, four blocks at once). The program decides when it runs: on x86-64 it uses the vector code when the CPU has AVX2 and the system has enabled it, and the portable code otherwise; every arm64 CPU has NEON. The files are the same either way. SHA-512 has two implementations as well: portable code for every CPU, and code with the SHA-512 instructions that newer CPUs have (on x86-64 Intel's Arrow Lake and Lunar Lake, for example, and no Mac with an Intel CPU; on arm64 Apple silicon and many server CPUs). The program asks the CPU when it runs and uses the portable code where the instructions are not there. To build the code for x86-64 takes GCC 14, Clang 17 or a Visual Studio that has the intrinsics; with an older compiler the build has the portable SHA-512 only, and says so when it is configured. Add `-DGROOVYCHACHA_SIMD=OFF` to the configure command to build the portable ChaCha20 only, and `-DGROOVYCHACHA_SHA512=OFF` for the portable SHA-512 only.
 
 **Verifying a build.** `cmake --build --preset ci --target sbom` writes `build/ci/groovychacha.cdx.json`, a CycloneDX SBOM of the program with its SHA-256; [SECURITY.md](SECURITY.md) says more, and how to verify a download.
 
@@ -262,27 +262,30 @@ Two segments of one file get the same key of one stream with an even chance only
 
 | | Cost | Who pays |
 |---|---|---|
-| Encrypting and decrypting | about 210 MB/s with a key file at `medium`, 131 MB/s at `high` and 62 MB/s at `max` | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
+| Encrypting and decrypting | about 317 MB/s with a key file at `medium`, 240 MB/s at `high` and 133 MB/s at `max`, on a CPU with SHA-512 instructions, and about 212, 132 and 63 MB/s with the portable SHA-512 that a CPU without them runs | you. An attacker who guesses the key does not run the cipher, because a guess is checked on the tag |
 | One guess at a key file | the tag check of the smallest file: 9 SHA-512 compressions (4 for the MAC key, 5 for the tag) | the attacker |
 | One guess at a phrase | Argon2 with 2 GiB of memory, for every guess: about 7.7 seconds with Argon2i, which is the default, and about 1.8 seconds with Argon2id | the attacker. It is what protects a phrase (section 7) |
 
-Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (vector code: AVX2), best of three, on 2026-12-31:
+Measured on an Intel Core Ultra 7 265 under Linux, on one core (`taskset`), as the `ci` preset builds the program (AVX2 and the SHA-512 instructions), best of seven, on 2027-01-01:
 
 | | `medium` (n = 8) | `high` (n = 2) | `max` (n = 0) |
 |---|---|---|---|
-| 1 MiB with a key file | 0.009 s to encrypt, 0.008 s to decrypt | 0.013 s to encrypt, 0.012 s to decrypt | 0.023 s to encrypt, 0.021 s to decrypt |
-| 16 MiB with a key file | 0.080 s to encrypt and 0.071 s to decrypt, about 210 MB/s | 0.128 s and 0.119 s, about 131 MB/s | 0.270 s and 0.256 s, about 62 MB/s |
-| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.138 s and 0.130 s, about 122 MB/s | 0.186 s and 0.178 s, about 90 MB/s | 0.328 s and 0.318 s, about 51 MB/s |
+| 1 MiB with a key file | 0.007 s to encrypt, 0.006 s to decrypt | 0.008 s to encrypt, 0.008 s to decrypt | 0.012 s to encrypt, 0.012 s to decrypt |
+| 16 MiB with a key file | 0.053 s to encrypt and 0.046 s to decrypt, about 317 MB/s | 0.070 s and 0.063 s, about 240 MB/s | 0.126 s and 0.118 s, about 133 MB/s |
+| 16 MiB with the portable SHA-512 code only (`-DGROOVYCHACHA_SHA512=OFF`), as on a CPU without the instructions | 0.079 s and 0.068 s, about 212 MB/s | 0.127 s and 0.118 s, about 132 MB/s | 0.268 s and 0.259 s, about 63 MB/s |
+| 16 MiB with the portable ChaCha20 code only (`-DGROOVYCHACHA_SIMD=OFF`) | 0.112 s and 0.106 s, about 150 MB/s | 0.131 s and 0.122 s, about 128 MB/s | 0.185 s and 0.177 s, about 91 MB/s |
+| 16 MiB with the portable code of both | 0.137 s and 0.129 s, about 122 MB/s | 0.185 s and 0.178 s, about 91 MB/s | 0.326 s and 0.319 s, about 51 MB/s |
 
 | What | Figure |
 |---|---|
 | ChaCha20 keystream alone, into memory | 667 MB/s with the portable code, 3011 MB/s with AVX2 (the info line of `test_primitives`) |
+| The compression of SHA-512 alone | about 645 MB/s with the portable code, about 5600 MB/s with the SHA-512 instructions (the info line of `test_primitives`) |
 | A phrase, default (Argon2i, 2 GiB, 6 passes, 4 lanes) | adds about 7.7 s |
 | A phrase with `argon2id` (2 GiB, 1 pass, 4 lanes) | adds about 1.8 s |
 | Peak memory with a phrase | 2.0 GiB |
 | File for a message of 1 byte | 205 bytes = 77 header + 64 block + 64 tag |
 
-At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the compressions set the speed. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program faster, about 1.7 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the vector code makes the program about 1.5 times faster.
+At `max` every block of 64 bytes takes three SHA-512 compressions for its keys and three ChaCha20 block functions, and the keys take more than half of the time. At `medium` the keys take three compressions for a segment, 3/256 of one for a block, and what is left sets the speed: the three block functions of every block, the half compression of SHA-512 that the tag takes for every block, and the reading and writing of the file. So there the vector code of ChaCha20 makes the program about 2.1 times faster and the SHA-512 instructions about 1.5 times. At `high` the keys take 3/4 of a compression for a block, more than the tag, and the two make the program about 1.9 and 1.8 times faster; at `max` about 1.5 and 2.1 times.
 
 The program flushes the output to the disk before the run ends. That is not in these times and depends on the drive: on this machine, with ext4 on an NVMe drive, it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB.
 

@@ -61,7 +61,8 @@ know:
   does not), and the early-exit compare of the control must show |t| > 10 in its first round. The classes:
   a MAC that differs at its first or at its last byte (the compare, and a whole `unseal` with a wrong tag);
   digits against non-digits; zero keys against random ones (`chacha20_blocks` with eight blocks, with the
-  portable code and with the vector code where the build and the CPU have it; `derive_keys` with eight keys
+  portable code and with the vector code where the build and the CPU have it; `sha512_compress` with eight blocks,
+  portable and with the instructions, a zero state and message against random ones; `derive_keys` with eight keys
   at the three levels; HMAC-SHA-512); zero against random data (eight blocks through the cipher with keys
   A, B and C at the three levels; HMAC-SHA-512); and
   three lines of 24 bytes through `phrase_scan`: ASCII, eight characters of other scripts, and eight times
@@ -69,11 +70,17 @@ know:
   through `utf16_to_utf8`. Valgrind does not see the time that an instruction takes; this test is
   what measures it. Run it at scale 10 on an otherwise idle machine; a busy machine gives noise,
   and a leak shows as a |t| that grows with the number of samples.
+- **The SHA-512 instructions.** `ct_valgrind` runs the compression with a secret state and secret blocks on the portable
+  code, and on the instructions where the CPU that Valgrind presents has them; an `info:` line says which. That is
+  the case on arm64 with Valgrind 3.26 or later (the job on `ubuntu-26.04-arm`), and never on x86-64, where the
+  report of `ct_branches` and `ct_timing` on a CPU with the instructions are the checks. `ct_branches` also fails
+  when one of the instructions stands outside the functions whose name has `sha512_` in it, where a CPU without
+  them would come to it, and when a build that has the code holds none.
 - **Native only.** Valgrind does not run under QEMU user mode, and timings under emulation say nothing about
   a real CPU: on arm64, `ct_valgrind` and `ct_timing` need a native arm64 machine, where the preset `ci` and
   the timing build of @sec:te-1 run them as on x86-64. The workflow
   `.github/workflows/constant-time.yml` does that on the runners when the code it checks
-  changes: `ct_valgrind` and `ct_branches` on Linux x86-64 and arm64 with both compilers at the three levels,
+  changes: `ct_valgrind` and `ct_branches` on Linux x86-64 and arm64 with `g++-14` and `clang++` at the three levels,
   and `ct_timing` at scale 10 on Linux, macOS and Windows, x86-64 and arm64, each in a job of its own. macOS
   and Windows have only the timing test (Valgrind does not run on current macOS). Argon2's multiplications (BlaMka, 32 by 32 to 64 bits)
   are covered by neither test: Valgrind does not see the time of a multiplication, and `ct_timing` does not
@@ -129,7 +136,7 @@ opens every file on `macos-26` and on `macos-15-intel`, so both of its slices do
 Big endian. The preset `s390x` builds the program for s390x and runs, under QEMU, the unit tests and the test
 `interop` (`cmake/interop_test.cmake`): the s390x build and the `ci` build
 (`GROOVYCHACHA_INTEROP_PEER`) each make the fourteen files (labels `s390x` and `linux-x64`), and each opens all 28.
-The s390x build has the portable ChaCha20 only (`GROOVYCHACHA_SIMD` is forced OFF). `test_e2e` is not run there as a whole: QEMU does not limit the
+The s390x build has the portable ChaCha20 and SHA-512 only (`GROOVYCHACHA_SIMD` and `GROOVYCHACHA_SHA512` are forced OFF). `test_e2e` is not run there as a whole: QEMU does not limit the
 address space of a child, and the residue scan looks for the little-endian form of some marks.
 
 ## Reading and using the local and runner results {#sec:te-7}
@@ -163,28 +170,30 @@ file or a diagram without its figure; it runs no test of the program. What to lo
 
 | Build | Expected `skipped:` lines and left-out tests |
 |---|---|
-| `ci`, native | the same file in another case, on a case-sensitive file system (the default on Linux); otherwise none, unless the lock limit is below 1 MiB (memory locking tests), the kernel has no `memfd_secret` or refuses it (`secret_map`), the account cannot give a file to another user (a FIFO of another user), or the build or the CPU has no vector code (the comparison of the portable and the vector ChaCha20) |
-| portable | the comparison of the portable and the vector ChaCha20 |
+| `ci`, native | the same file in another case, on a case-sensitive file system (the default on Linux); otherwise none, unless the lock limit is below 1 MiB (memory locking tests), the kernel has no `memfd_secret` or refuses it (`secret_map`), the account cannot give a file to another user (a FIFO of another user), the build or the CPU has no vector code (the comparison of the portable and the vector ChaCha20), or none of the SHA-512 instructions (the comparison of the two codes of SHA-512) |
+| portable | the comparison of the portable and the vector ChaCha20, and that of the two codes of SHA-512 |
 | static | the preloaded scan is left out (the scan binary scans) |
 | sanitizers | the residue scan, error 7 with too little memory, the stack scrub test and the locking tests; `ct_valgrind` is not built |
 | fuzzer | only `fuzz_parsers` and `fuzz_parsers_detects_a_fault` are built and run |
 | `arm64` under QEMU | error 7 with too little memory, `secret_map`, a kill while the output is written (QEMU has no seccomp filter); the preloaded scan, `ct_valgrind` and `ct_timing` are left out |
-| `s390x` under QEMU | `secret_map`, the comparison of the portable and the vector ChaCha20 (the build has the portable ChaCha20 only); only `primitives` and `interop` run |
+| `s390x` under QEMU | `secret_map`, the comparison of the portable and the vector ChaCha20 and that of the two codes of SHA-512 (the build has the portable code only); only `primitives` and `interop` run |
 | `mingw-x86_64` | nothing runs: the Windows code is compiled and linked, and its hardening is read |
 | Windows runners (MSVC, MinGW) | `secret_map` (Windows has no such mapping), a FIFO as output (no FIFO in the file system), the warning about a key file that others can read (no file modes), a signal while the output is written (the size of a file cannot be limited) and a kill at that moment (no filter that ends the program there); the symbolic link cases run (the runners allow them), and PowerShell and `cmd.exe` are there; on a machine without them those cases are skipped. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
 | macOS runners (`universal`; the sanitizer build of `ci` has those of sanitizers as well) | `secret_map` (macOS has no such mapping), error 7 with too little memory (`setrlimit` refuses a limit on the address space below what is mapped already, so no child can be limited), a kill while the output is written (no seccomp filter, and no file without a name); the same file in another case runs on the case-insensitive file system of the runners. The preloaded scan, `ct_valgrind` and `ct_branches` are left out |
+| Runners whose CPU has no SHA-512 instructions, MinGW and the Intel Mac among them | the comparison of the two codes of SHA-512 |
 | Linux runners of `build.yml` and the release | those of `ci`, native (and of static for the static builds); the release runners have no Valgrind, so `ct_valgrind` is not built there |
 
-- **The `info:` lines of `primitives`.** How fast the ChaCha20 keystream goes into memory (MB/s, the portable
-  code next to the vector code where both are there) and which code the program uses on this machine; what `available_memory()` reports; and that the process hardening is in force
+- **The `info:` lines of `primitives`.** How fast the compression of SHA-512 runs and the ChaCha20 keystream goes into memory (MB/s, the portable
+  code next to the SHA-512 instructions or the vector code where both are there) and which code the program uses on this machine; what `available_memory()` reports; and that the process hardening is in force
   (`RLIMIT_CORE is 0 and the process is not dumpable`).
-- **CPU-dependent results.** Which ChaCha20 code runs and what a residue scan can see depend on the CPU. Note the
+- **CPU-dependent results.** Which code of ChaCha20 and SHA-512 runs and what a residue scan can see depend on the CPU. Note the
   CPU with a result, compare the variants on one machine (`ci` against the portable build), and repeat the
   residue test several times after a change near `scrub_stack` (@sec:te-3).
 - **Runner labels.** Every label is pinned, never `*-latest` for a build: `ubuntu-24.04`, `ubuntu-24.04-arm`,
   `macos-26` (arm64), `macos-15-intel`, `windows-2025-vs2026` and `windows-11-arm` for `build.yml` and
   `constant-time.yml`, `ubuntu-24.04` for `unicode.yml` and the book, and the same six labels for the release
-  builds, whose static Linux binaries carry the glibc of Ubuntu 24.04; `ubuntu-latest` for the jobs that build nothing.
+  builds, whose static Linux binaries carry the glibc of Ubuntu 24.04; `ubuntu-26.04-arm` for the one job of
+  `constant-time.yml` whose Valgrind knows the SHA-512 instructions of arm64; `ubuntu-latest` for the jobs that build nothing.
   The Linux jobs name their compiler: `g++-14`, which those images have next to their default GCC 13, and
   `clang++`. The macOS
   runners are slow and scarce, so a run waits longer for them. The images behind a label are rebuilt weekly with newer tools; a push is what shows such a
@@ -203,16 +212,19 @@ file or a diagram without its figure; it runs no test of the program. What to lo
 - **The timing test.** Read the |t| of every line, not only the verdict: a |t| that grows from scale 1 to
   scale 10 is a leak; one that jumps between runs is a busy machine.
 - **Measured on the local machine** (Intel Core Ultra 7 265, Linux, one core, the build of the `ci` preset,
-  which uses AVX2, best of three). The program, on one core (`taskset`), on 2026-12-31: with a key file 16 MiB takes 0.080 s to encrypt and 0.071 s to decrypt at `medium`, about
-  210 MB/s, 0.128 s and 0.119 s at `high`, about 131 MB/s, and 0.270 s and 0.256 s at `max`, about 62 MB/s;
-  1 MiB takes 0.009 s and 0.008 s at `medium`, 0.013 s and 0.012 s at `high`, and 0.023 s and 0.021 s at `max`. With
-  `-DGROOVYCHACHA_SIMD=OFF` 16 MiB takes 0.138 s and 0.130 s at `medium`, about 122 MB/s, 0.186 s and
-  0.178 s at `high`, about 90 MB/s, and 0.328 s and 0.318 s at `max`, about 51 MB/s: at `medium` the keys
+  which uses AVX2 and the SHA-512 instructions, best of seven). The program, on one core (`taskset`), on 2027-01-01: with a key file 16 MiB takes 0.053 s to encrypt and 0.046 s to decrypt at `medium`, about
+  317 MB/s, 0.070 s and 0.063 s at `high`, about 240 MB/s, and 0.126 s and 0.118 s at `max`, about 133 MB/s;
+  1 MiB takes 0.007 s and 0.006 s at `medium`, 0.008 s each way at `high`, and 0.012 s each way at `max`. With
+  `-DGROOVYCHACHA_SHA512=OFF`, as on a CPU without the instructions, 16 MiB takes 0.079 s and 0.068 s at `medium`,
+  about 212 MB/s, 0.127 s and 0.118 s at `high`, about 132 MB/s, and 0.268 s and 0.259 s at `max`, about 63 MB/s. With
+  `-DGROOVYCHACHA_SIMD=OFF` it takes 0.112 s and 0.106 s at `medium`, about 150 MB/s, 0.131 s and
+  0.122 s at `high`, about 128 MB/s, and 0.185 s and 0.177 s at `max`, about 91 MB/s: at `medium` the keys
   take three SHA-512 compressions for a whole segment, and the three ChaCha20 blocks and the tag of every
   block set the speed, so there the vector code makes the program faster; at `high` the keys take three
   compressions for every four blocks, more than the tag. The
   ChaCha20 keystream alone (the `info:` line of `primitives`) runs at 667 MB/s with the portable code and
-  3011 MB/s with AVX2. A phrase adds about 7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s
+  3011 MB/s with AVX2, and the compression of SHA-512 at about 645 MB/s with the portable code and about 5600 MB/s
+  with the instructions. A phrase adds about 7.7 s with Argon2i (2 GiB, 6 passes, 4 lanes) and about 1.8 s
   with Argon2id (2 GiB, 1 pass, 4 lanes); the peak memory with a phrase is 2.0 GiB. The flush of the output
   to the disk is not in these times: it adds about 9 ms to a run on 1 MiB and about 13 ms to one on 16 MiB,
   on ext4 on an NVMe drive (the medians of 9
@@ -233,14 +245,16 @@ file or a diagram without its figure; it runs no test of the program. What to lo
   accepts error 15 and a whole round trip alike, whichever the machine gives;
 - that `memfd_secret` keeps the table out of the kernel's direct map: `test_primitives` shows a zero-filled,
   writable mapping and no crash past the lock limit, and nothing more;
-- the choice of the portable ChaCha20 on an x86-64 CPU without AVX2: on a machine that has it,
-  `cpu_has_avx2()` answers yes. The portable code itself is tested everywhere (the unit tests run it next to
-  the vector code, and the portable build has no other); what is not shown is the answer of such a CPU;
+- the choice of the portable code on a real CPU without AVX2 or without the SHA-512 instructions: the build
+  `old-cpu` of the local check shows it on CPUs that QEMU presents (Nehalem, Haswell and Cortex-A72), and a
+  runner without the instructions shows it for SHA-512;
+- a crash or a leak of the SHA-512 instructions of x86-64 on a system where no machine of the checks has them: the
+  local machine runs them under Linux, and the `info:` line of `primitives` says whether a runner does;
 - the data-independent timing mode (DIT) on an arm64 Linux CPU or a Mac: the program switches it on where
   `HWCAP` (Linux) or `hw.optional.arm.FEAT_DIT` (macOS) says the CPU has it, but no test on Linux or macOS
   reads the bit back, and under QEMU the answer is that of the emulated
   CPU (on Windows arm64 the hardening check reads it back, @sec:te-1);
-- arm64 under emulation: the NEON code on a real arm64 CPU, the time of anything, Valgrind on arm64,
+- arm64 under emulation: the NEON code and the SHA-512 instructions on a real arm64 CPU, the time of anything, Valgrind on arm64,
   the preloaded residue scan, error 7 under an address-space limit and `memfd_secret`. They run on a native arm64
   machine: the arm64 runners of `build.yml` and `constant-time.yml`, or one with the preset `ci` and the
   timing build;

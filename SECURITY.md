@@ -12,7 +12,7 @@ GroovyChaCha is a one-person project with no independent review. Expect a reply,
 
 ## What is supported
 
-Release 1.4.1 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. Both read and write file
+Release 1.5.0 and `main`, on Linux, macOS and Windows, each on x86-64 and on arm64. Both read and write file
 format 1.4.0: three ChaCha20 streams on 512-bit blocks, HMAC-SHA-512 and a 512-bit key, with three 256-bit keys per
 segment of 2^n blocks: 256 blocks at the level `medium`, the default, 4 at `high` and one at `max`. Release 1.3.0
 reads and writes the file formats up to its own; the README, section 1, "Files of earlier releases", says how their
@@ -85,7 +85,7 @@ ChaCha20-Poly1305 beside those on GroovyChaCha at its three levels, each with it
   paged out unless it is locked; `requirelock` on the command line, or `GROOVYCHACHA_REQUIRE_LOCK=1`,
   makes the program stop (error 15) when it cannot lock the table.
 - **Timing and cache observation on a shared machine.** ChaCha20 (the portable code and the
-  vector code, AVX2 and NEON), SHA-512 and HMAC, BLAKE2b, the key derivation, the cipher
+  vector code, AVX2 and NEON), SHA-512 (the portable code and the SHA-512 instructions) and HMAC, BLAKE2b, the key derivation, the cipher
   at every level, the padding, the MAC compare, the key file decoding, Argon2i and the canonical form of a phrase (the
   UTF-8 check, the Unicode normalisation, the count of its characters) are free of
   secret-dependent branches and addresses (checked with Valgrind, a disassembly report and a
@@ -116,10 +116,10 @@ ChaCha20-Poly1305 beside those on GroovyChaCha at its three levels, each with it
 ## What has not been verified
 
 No part of GroovyChaCha has been reviewed by anyone outside the project: the ChaCha20 code (portable,
-and the vector code for AVX2 and NEON), SHA-512 and HMAC-SHA-512 (copied from SillyDES, a program by the
-same author), the three streams, the segments, the key derivation and the format itself are this
+and the vector code for AVX2 and NEON), SHA-512 and HMAC-SHA-512 (the portable code copied from SillyDES, a program by the
+same author, and the code with the SHA-512 instructions of x86-64 and arm64), the three streams, the segments, the key derivation and the format itself are this
 project's own work. The tests check the primitives against the vectors of their standards, the two
-ChaCha20 implementations against each other, and the keys, the cipher and the files at every level
+implementations of ChaCha20 and of SHA-512 against each other, and the keys, the cipher and the files at every level
 against known answers computed by an independent implementation; they do not show that the
 construction is sound.
 
@@ -158,10 +158,15 @@ Named, because the test machines cannot show them (details in [TESTING.md](TESTI
   limit, so that test is skipped there;
 - the `memfd_secret` mapping of the 2 GiB table itself: the test machine has a lock limit far below
   2 GiB, so only the fallback and a mapping of 2 MiB are exercised;
-- the program on an x86-64 CPU without AVX2: every test machine has it. The portable ChaCha20 code
-  is tested in every build, and a build without the vector code (`-DGROOVYCHACHA_SIMD=OFF`) runs the
-  whole suite on it; that a normal build finds no AVX2 on such a CPU and takes the portable code has
-  not been seen;
+- the program on a real x86-64 CPU without AVX2: every test machine has it. That a normal build takes the
+  portable code of ChaCha20 and SHA-512 on a CPU without AVX2 or without the SHA-512 instructions is seen on
+  CPUs that QEMU presents, and a build without the other code (`-DGROOVYCHACHA_SIMD=OFF
+  -DGROOVYCHACHA_SHA512=OFF`) runs the whole suite on the portable code;
+- the SHA-512 instructions of x86-64 under Valgrind, which does not know them: that this code has no branch
+  and no address that depends on a secret rests on its source, on the disassembly report, in which its only
+  branches count rounds and blocks, and on the timing test on a CPU that has the instructions;
+- the SHA-512 instructions of x86-64 under Windows: the code is compiled there, and whether it runs depends on
+  the CPU of the runner, which the output of the unit tests says;
 - the Windows build on the test machine: it is compiled and linked there with MinGW-w64, and its tests
   (the console, PowerShell and `cmd.exe`, the residue scan, the hardening of the process) run on GitHub's
   Windows runners only, x86-64 and arm64;

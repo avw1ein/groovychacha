@@ -24,6 +24,9 @@
 
 #include <aclapi.h>
 #include <bcrypt.h>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <intrin.h>
+#endif
 #include <malloc.h>
 
 #include <cstring>
@@ -435,6 +438,25 @@ bool cpu_has_avx2()
 {
 #if defined(_M_X64) || defined(__x86_64__)
   return IsProcessorFeaturePresent(40) != 0;
+#else
+  return false;
+#endif
+}
+
+// x86-64: CPUID leaf 7, subleaf 1, EAX bit 0. The instructions work on the 256-bit registers, for which
+// cpu_has_avx2 asks Windows. arm64: the feature bit that Windows keeps
+// (PF_ARM_SHA512_INSTRUCTIONS_AVAILABLE); a Windows that does not know it says no. Other CPUs: false.
+bool cpu_has_sha512()
+{
+#if defined(_M_X64) || defined(__x86_64__)
+  int r[4] = {0};
+  if (!cpu_has_avx2()) return false;
+  __cpuidex(r, 7, 0);
+  if (r[0] < 1) return false;
+  __cpuidex(r, 7, 1);
+  return (r[0] & 1) != 0;
+#elif defined(_M_ARM64)
+  return IsProcessorFeaturePresent(65) != 0;
 #else
   return false;
 #endif

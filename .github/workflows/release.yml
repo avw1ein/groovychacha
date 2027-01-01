@@ -251,12 +251,13 @@ jobs:
       - name: Build and test
         env:
           GROOVYCHACHA_EXPECT_DIT: ${{ matrix.name == 'windows-arm64' && '1' || '' }}
+          GROOVYCHACHA_EXPECT_SHA512: ${{ matrix.name == 'macos-universal' && '1' || '' }}  # Apple silicon has the instructions
         run: |
           case "${{ matrix.name }}" in
             linux-*)
               command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build; }
               export CXX=g++-14
-              cmake --preset ci -DGROOVYCHACHA_STATIC=ON
+              cmake --preset ci -DGROOVYCHACHA_STATIC=ON -DGROOVYCHACHA_SHA512_REQUIRED=ON
               cmake --build --preset ci
               ctest --preset ci --parallel 4
               file build/ci/groovychacha
@@ -265,7 +266,7 @@ jobs:
               echo "E2E=build/ci/test_e2e" >> "$GITHUB_ENV" ;;
             macos-*)
               command -v ninja > /dev/null || brew install ninja
-              cmake --preset universal
+              cmake --preset universal -DGROOVYCHACHA_SHA512_REQUIRED=ON
               cmake --build --preset universal
               ctest --preset universal --parallel 4
               lipo -archs build/universal/groovychacha
@@ -273,7 +274,7 @@ jobs:
               echo "BIN=build/universal/groovychacha" >> "$GITHUB_ENV"
               echo "E2E=build/universal/test_e2e" >> "$GITHUB_ENV" ;;
             windows-*)
-              cmake -S . -B build -DGROOVYCHACHA_WERROR=ON
+              cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_SHA512_REQUIRED=ON
               cmake --build build --config Release --parallel
               ctest --test-dir build -C Release --output-on-failure -V --parallel 4
               echo "BIN=build/Release/groovychacha.exe" >> "$GITHUB_ENV"

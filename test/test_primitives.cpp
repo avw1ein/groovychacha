@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Andy van Wezel
 //
 // Unit tests for the hash primitives, the cipher and the handling of text from outside.
+#define _CRT_SECURE_NO_WARNINGS  // getenv is fine here
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +63,23 @@ static double chacha20_speed(bool vector)
   while (seconds < 0.1) {
     for (int i = 0; i < 16; i++, counter += 64) chacha20_blocks(keys.data(), counter, nonce, out.data(), 64, vector);
     bytes += 16 * out.size();
+    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  }
+  return (double)bytes / 1e6 / seconds;
+}
+
+// Megabytes a second of the compression of SHA-512, over 0.1 s.
+static double sha512_speed(bool instructions)
+{
+  Buf m(64 * 128);
+  uint64_t h[8] = {0};
+  randbytes(m.data(), m.size());
+  const auto t0 = std::chrono::steady_clock::now();
+  double seconds = 0;
+  size_t bytes = 0;
+  while (seconds < 0.1) {
+    for (int i = 0; i < 16; i++) sha512_compress(h, m.data(), 64, instructions);
+    bytes += 16 * m.size();
     seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   }
   return (double)bytes / 1e6 / seconds;
@@ -329,6 +347,31 @@ int main()
     check("sha512 of 0 to 256 bytes", sha512(all),
           "3138757684caea1cb7fd3c1c5b41d9346c262bcdc8de8a6959c1c3c667cd19a3fca271650ba06211ff63294e86545242edf2f737cb3ec0a2fe6afbd97512efd8");
   }
+
+  // The two implementations of the compression give the same state, for random states and blocks.
+  const bool sha_ins = sha512_instructions_available();
+  if (sha_ins) {
+    for (int t = 0; t < 10000; t++) {
+      uint64_t x[8], y[8];
+      uint8_t m[8 * 128], r;
+      randbytes((uint8_t *)x, sizeof x);
+      randbytes(m, sizeof m);
+      randbytes(&r, 1);
+      memcpy(y, x, sizeof y);
+      const size_t blocks = 1 + r % 8;
+      sha512_compress(x, m, blocks, false);
+      sha512_compress(y, m, blocks, true);
+      if (memcmp(x, y, sizeof x)) { printf("FAIL: sha512: portable code and SHA-512 instructions differ (%zu blocks)\n", blocks); fails++; break; }
+    }
+  } else {
+    puts("skipped: SHA-512 portable code against the SHA-512 instructions (the build or the CPU has none)");
+    // The fallback to the portable code is silent, so a runner whose CPU has the instructions says so.
+    const char *expected = getenv("GROOVYCHACHA_EXPECT_SHA512");
+    if (expected && strcmp(expected, "1") == 0) { puts("FAIL: GROOVYCHACHA_EXPECT_SHA512=1 says that this CPU has the SHA-512 instructions, and the program does not use them"); fails++; }
+  }
+  printf("info: SHA-512 compression: portable code %.0f MB/s", sha512_speed(false));
+  if (sha_ins) printf(", SHA-512 instructions %.0f MB/s (what the program uses here)\n", sha512_speed(true));
+  else puts(" (what the program uses here: the build or the CPU has no SHA-512 instructions)");
 
   uint8_t mac512[64];
   const std::string msg = "what do ya want for nothing?";

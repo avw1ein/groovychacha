@@ -29,7 +29,7 @@ on:
     branches: ['**']
     paths:
       - 'src/chacha20*'
-      - 'src/sha512.*'
+      - 'src/sha512*'
       - 'src/blake2b.*'
       - 'src/kdf.*'
       - 'src/common.*'
@@ -100,13 +100,17 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
         cxx: [g++-14, clang++]
         opt: ['0', '2', '3']
+        include:
+          # Valgrind presents the SHA-512 instructions of arm64 from release 3.26 on (Ubuntu 26.04 has it), so this
+          # job is where it checks the code that uses them. It has no such release for those of x86-64.
+          - { os: ubuntu-26.04-arm, cxx: g++-14, opt: '2' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The package lists of a runner image are as old as the image: without the update the archive
       # answers 404 for a package that it has replaced since.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind ninja-build
-      - run: cmake --preset ci -B build/ct -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DGROOVYCHACHA_OPT_LEVEL=${{ matrix.opt }}
+      - run: cmake --preset ci -B build/ct -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DGROOVYCHACHA_OPT_LEVEL=${{ matrix.opt }} -DGROOVYCHACHA_SHA512_REQUIRED=ON
       - run: cmake --build build/ct
       - run: ctest --test-dir build/ct -L constant-time --output-on-failure -V --parallel 4
 
@@ -123,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - env:
           CXX: ${{ runner.os == 'Linux' && 'g++-14' || '' }}  # empty: the default of the system
-        run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_TIMING_TESTS=ON -DGROOVYCHACHA_TIMING_SCALE=10
+        run: cmake -S . -B build -DGROOVYCHACHA_WERROR=ON -DGROOVYCHACHA_SHA512_REQUIRED=ON -DGROOVYCHACHA_TIMING_TESTS=ON -DGROOVYCHACHA_TIMING_SCALE=10
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release -R ct_timing --output-on-failure -V
 

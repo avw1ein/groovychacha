@@ -106,13 +106,13 @@ Three settings are used throughout:
 
 **Every other attack in this book is limited by data.** The differential-linear attacks on reduced-round ChaCha and the collision attacks on HMAC compare many texts of one instance or of one MAC key. The format gives an instance $2^n$ keystream blocks at counters that follow each other, at most 256 in a file that the program writes, each shown only XORed with the blocks of two other instances, and a MAC key one tag ([@sec:an-3; @sec:an-6; @sec:an-7]). In the deployed scheme the data of these attacks is not costly. **It does not exist, and no amount of work makes it.**
 
-**Data comes at the speed of the key holder's machine.** A year has $2^{24.9}$ seconds. On one core the program encrypts about 210 MB/s at `medium`, 131 MB/s at `high` and 62 MB/s at `max`: about 3.3 million, 2.0 million and 971,000 blocks of 64 bytes a second, or about $2^{46.6}$, $2^{45.9}$ and $2^{44.8}$ blocks in a year (@sec:an-13):
+**Data comes at the speed of the key holder's machine.** A year has $2^{24.9}$ seconds. On one core the program encrypts about 317 MB/s at `medium`, 240 MB/s at `high` and 133 MB/s at `max` on a CPU with SHA-512 instructions: about 4.9 million, 3.7 million and 2.1 million blocks of 64 bytes a second, or about $2^{47.1}$, $2^{46.7}$ and $2^{45.9}$ blocks in a year (@sec:an-13):
 
 | What is made | Rate | Whose machine |
 |---|---|---|
 | guesses of $K$ | 9 SHA-512 compressions each | the attacker's, and he may have any number of them |
-| blocks of a file | about $2^{46.6}$ a year on one core at `medium`, $2^{45.9}$ at `high`, $2^{44.8}$ at `max` | the key holder's, and it is the only one |
-| $2^{128}$ blocks of one file at `max`, $2^{134}$ bytes, the birthday bound of the 256-bit keys of a stream (@sec:an-7-5) | about $2^{83.2}$ years of one core | the key holder's |
+| blocks of a file | about $2^{47.1}$ a year on one core at `medium`, $2^{46.7}$ at `high`, $2^{45.9}$ at `max` | the key holder's, and it is the only one |
+| $2^{128}$ blocks of one file at `max`, $2^{134}$ bytes, the birthday bound of the 256-bit keys of a stream (@sec:an-7-5) | about $2^{82.1}$ years of one core | the key holder's |
 
 The attacker multiplies the first row by the machines he has, and nobody multiplies the others. A file is read into memory as a whole (@sec:an-8), so a file of one key holder holds what that machine's RAM holds.
 

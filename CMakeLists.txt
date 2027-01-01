@@ -54,6 +54,8 @@ set(GROOVYCHACHA_CODESIGN_IDENTITY "-" CACHE STRING "macOS: the codesign identit
 option(GROOVYCHACHA_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC and Clang)" OFF)
 option(GROOVYCHACHA_FUZZ "Clang on Linux: add fuzz_parsers, which feeds random bytes to the code that reads the e-mail text, the container and the phrase for a minute (libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer)" OFF)
 option(GROOVYCHACHA_SIMD "Build the vector code of ChaCha20 (AVX2 on x86-64, NEON on arm64), which the program uses where the CPU can run it; OFF builds the portable ChaCha20 only" ON)
+option(GROOVYCHACHA_SHA512 "Build the SHA-512 code with the SHA-512 instructions of x86-64 and arm64, which the program uses where the CPU can run it; OFF builds the portable SHA-512 only" ON)
+option(GROOVYCHACHA_SHA512_REQUIRED "Stop when the compiler cannot build the code with the SHA-512 instructions (the workflows); OFF builds the portable SHA-512 only then" OFF)
 option(GROOVYCHACHA_BOOK "Add the targets book, which builds the book GroovyChaCha.pdf from the manuscript in doc/book into book/ of the build directory (needs pandoc and LuaLaTeX), and book_check, which lists the sections of the documents that changed since the book was written (doc/README.md)" OFF)
 set(GROOVYCHACHA_REGENERATE_UNICODE "" CACHE PATH
     "Directory with the Unicode data files of the pinned version (tools/fetch_ucd.sh fills it); adds the targets regenerate_unicode and check_unicode and the test unicode_check")
@@ -85,6 +87,7 @@ if(GROOVYCHACHA_STATIC AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 if(GROOVYCHACHA_BIG_ENDIAN_TEST)
   set(GROOVYCHACHA_SIMD OFF CACHE BOOL "" FORCE)
+  set(GROOVYCHACHA_SHA512 OFF CACHE BOOL "" FORCE)
   add_compile_definitions(GROOVYCHACHA_BIG_ENDIAN_TEST)
 endif()
 
@@ -132,6 +135,65 @@ if(GROOVYCHACHA_SIMD)
     list(APPEND GROOVYCHACHA_CORE_SOURCES src/chacha20_arm.cpp)
   endif()
   set_source_files_properties(src/chacha20.cpp PROPERTIES COMPILE_DEFINITIONS GROOVYCHACHA_SIMD)
+endif()
+
+# The SHA-512 instructions of x86-64 and arm64, by the same rules: one file per architecture, its flag on that
+# file only, and the choice made when the program runs (cpu_has_sha512 in the platform layer). GCC has the
+# intrinsics of x86-64 from version 14 and Clang from 17. A compiler without them builds the portable code
+# only, or nothing with GROOVYCHACHA_SHA512_REQUIRED, which the workflows set, so that a release cannot come to
+# lack them unseen. No Mac with an Intel CPU has the instructions, so a macOS build has the arm64 file only. A
+# MinGW build has the portable code only: GCC for Windows does not align the stack for 256-bit registers (GCC
+# bug 54412), and no CPU of the checks would show a crash in this code.
+set(GROOVYCHACHA_HAVE_SHA512 OFF)
+if(GROOVYCHACHA_SHA512)
+  function(groovychacha_sha512_file file code)  # the flags follow
+    set(flags ${ARGN})
+    string(REPLACE ";" " " CMAKE_REQUIRED_FLAGS "${flags}")
+    set(var GROOVYCHACHA_HAVE_${file})
+    check_cxx_source_compiles("${code}" ${var})
+    if(${var})
+      set(GROOVYCHACHA_CORE_SOURCES ${GROOVYCHACHA_CORE_SOURCES} src/${file}.cpp PARENT_SCOPE)
+      set_source_files_properties(src/${file}.cpp PROPERTIES COMPILE_OPTIONS "${flags}")
+      set_source_files_properties(src/sha512.cpp PROPERTIES COMPILE_DEFINITIONS GROOVYCHACHA_SHA512)
+      set(GROOVYCHACHA_HAVE_SHA512 ON PARENT_SCOPE)
+    elseif(GROOVYCHACHA_SHA512_REQUIRED)
+      message(FATAL_ERROR "GROOVYCHACHA_SHA512_REQUIRED: this compiler cannot build src/${file}.cpp")
+    else()
+      message(STATUS "This compiler has no SHA-512 instructions: portable SHA-512 only")
+    endif()
+  endfunction()
+  if(GROOVYCHACHA_TARGET_X86_64 AND NOT APPLE AND NOT MINGW)
+    set(flags -mavx2 -msha512)
+    if(MSVC)
+      set(flags "")
+    endif()
+    groovychacha_sha512_file(sha512_x86 "#include <immintrin.h>
+      int main() {
+        __m256i x = _mm256_setzero_si256();
+        x = _mm256_sha512rnds2_epi64(x, x, _mm_setzero_si128());
+        x = _mm256_sha512msg2_epi64(_mm256_sha512msg1_epi64(x, _mm_setzero_si128()), x);
+        return _mm_cvtsi128_si32(_mm256_castsi256_si128(x));
+      }" ${flags})
+  endif()
+  if(GROOVYCHACHA_TARGET_ARM64)
+    set(flags -march=armv8.2-a+sha3)  # the compilers have the SHA-512 instructions in the group sha3
+    if(MSVC)
+      set(flags "")
+    elseif(APPLE)
+      set(flags -Xarch_arm64 -march=armv8.2-a+sha3)
+    endif()
+    groovychacha_sha512_file(sha512_arm "#if defined(__aarch64__) || defined(_M_ARM64)
+      #include <arm_neon.h>
+      int main() {
+        uint64x2_t x = vdupq_n_u64(0);
+        x = vsha512h2q_u64(vsha512hq_u64(x, x, x), x, x);
+        x = vsha512su1q_u64(vsha512su0q_u64(x, x), x, x);
+        return (int)vgetq_lane_u64(x, 0);
+      }
+      #else
+      int main() { return 0; }
+      #endif" ${flags})
+  endif()
 endif()
 
 add_library(groovychacha_core STATIC ${GROOVYCHACHA_CORE_SOURCES})
@@ -395,7 +457,7 @@ elseif(GROOVYCHACHA_BUILD_TESTS)
   # The disassembly gate: conditional branches per function, enforced for the branch-free ones.
   if(GROOVYCHACHA_BASH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME ct_branches COMMAND ${GROOVYCHACHA_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/ct_branches.sh $<TARGET_FILE:groovychacha>)
-    set_tests_properties(ct_branches PROPERTIES LABELS constant-time ENVIRONMENT "OBJDUMP=${CMAKE_OBJDUMP}")
+    set_tests_properties(ct_branches PROPERTIES LABELS constant-time ENVIRONMENT "OBJDUMP=${CMAKE_OBJDUMP};SHA512=${GROOVYCHACHA_HAVE_SHA512}")
   endif()
 
   if(GROOVYCHACHA_REGENERATE_UNICODE)
